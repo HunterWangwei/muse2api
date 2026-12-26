@@ -1,0 +1,17 @@
+{
+  "version": "1.6.34",
+  "updated_at": "2026-12-26",
+  "repo": "https://github.com/HunterWangwei/muse2api",
+  "highlights": [
+    "1.6.34 第九轮全站体检、多租户安全闭环与存储/引擎性能止血：修复受限子 API Key 可越权查询和下载主密钥任务的 IDOR 漏洞，子密钥配额改为在模型权限与基础校验通过后扣减，删除中密钥 Fail-Closed 拒绝；移除 Chromium --remote-allow-origins=* 防本地 CSWSH，_git_auth 改为线程隔离不再污染全局 os.environ；/v1/images/edits 提前拦截无权模型。",
+    "可靠性与 v1.6.33 边角修复：.gitignore 补加根目录 .installed_sha 避免裸机热升级后长期提示工作区脏状态，tarball API 回退补齐异常处理返回 502，缩略图清理补软链检查；修复 thumbnails.py 吞掉 FileNotFoundError、_media_quota_exhausted() 换行拆分失效、_weekly_reset_ts() 当日重置误冷 7 天、Anthropic 看图绕过张数上限、0 账号提交视频跳过 503 以及 GHCR 清理脚本异常时 Fail-Open 的风险。",
+    "性能与并发优化：store.py 按 accounts / tasks / api_keys 拆锁消除 fsync 全局互锁；engine.py 缓存聊天滚动容器消除 60ms 全 DOM 扫描、收窄 _clear_attachments 作用域、补齐 extract_bytes 重试异常捕获；开启 GZipMiddleware 与 admin.html ETag 缓存；proxy.py 取消逐字节读请求头。",
+    "前端与 CI：修复 updater.js 裸调 localStorage、playground.js 流式尾帧丢失与早停转圈、i18n.js 重复键及 build_admin.py Windows 换行漂移；新增 GitHub Actions CI 自动单测与 admin.html 一致性门禁。配套版本保持浏览器扩展 1.0.4、油猴脚本 1.1.3，仅更新服务镜像即可生效。"
+  ],
+  "highlights_en": [
+    "1.6.34 round-9 audit, multi-tenant security hardening & core perf fixes: fixes sub-API-key IDOR on master-created tasks, charges sub-key RPM/daily quota only after permission/validation checks, fails closed on deleted keys, removes Chromium --remote-allow-origins=*, isolates Git tokens from global os.environ, and checks model access before buffering /v1/images/edits uploads.",
+    "Reliability & v1.6.33 edge fixes: adds root .installed_sha to .gitignore to avoid false local_dirty after hot upgrades, handles network errors in tarball API fallback as HTTP 502, skips symlinks in orphan thumbnail cleanup; stops swallowing FileNotFoundError in thumbnails.py, fixes newline splitting in _media_quota_exhausted(), fixes same-day weekly_reset rollover, enforces user-role filtering and MAX_REFERENCE_IMAGES on Anthropic vision, returns 503 immediately for zero-account video requests, and makes GHCR pruning fail closed on manifest errors.",
+    "Performance & concurrency: splits Store locks per JSON file to eliminate fsync cross-contention, caches the chat scroll container in engine.py to stop 60ms full-DOM scans, scopes _clear_attachments to composer roots, catches transient CDP errors in extract_bytes retries, adds GZipMiddleware + admin.html ETag caching, and buffers HTTP proxy header reads.",
+    "Frontend & CI: fixes raw localStorage calls in updater.js, trailing SSE frame loss & early-abort spinner in playground.js, duplicate i18n.js keys, build_admin.py LF line endings, and adds a GitHub Actions CI workflow running unit tests and build_admin.py --check. Extension stays at 1.0.4 and userscript at 1.1.3; update the service image only."
+  ]
+}

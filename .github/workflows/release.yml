@@ -1,0 +1,84 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify version and build extension asset
+        id: meta
+        env:
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_REPOSITORY: ${{ github.repository }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          VERSION="$(python3 -c "import json; print(json.load(open('version.json', encoding='utf-8'))['version'])")"
+          if [[ "$GH_REF_NAME" != "v${VERSION}" ]]; then
+            echo "::error::Tag ${GH_REF_NAME} does not match version.json (${VERSION})"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os, zipfile
+          from pathlib import Path
+
+          meta = json.loads(Path("version.json").read_text(encoding="utf-8"))
+          image_repo = os.environ["GH_REPOSITORY"].lower()
+          lines = [f"## MUSE2API v{meta['version']}", ""]
+          lines.extend(f"- {item}" for item in meta.get("highlights", []))
+          lines.extend([
+              "",
+              "### Docker 镜像",
+              "",
+              f"- `ghcr.io/{image_repo}:{meta['version']}`",
+              f"- `ghcr.io/{image_repo}:v{meta['version']}`",
+              f"- `ghcr.io/{image_repo}:latest`",
+          ])
+          dh_user = os.environ.get("DOCKERHUB_USERNAME", "").strip().lower()
+          if dh_user:
+              pkg_name = image_repo.split("/", 1)[-1]
+              lines.extend([
+                  f"- `{dh_user}/{pkg_name}:{meta['version']}`",
+                  f"- `{dh_user}/{pkg_name}:v{meta['version']}`",
+                  f"- `{dh_user}/{pkg_name}:latest`",
+              ])
+          Path("release-notes.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          with zipfile.ZipFile("muse2api-extension.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted(Path("extension").rglob("*")):
+                  if path.is_file():
+                      rel = path.relative_to("extension").as_posix()
+                      archive.write(path, f"muse2api-extension/{rel}")
+          PY
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          REL_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          TITLE="MUSE2API v${REL_VERSION}"
+          if gh release view "$TAG" --repo "$GH_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GH_REPOSITORY" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" muse2api-extension.zip --repo "$GH_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" --repo "$GH_REPOSITORY" --target "$GH_SHA" \
+              --title "$TITLE" --notes-file release-notes.md muse2api-extension.zip
+          fi

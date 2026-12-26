@@ -1,0 +1,51 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          pip install -r requirements.txt pytest
+
+      - name: Check admin.html bundle is in sync
+        run: python3 tools/build_admin.py --check
+
+      - name: Run Python offline tests
+        run: |
+          python3 -m pytest tests/ \
+            --ignore=tests/test_admin_layout.py \
+            --ignore=tests/test_admin_xss_browser.py \
+            --ignore=tests/test_composer_send_browser.py \
+            --ignore=tests/test_full_image_viewer.py \
+            --ignore=tests/test_media_selection.py \
+            --ignore=tests/test_reference_upload_browser.py \
+            --ignore=tests/test_vm_wait.py
+          python3 tests/test_vm_wait.py engine.py
+
+      - name: Run Node.js tests
+        run: |
+          node --test tests/test_admin_api_error_messages.mjs tests/test_extension_cookie_store.mjs

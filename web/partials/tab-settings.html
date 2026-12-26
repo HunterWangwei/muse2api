@@ -1,0 +1,105 @@
+  <!-- ==================== 系统设置 ==================== -->
+  <section class="tab" id="tab-settings">
+    <div class="page-head">
+      <div class="page-head-ic" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </div>
+      <div>
+        <h1>系统设置</h1>
+        <p class="page-sub">管理 API 接入地址、访问密钥与任务排队超时配置。</p>
+      </div>
+    </div>
+
+    <div class="settings-grid">
+      <div class="card card-accent">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          接入信息 <span class="tag">下游项目填这两个值</span>
+        </h3>
+        <div class="hint">把下面两项填进你的项目就能调用。BASE URL 就是接口地址前缀。</div>
+        <div class="field-stack">
+          <div>
+            <label>BASE URL（接口地址）</label>
+            <div class="copyline">
+              <input type="text" id="inBase" readonly>
+              <button class="ghost mini" onclick="copyEl('inBase')">复制</button>
+            </div>
+          </div>
+          <div>
+            <label>API Key（访问密钥）</label>
+            <div class="copyline">
+              <input type="text" id="inKey" readonly>
+              <button class="ghost mini" onclick="toggleKey()" id="keyEye">显示</button>
+              <button class="ghost mini" onclick="copyKey()">复制</button>
+              <button class="ghost mini" onclick="setCustomMasterKey()">自定义</button>
+              <button class="danger mini" onclick="rotateKey()">重新生成</button>
+            </div>
+          </div>
+        </div>
+        <div class="hint" style="margin:14px 0 0" data-i18n="model-names-hint">
+          全部 5 个模型：<code>muse-spark</code>（对话/代码/看图）、<code>muse-image</code> / <code>muse-image-2.0</code>（生图/编辑）、<code>muse-video</code> / <code>muse-video-2.0</code>（生视频/音画同步）。
+          使用 <code>BASE URL + API Key</code> 调用 <code>GET /v1/models</code> 即可自动获取模型名称与完整能力（可直接接入无限画布）；详情见「接入文档」页签。
+        </div>
+      </div>
+
+      <div class="card" id="generationQueuePanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          排队与生成时限
+        </h3>
+        <div class="hint">排队不占用生成时限。任务获得并发槽位和账号后开始计算生成时间；重试时等待账号也不计入。</div>
+        <form id="generationQueueForm" onsubmit="event.preventDefault();saveGenerationQueue()">
+          <div class="field-stack">
+            <div>
+              <label for="generationQueueTimeout">独立排队时限（秒，0 为不限）</label>
+              <input id="generationQueueTimeout" type="number" min="0" max="86400" required value="3600">
+            </div>
+            <div class="hint" id="generationQueueSummary" style="margin:0"></div>
+            <div>
+              <button id="generationQueueSave" type="submit">保存排队设置</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" id="runtimeDiagPanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          运行状态概览
+        </h3>
+        <div class="hint">实时展示服务版本、运行时长、并发槽位、活跃任务与媒体存储占用。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:8px">
+          <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">服务版本</div><div id="rtVersion" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
+          <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">运行时长</div><div id="rtUptime" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
+          <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">并发槽位</div><div id="rtConcurrency" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
+          <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">活跃任务</div><div id="rtActiveTasks" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
+          <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">媒体占用</div><div id="rtMediaBytes" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">清理临时缓存</button>
+          <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
+        </div>
+      </div>
+
+      <div class="card" id="multiApiKeyPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+              多 API Key 与权限管理 <span class="tag" id="apiKeyCount">0</span>
+            </h3>
+          </div>
+          <div class="card-bar-right">
+            <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
+          </div>
+        </div>
+        <div class="hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
+        <div class="tblwrap"><table>
+          <thead><tr>
+            <th>名称</th><th>密钥</th><th>允许模型</th><th>绑定账号</th><th>调用次数</th><th>启用</th><th>操作</th>
+          </tr></thead>
+          <tbody id="apiKeyBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
