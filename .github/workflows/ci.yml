@@ -29,23 +29,42 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt
 
       - name: Check admin.html bundle is in sync
         run: python3 tools/build_admin.py --check
 
       - name: Run Python offline tests
         run: |
-          python3 -m pytest tests/ \
-            --ignore=tests/test_admin_layout.py \
-            --ignore=tests/test_admin_xss_browser.py \
-            --ignore=tests/test_composer_send_browser.py \
-            --ignore=tests/test_full_image_viewer.py \
-            --ignore=tests/test_media_selection.py \
-            --ignore=tests/test_reference_upload_browser.py \
-            --ignore=tests/test_vm_wait.py
-          python3 tests/test_vm_wait.py engine.py
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          browser_only = {
+              "test_admin_layout.py",
+              "test_admin_xss_browser.py",
+              "test_composer_send_browser.py",
+              "test_full_image_viewer.py",
+              "test_media_selection.py",
+              "test_reference_upload_browser.py",
+              "test_vm_wait.py",
+          }
+          failed = []
+          tests = sorted(p for p in pathlib.Path("tests").glob("test_*.py") if p.name not in browser_only)
+          for path in tests:
+              print(f"=== RUN {path.as_posix()} ===", flush=True)
+              res = subprocess.run([sys.executable, str(path)])
+              if res.returncode != 0:
+                  failed.append(path.as_posix())
+          print("=== RUN tests/test_vm_wait.py engine.py ===", flush=True)
+          if subprocess.run([sys.executable, "tests/test_vm_wait.py", "engine.py"]).returncode != 0:
+              failed.append("tests/test_vm_wait.py")
+          if failed:
+              print("FAILED:", ", ".join(failed), file=sys.stderr)
+              sys.exit(1)
+          print(f"ALL {len(tests) + 1} PYTHON OFFLINE TESTS PASSED!")
+          PY
 
       - name: Run Node.js tests
         run: |
+          node --check newapi_muse2api_plugin.js
           node --test tests/test_admin_api_error_messages.mjs tests/test_extension_cookie_store.mjs
