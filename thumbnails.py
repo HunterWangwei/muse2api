@@ -55,15 +55,18 @@ def video_thumbnail(media_dir: str, cache_dir: str, name: str) -> Path:
             with _workers:
                 with tempfile.NamedTemporaryFile(dir=cache, suffix=".jpg", delete=False) as f:
                     temporary = Path(f.name)
-                subprocess.run([
-                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                    # Force a local video container, never a playlist or remote URL.
-                    "-protocol_whitelist", "file", "-f", fmt, "-threads", "1",
-                    "-i", str(source), "-map", "0:v:0", "-frames:v", "1",
-                    "-an", "-sn", "-vf",
-                    "scale=w='min(480,iw)':h='min(300,ih)':force_original_aspect_ratio=decrease",
-                    "-threads", "1", "-q:v", "5", str(temporary),
-                ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
+                try:
+                    subprocess.run([
+                        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                        # Force a local video container, never a playlist or remote URL.
+                        "-protocol_whitelist", "file", "-f", fmt, "-threads", "1",
+                        "-i", str(source), "-map", "0:v:0", "-frames:v", "1",
+                        "-an", "-sn", "-vf",
+                        "scale=w='min(480,iw)':h='min(300,ih)':force_original_aspect_ratio=decrease",
+                        "-threads", "1", "-q:v", "5", str(temporary),
+                    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise ThumbnailUnavailable("Video preview unavailable") from exc
             if not source.is_file():
                 raise FileNotFoundError(name)
             if not temporary.stat().st_size or source_version(source.stat()) != version:
