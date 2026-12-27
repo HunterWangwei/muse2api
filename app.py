@@ -38,6 +38,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 import tempfile
 import re
 import queue
@@ -137,9 +138,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.36")
+            return str(json.load(handle).get("version") or "1.6.37")
     except Exception:
-        return "1.6.36"
+        return "1.6.37"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -4193,32 +4194,37 @@ def clear_tasks(payload: Any = Body(default=None), _=Depends(auth)):
     return {"removed": removed}
 
 
+@app.get("/admin/storage/cleanup/preview")
+async def preview_storage_cleanup(include_media: bool = False, _=Depends(auth)):
+    return await asyncio.to_thread(_cleanup_storage_sync, preview=True, include_media=include_media)
+
+
 @app.post("/admin/storage/cleanup")
-async def trigger_storage_cleanup(_=Depends(auth)):
-    res = await asyncio.to_thread(_cleanup_storage_sync)
-    _record_audit("storage_cleanup", f"temp={res.get('removed_temp',0)},media={res.get('removed_media',0)},thumbs={res.get('removed_thumbs',0)}")
-    return {"ok": True, **res}
+async def trigger_storage_cleanup(include_media: bool = True, _=Depends(auth)):
+    res = await asyncio.to_thread(_cleanup_storage_sync, include_media=include_media)
+    failed = res.get("failures", 0)
+    _record_audit("storage_cleanup", f"temp={res.get('removed_temp',0)},media={res.get('removed_media',0)},thumbs={res.get('removed_thumbs',0)},failures={failed}")
+    return {"ok": not failed, **res}
 
 
 @app.get("/admin/media")
 def admin_media(_=Depends(auth)):
-    d = CFG.media_dir
     items = []
-    if os.path.isdir(d):
-        for name in os.listdir(d):
-            p = os.path.join(d, name)
-            if name.startswith(".") or os.path.islink(p) or not os.path.isfile(p):
-                continue
-            ext = os.path.splitext(name)[1].lower()
-            stat = os.stat(p)
-            is_video = ext in VIDEO_FORMATS
-            item = {"name": name, "url": media_url(name), "bytes": stat.st_size,
-                    "mtime": int(stat.st_mtime), "kind": "video" if is_video else "image"}
-            if is_video:
-                from urllib.parse import quote
-                item["thumbnail_url"] = f"/v1/media/{quote(name, safe='')}/thumbnail?v={source_version(stat)}"
-            items.append(item)
-    items.sort(key=lambda x: x["mtime"], reverse=True)
+    entries, failures = _storage_entries(CFG.media_dir)
+    if failures:
+        raise HTTPException(503, "暂时无法完整读取媒体库")
+    for path, info in entries:
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        name = os.path.basename(path)
+        is_video = os.path.splitext(name)[1].lower() in VIDEO_FORMATS
+        item = {"name": name, "url": media_url(name), "bytes": info.st_size,
+                "mtime": int(info.st_mtime), "kind": "video" if is_video else "image"}
+        if is_video:
+            from urllib.parse import quote
+            item["thumbnail_url"] = f"/v1/media/{quote(name, safe='')}/thumbnail?v={source_version(info)}"
+        items.append(item)
+    items.sort(key=lambda x: (-x["mtime"], x["name"]))
     return {"media": items, "count": len(items)}
 
 
@@ -4434,64 +4440,110 @@ def _warmup_browser_sync():
         GEN_LOCK.release()
 
 
-def _cleanup_storage_sync() -> dict:
-    """定期回收残留临时下载目录，并按可选 MUSE2API_MEDIA_RETENTION_DAYS 清理超期媒体文件。"""
-    now = time.time()
-    removed_temp = 0
-    removed_media = 0
-    dl_ttl = getattr(CFG, "download_temp_ttl", 7200) or 7200
-    if os.path.isdir(CFG.download_dir):
-        for name in os.listdir(CFG.download_dir):
-            p = os.path.join(CFG.download_dir, name)
-            try:
-                if now - os.stat(p).st_mtime > dl_ttl:
-                    if os.path.isdir(p):
-                        shutil.rmtree(p, ignore_errors=True)
-                    else:
-                        os.remove(p)
-                    removed_temp += 1
-            except OSError:
-                pass
-    retention_days = getattr(CFG, "media_retention_days", 0) or 0
-    if retention_days > 0 and os.path.isdir(CFG.media_dir):
-        cutoff = now - retention_days * 86400
-        for name in os.listdir(CFG.media_dir):
-            p = os.path.join(CFG.media_dir, name)
-            try:
-                if not os.path.islink(p) and os.path.isfile(p) and os.stat(p).st_mtime < cutoff:
-                    os.remove(p)
-                    _clear_media_thumbnail(name)
-                    removed_media += 1
-            except OSError:
-                pass
-    removed_thumbs = 0
-    thumb_dir = os.path.join(CFG.data_dir, "thumbnails")
-    if os.path.isdir(thumb_dir):
-        valid_prefixes: set[str] = set()
-        if os.path.isdir(CFG.media_dir):
-            for mname in os.listdir(CFG.media_dir):
-                if mname.startswith("."):
+_STORAGE_CLEANUP_LOCK = threading.Lock()
+_THUMB_CACHE_NAME = re.compile(r"([0-9a-f]{64})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+[.]jpg")
+
+
+def _storage_entries(directory: str) -> tuple[list[tuple[str, os.stat_result]], int]:
+    """List visible entries, excluding links and Windows junctions."""
+    entries = []
+    failures = 0
+    try:
+        with os.scandir(directory) as scan:
+            for entry in scan:
+                if entry.name.startswith("."):
                     continue
-                mp = os.path.join(CFG.media_dir, mname)
-                if not os.path.islink(mp) and os.path.isfile(mp):
-                    valid_prefixes.add(hashlib.sha256(mname.encode()).hexdigest())
-        for tname in os.listdir(thumb_dir):
-            if not tname.endswith(".jpg") or "-" not in tname:
-                continue
-            prefix = tname.split("-", 1)[0]
-            if len(prefix) != 64 or prefix in valid_prefixes:
-                continue
-            tp = os.path.join(thumb_dir, tname)
-            try:
-                if os.path.isfile(tp) and (now - os.stat(tp).st_mtime) > 60:
-                    os.remove(tp)
-                    removed_thumbs += 1
-            except OSError:
-                pass
-    if removed_temp or removed_media or removed_thumbs:
-        log.info("【存储回收】已清理临时下载目录 %d 项，超期媒体 %d 项，孤立缩略图 %d 项",
-                 removed_temp, removed_media, removed_thumbs)
-    return {"removed_temp": removed_temp, "removed_media": removed_media, "removed_thumbs": removed_thumbs}
+                try:
+                    entry.name.encode("utf-8")
+                    info = entry.stat(follow_symlinks=False)
+                except (FileNotFoundError, UnicodeEncodeError):
+                    continue  # The entry disappeared or is not representable in the API.
+                except OSError:
+                    failures += 1
+                    continue
+                if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0)
+                        & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    continue
+                entries.append((entry.path, info))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        failures += 1
+    return entries, failures
+
+
+def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) -> dict:
+    """Preview or reclaim expired storage without touching active downloads."""
+    def norm(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    with _STORAGE_CLEANUP_LOCK:
+        now = time.time()
+        ttl = CFG.download_temp_ttl
+        retention = CFG.media_retention_days
+        active = {norm(path) for path in engine.active_download_dirs()}
+        downloads, failures = _storage_entries(CFG.download_dir)
+        candidates = {
+            "temp": [(path, info) for path, info in downloads
+                     if now - info.st_mtime > ttl and norm(path) not in active
+                     and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))],
+            "media": [],
+            "thumbs": [],
+        }
+        media, media_failures = _storage_entries(CFG.media_dir)
+        failures += media_failures
+        media_files = [(path, info) for path, info in media if stat.S_ISREG(info.st_mode)]
+        if include_media and retention > 0:
+            cutoff = now - retention * 86400
+            candidates["media"] = [(path, info) for path, info in media_files if info.st_mtime < cutoff]
+        if not media_failures:
+            # Incomplete media enumeration cannot establish that a thumbnail is orphaned.
+            prefixes = {hashlib.sha256(os.path.basename(path).encode("utf-8")).hexdigest()
+                        for path, _ in media_files}
+            thumbnails, thumb_failures = _storage_entries(os.path.join(CFG.data_dir, "thumbnails"))
+            failures += thumb_failures
+            for path, info in thumbnails:
+                match = _THUMB_CACHE_NAME.fullmatch(os.path.basename(path))
+                if (match and match[1] not in prefixes and stat.S_ISREG(info.st_mode)
+                        and now - info.st_mtime > 60):
+                    candidates["thumbs"].append((path, info))
+
+        if preview:
+            return {**{f"eligible_{key}": len(paths) for key, paths in candidates.items()},
+                    "media_retention_days": retention, "download_temp_ttl": ttl,
+                    "include_media": include_media, "failures": failures}
+
+        removed = {key: 0 for key in candidates}
+        for key, paths in candidates.items():
+            for path, original in paths:
+                try:
+                    # Do not remove an entry replaced or updated since scanning.
+                    current = os.stat(path, follow_symlinks=False)
+                    # Windows DirEntry.stat reports a zero inode; compare the metadata there.
+                    if ((original.st_ino and not os.path.samestat(original, current))
+                            or current.st_mode != original.st_mode
+                            or current.st_size != original.st_size
+                            or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                            or current.st_mtime_ns != original.st_mtime_ns
+                            or current.st_ctime_ns != original.st_ctime_ns):
+                        continue
+                    if stat.S_ISDIR(current.st_mode):
+                        if norm(path) in {norm(p) for p in engine.active_download_dirs()}:
+                            continue
+                        shutil.rmtree(path)
+                    else:
+                        os.remove(path)
+                    removed[key] += 1
+                    if key == "media":
+                        _clear_media_thumbnail(os.path.basename(path))
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    failures += 1
+        if any(removed.values()) or failures:
+            log.info("【存储回收】临时下载 %d 项，超期媒体 %d 项，孤立缩略图 %d 项，失败 %d 项",
+                     removed["temp"], removed["media"], removed["thumbs"], failures)
+        return {**{f"removed_{key}": count for key, count in removed.items()}, "failures": failures}
 
 
 async def _keepalive_loop():

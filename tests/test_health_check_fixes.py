@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -390,13 +392,90 @@ class HealthCheckRegressionTests(unittest.TestCase):
             self.assertIn(t_run["id"], st.tasks)
 
     def test_storage_cleanup_endpoint(self):
-        with patch.object(app, "_cleanup_storage_sync", return_value={"removed_temp": 2, "removed_media": 1}):
+        with patch.object(app, "_cleanup_storage_sync", return_value={"removed_temp": 2, "removed_media": 1}) as cleanup:
             status, _, body = asyncio.run(_asgi_request(
-                "POST", "/admin/storage/cleanup",
-                headers={"Authorization": "Bearer hc-test-key"},
+                "POST", "/admin/storage/cleanup?include_media=false",
+                headers={"x-api-key": os.environ["MUSE2API_KEY"]},
             ))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"ok": True, "removed_temp": 2, "removed_media": 1})
+        cleanup.assert_called_once_with(include_media=False)
+
+    def test_storage_preview_auth_and_read_only_mode(self):
+        route = "/admin/storage/cleanup/preview?include_media=true"
+        with patch.object(app, "_cleanup_storage_sync", return_value={"eligible_media": 1}) as cleanup:
+            self.assertEqual(asyncio.run(_asgi_request("GET", route))[0], 401)
+            cleanup.assert_not_called()
+            status, _, body = asyncio.run(_asgi_request(
+                "GET", route, headers={"x-api-key": os.environ["MUSE2API_KEY"]},
+            ))
+        self.assertEqual((status, json.loads(body)), (200, {"eligible_media": 1}))
+        cleanup.assert_called_once_with(preview=True, include_media=True)
+
+    def test_storage_cleanup_preserves_active_downloads_and_counts_real_removals(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            downloads, media, thumbs = (root / name for name in ("downloads", "media", "thumbnails"))
+            for path in (downloads, media, thumbs):
+                path.mkdir()
+            cfg = SimpleNamespace(download_dir=str(downloads), media_dir=str(media), data_dir=td,
+                                  download_temp_ttl=7200, media_retention_days=1)
+            old = time.time() - 3 * 86400
+            active = downloads / "context-active"
+            abandoned = downloads / "context-abandoned"
+            blocked = downloads / "context-blocked"
+            for path in (active, abandoned, blocked):
+                path.mkdir()
+                os.utime(path, (old, old))
+            original = media / "老视频.mp4"
+            hidden = media / ".metadata"
+            recent = media / "recent.mp4"
+            linked = thumbs / (hashlib.sha256(original.name.encode()).hexdigest() + "-1-2-3.jpg")
+            orphan = thumbs / ("a" * 64 + "-1-2-3.jpg")
+            loose = thumbs / ("b" * 64 + "-unrelated.jpg")
+            for path in (original, hidden, recent, linked, orphan, loose):
+                path.write_bytes(b"fixture")
+                if path != recent:
+                    os.utime(path, (old, old))
+            rmtree = app.shutil.rmtree
+
+            def remove(path):
+                if Path(path) == blocked:
+                    raise PermissionError("fixture access denied")
+                return rmtree(path)
+
+            with patch.object(app, "CFG", cfg), patch.object(app.engine, "active_download_dirs", return_value={str(active)}):
+                scoped = app._cleanup_storage_sync(preview=True, include_media=False)
+                self.assertEqual((scoped["eligible_temp"], scoped["eligible_media"], scoped["eligible_thumbs"]), (2, 0, 1))
+                preview = app._cleanup_storage_sync(preview=True)
+                self.assertEqual(preview["eligible_media"], 1)
+                self.assertTrue(all(path.exists() for path in (abandoned, original, orphan)))
+                with patch.object(app.shutil, "rmtree", side_effect=remove):
+                    result = app._cleanup_storage_sync(include_media=False)
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 0, "removed_thumbs": 1, "failures": 1})
+                self.assertTrue(all(path.exists() for path in (active, blocked, original, linked, hidden, recent, loose)))
+                result = app._cleanup_storage_sync()
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 1, "removed_thumbs": 0, "failures": 0})
+                self.assertTrue(all(path.exists() for path in (active, hidden, recent, loose)))
+                self.assertFalse(any(path.exists() for path in (abandoned, blocked, original, linked, orphan)))
+
+    def test_storage_listing_tolerates_files_removed_during_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "keep.mp4")
+            path.write_bytes(b"fixture")
+            vanished = SimpleNamespace(name="gone.mp4", path=str(Path(td, "gone.mp4")),
+                                      stat=unittest.mock.Mock(side_effect=FileNotFoundError))
+            with os.scandir(td) as entries:
+                kept = next(entries)
+                scan = unittest.mock.MagicMock()
+                scan.__enter__.return_value = iter([vanished, kept])
+                cfg = SimpleNamespace(media_dir=td, api_key=app.CFG.api_key, public_base="")
+                with patch.object(app, "CFG", cfg), patch.object(app.os, "scandir", return_value=scan):
+                    status, _, body = asyncio.run(_asgi_request(
+                        "GET", "/admin/media", headers={"x-api-key": os.environ["MUSE2API_KEY"]},
+                    ))
+            self.assertEqual(status, 200)
+            self.assertEqual([item["name"] for item in json.loads(body)["media"]], [path.name])
 
     def test_delete_busy_account_returns_409(self):
         with tempfile.TemporaryDirectory() as td:

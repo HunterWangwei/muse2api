@@ -1,17 +1,17 @@
 {
-  "version": "1.6.36",
+  "version": "1.6.37",
   "updated_at": "2026-12-27",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "任务记录新增「加载更早记录」：默认加载最近 200 条，可逐步扩大到 5000 条。界面明确显示搜索和导出所覆盖的范围。",
-    "防止误删除：排队或处理中的任务不允许单条删除；清理请求必须明确传入合法的保留数或仅清理失败记录的选项。",
-    "修复结果下载回退路径在无全局截止时间时的溢出；已到截止时间时不触发下载。",
+    "系统设置新增「预览存储清理」：确认前显示超期临时下载、媒体原件和孤立缩略图的候选数量；默认不清理原件，只有手动勾选才按服务器保留策略处理。",
+    "修复存储清理误报：保留仍由浏览器使用的下载目录，不把失败的删除计为成功。后台自动保留策略不变。",
+    "媒体库忽略扫描期间已被删除的文件，避免单个文件消失导致整个列表报错。",
     "浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3；若扩展仍是旧版，请在使用它的浏览器配置中手动更新。"
   ],
   "highlights_en": [
-    "Load older task records on demand: starts with the latest 200 and can expand to 5,000; search and export show the loaded scope.",
-    "Protect active task records from single deletion and require explicit, valid task cleanup parameters.",
-    "Fix download fallback with an unbounded generation deadline and avoid starting an already-expired download.",
+    "Preview storage cleanup before confirming. The admin panel excludes media originals by default unless explicitly opted in.",
+    "Keep active browser download directories and count only successful removals. The background retention policy is unchanged.",
+    "Keep listing the media library when individual files disappear during scanning.",
     "The extension remains 1.0.4 and the userscript 1.1.3. If you have an older extension, update it manually in every browser profile that uses it."
   ]
 }

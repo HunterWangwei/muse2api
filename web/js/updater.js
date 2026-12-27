@@ -186,21 +186,43 @@ async function copyDiagnostics(){
 
 async function runStorageCleanup(){
   const btn = $('btnStorageCleanup');
-  if (btn) btn.disabled = true;
+  const mediaOption = $('storageCleanupIncludeMedia');
+  if (btn.disabled) return;
+  const query = '?include_media=' + mediaOption.checked;
+  btn.disabled = mediaOption.disabled = true;
+  const en = LANG === 'en';
   try{
-    const r = await api('/admin/storage/cleanup', {method: 'POST'});
-    toast(LANG === 'en'
-      ? `Cleaned ${r.removed_temp || 0} temp item(s), ${r.removed_media || 0} expired media file(s)`
-      : `已清理临时缓存 ${r.removed_temp || 0} 项，超期媒体 ${r.removed_media || 0} 项`, 'ok');
+    const p = await api('/admin/storage/cleanup/preview' + query);
+    const { eligible_temp: temp, eligible_media: media, eligible_thumbs: thumbs } = p;
+    if (p.failures) {
+      toast(en ? 'Storage scan was incomplete; no cleanup was run.' : '存储扫描不完整，未执行清理。', 'warn');
+      return;
+    }
+    if (!(temp || media || thumbs)) {
+      toast(en ? 'No eligible storage items to clean.' : '没有符合条件的清理项。', 'ok');
+      return;
+    }
+    const summary = en
+      ? 'Expired downloads: ' + temp + '\nExpired originals: ' + media + '\nOrphaned thumbnails: ' + thumbs
+      : '超期临时下载：' + temp + ' 项\n超期媒体原件：' + media + ' 项\n孤立缩略图：' + thumbs + ' 项';
+    const scope = p.include_media && p.media_retention_days > 0
+      ? (en ? 'Originals older than ' + p.media_retention_days + ' days may be permanently deleted.'
+            : '超过 ' + p.media_retention_days + ' 天的媒体原件可能被永久删除。')
+      : (en ? 'Media originals will not be deleted.' : '不会删除媒体原件。');
+    if (!confirm(summary + '\n\n' + scope + (en ? '\nRun cleanup now?' : '\n现在执行清理？'))) return;
+    const r = await api('/admin/storage/cleanup' + query, {method: 'POST'});
+    const done = en
+      ? 'Removed: ' + r.removed_temp + ' downloads, ' + r.removed_media + ' originals, ' + r.removed_thumbs + ' orphaned previews.'
+      : '已清理：临时下载 ' + r.removed_temp + ' 项，媒体原件 ' + r.removed_media + ' 项，孤立缩略图 ' + r.removed_thumbs + ' 项。';
+    toast(done + (r.failures ? (en ? ' Failures: ' : ' 失败：') + r.failures : ''), r.failures ? 'warn' : 'ok');
     loadStatus();
     if (typeof loadMedia === 'function') loadMedia();
   }catch(e){
-    toast('清理失败：' + e.message, 'bad');
+    toast((en ? 'Storage cleanup failed: ' : '清理失败：') + e.message, 'bad');
   }finally{
-    if (btn) btn.disabled = false;
+    btn.disabled = mediaOption.disabled = false;
   }
 }
-
 function fmtUptime(sec){
   const s = Math.max(0, Math.floor(Number(sec) || 0));
   const d = Math.floor(s / 86400);

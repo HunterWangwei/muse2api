@@ -668,6 +668,11 @@ class MuseEngine:
             self._download_dirs.add(directory)
         return directory
 
+    def active_download_dirs(self) -> set[str]:
+        """Return a snapshot of directories still owned by browser contexts."""
+        with self._contexts_lock:
+            return self._download_dirs.copy()
+
     def _close_page(self):
         """关闭当前线程专属的页面并销毁隔离的 BrowserContext，彻底释放内存与 Session。"""
         p = self.page
