@@ -1,17 +1,17 @@
 {
-  "version": "1.6.35",
-  "updated_at": "2026-12-26",
+  "version": "1.6.36",
+  "updated_at": "2026-12-27",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.6.35 第十轮全站安全加固与审计日志：新增全局 HTTP 安全响应头（X-Content-Type-Options、Referrer-Policy、X-Frame-Options、Permissions-Policy、管理接口 Cache-Control: no-store）；/v1/media/* 启用 CSP default-src 'none'; sandbox 且对 .svg/.html/.htm/.xml 强制作为附件下载，彻底杜绝存储型 XSS；store.py 在 POSIX 下强制落盘权限为 0600。",
-    "防爆破与操作审计：新增按 IP 滑动窗口认证失败限流（MUSE2API_AUTH_FAIL_LIMIT，默认 30 次/分钟，超限返回 429 + Retry-After）；新增脱敏安全与操作审计日志（GET /admin/audit，内存保留最近 200 条）与系统设置页「安全与操作审计日志」面板，追踪密钥轮换、子密钥变更、账号增删、清理与在线升级事件。",
-    "1.6.34 延续：CDP/代理底层加固、对话全接口鉴权前置、子密钥一键轮换与异常账号一键禁用。",
-    "配套版本：浏览器扩展 1.0.4、油猴脚本 1.1.3，更新服务即可生效。"
+    "任务记录新增「加载更早记录」：默认加载最近 200 条，可逐步扩大到 5000 条。界面明确显示搜索和导出所覆盖的范围。",
+    "防止误删除：排队或处理中的任务不允许单条删除；清理请求必须明确传入合法的保留数或仅清理失败记录的选项。",
+    "修复结果下载回退路径在无全局截止时间时的溢出；已到截止时间时不触发下载。",
+    "浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3；若扩展仍是旧版，请在使用它的浏览器配置中手动更新。"
   ],
   "highlights_en": [
-    "1.6.35 round-10 security hardening & audit log: adds global HTTP security headers (X-Content-Type-Options, Referrer-Policy, X-Frame-Options, Permissions-Policy, Cache-Control: no-store on /admin/*); sandboxes /v1/media/* with CSP default-src 'none'; sandbox and forces .svg/.html/.htm/.xml to download as application/octet-stream; enforces 0600 file permissions on POSIX in store.py.",
-    "Brute-force protection & audit trail: adds per-IP sliding-window failed-auth throttling (MUSE2API_AUTH_FAIL_LIMIT, default 30/min, returns 429 + Retry-After); adds redacted GET /admin/audit endpoint (200-entry ring buffer) and a Security & Operations Audit Log panel in Settings.",
-    "Carries forward 1.6.34: CDP/proxy hardening, early model auth on all chat endpoints, sub-key rotation, and batch disable-error accounts.",
-    "Extension stays at 1.0.4 and userscript at 1.1.3; update the service image only."
+    "Load older task records on demand: starts with the latest 200 and can expand to 5,000; search and export show the loaded scope.",
+    "Protect active task records from single deletion and require explicit, valid task cleanup parameters.",
+    "Fix download fallback with an unbounded generation deadline and avoid starting an already-expired download.",
+    "The extension remains 1.0.4 and the userscript 1.1.3. If you have an older extension, update it manually in every browser profile that uses it."
   ]
 }

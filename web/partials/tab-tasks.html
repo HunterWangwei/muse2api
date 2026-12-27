@@ -57,11 +57,13 @@
             <span>刷新</span>
           </button>
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
+          <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
           <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
-          <button class="danger mini" onclick="clearTasks()">清空全部</button>
+          <button class="danger mini" onclick="clearTasks()">清理已结束记录</button>
         </div>
       </div>
       <div class="hint">生视频是异步任务，状态会从 queued → processing → succeeded / failed。</div>
+      <div class="hint" id="taskHistoryScope" aria-live="polite" hidden></div>
 
       <div class="filter-bar">
         <div class="search-box">

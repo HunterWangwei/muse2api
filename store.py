@@ -17,6 +17,12 @@ from proxy import public_proxy
 
 _LOG = logging.getLogger("muse2api")
 _LOCK = threading.RLock()
+_ACTIVE_TASK_STATUSES = frozenset({"queued", "processing", "pending", "running"})
+
+
+class ActiveTaskError(Exception):
+    """An active task must not be deleted from the task store."""
+
 
 # 登录会话存在性检查；可用性仍须经上游认证（与 engine 一致）
 # hatch_vml 是可选工作区令牌，缺失不能据此拒绝会话导入
@@ -813,7 +819,7 @@ class Store:
             if max_tasks > 0 and len(self.tasks) > max_tasks:
                 terminal = sorted(
                     (item for item in self.tasks.values()
-                     if item.get("status") not in ("queued", "processing")),
+                     if item.get("status") not in _ACTIVE_TASK_STATUSES),
                     key=lambda item: item.get("created_at") or 0,
                 )
                 overflow = len(self.tasks) - max_tasks
@@ -825,7 +831,7 @@ class Store:
 
     def active_task_count(self) -> int:
         with _LOCK:
-            return sum(1 for t in self.tasks.values() if t.get("status") in ("queued", "processing"))
+            return sum(1 for t in self.tasks.values() if t.get("status") in _ACTIVE_TASK_STATUSES)
 
     def update_task(self, tid: str, **kw):
         with _LOCK:
@@ -850,7 +856,7 @@ class Store:
 
     def has_active_tasks(self) -> bool:
         with _LOCK:
-            return any(t.get("status") in ("queued", "processing") for t in self.tasks.values())
+            return any(t.get("status") in _ACTIVE_TASK_STATUSES for t in self.tasks.values())
 
     def task_count(self) -> int:
         with _LOCK:
@@ -869,11 +875,14 @@ class Store:
 
     def delete_task(self, tid: str) -> bool:
         with _LOCK:
-            if tid in self.tasks:
-                del self.tasks[tid]
-                _write(self.cfg.tasks_file, self.tasks)
-                return True
-            return False
+            task = self.tasks.get(tid)
+            if task is None:
+                return False
+            if task.get("status") in _ACTIVE_TASK_STATUSES:
+                raise ActiveTaskError(tid)
+            del self.tasks[tid]
+            _write(self.cfg.tasks_file, self.tasks)
+            return True
 
     def clear_tasks(self, keep: int = 0, only_failed: bool = False) -> int:
         with _LOCK:
@@ -885,11 +894,11 @@ class Store:
                 return removed
             active_ids = {
                 tid for tid, t in self.tasks.items()
-                if t.get("status") in ("queued", "processing")
+                if t.get("status") in _ACTIVE_TASK_STATUSES
             }
             terminal = sorted(
                 (t for t in self.tasks.values()
-                 if t.get("status") not in ("queued", "processing")),
+                 if t.get("status") not in _ACTIVE_TASK_STATUSES),
                 key=lambda t: t.get("created_at") or 0, reverse=True)
             keep_ids = active_ids | {t["id"] for t in terminal[:keep]}
             removed = len(self.tasks) - len(keep_ids)

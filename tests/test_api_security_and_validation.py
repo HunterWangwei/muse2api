@@ -52,10 +52,17 @@ def run():
             assert rv.status_code == 404, rv.status_code
             rc = await client.get(f"/v1/videos/{t['id']}/content")
             assert rc.status_code == 404
-            rneg = await client.post("/admin/tasks/clear", json_data={"keep": "oops"})
-            assert rneg.status_code == 400
-            rlist = await client.post("/admin/tasks/clear", json_data=[])
-            assert rlist.status_code == 200
+            done = app.store.create_task("video", "completed task")
+            app.store.update_task(done["id"], status="completed")
+            for invalid in ([], {}, {"keep": -1}, {"keep": "oops"}, {"keep": 1.2},
+                            {"keep": False}, {"only_failed": "false"}, {"only_failed": False},
+                            {"only_failed": True, "keep": 5}, {"keep": 0, "typo": True}):
+                res = await client.post("/admin/tasks/clear", json_data=invalid)
+                assert res.status_code == 400, (invalid, res.status_code)
+                assert app.store.get_task(done["id"]) is not None
+            cleared = await client.post("/admin/tasks/clear", json_data={"keep": 0})
+            assert cleared.status_code == 200 and app.store.get_task(done["id"]) is None
+            assert app.store.get_task(t["id"]) is not None
             Path(app.CFG.media_dir).mkdir(parents=True, exist_ok=True)
             hidden = Path(app.CFG.media_dir) / ".secret"
             hidden.write_text("secret", encoding="utf-8")

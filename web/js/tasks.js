@@ -3,6 +3,10 @@ let allTasks = [];
 let taskPage = 1;
 let taskPageSize = 20;
 let taskSortDesc = true;
+const MAX_TASK_HISTORY = 5000;
+let taskHistoryLimit = 200;
+let taskHistoryTotal = 0;
+let taskLoadSequence = 0;
 
 function _normTaskStatus(st){
   if (st === 'completed' || st === 'succeeded') return 'succeeded';
@@ -103,6 +107,7 @@ function renderTasks(){
 
   $('taskBody').innerHTML = slice.map(item => {
     const norm = _normTaskStatus(item.status);
+    const active = norm === 'queued' || norm === 'processing';
     const cls = norm === 'succeeded' ? 'ok' : norm === 'failed' ? 'bad'
               : norm === 'processing' ? 'info' : 'warn';
     const accountLabel = accounts.find(a => a.id === item.account)?.label;
@@ -133,7 +138,7 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        <button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+        ${active ? '' : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
       </td>
     </tr>`;
   }).join('');
@@ -235,18 +240,39 @@ function onTaskPageSizeChange(){
   renderTasks();
 }
 
-async function loadTasks(){
+function renderTaskHistoryScope(){
+  const truncated = taskHistoryTotal > allTasks.length;
+  $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
+  $('taskHistoryScope').hidden = !truncated;
+  $('taskHistoryScope').textContent = LANG === 'en'
+    ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
+    : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+}
+function loadMoreTasks(){
+  return loadTasks(Math.min(taskHistoryLimit * 2, MAX_TASK_HISTORY));
+}
+async function loadTasks(limit = taskHistoryLimit){
+  const seq = ++taskLoadSequence;
+  const more = $('btnLoadMoreTasks');
+  more.disabled = true;
   try{
-    const d = await api('/admin/tasks?limit=200');
+    const d = await api('/admin/tasks?limit=' + limit);
+    if (seq !== taskLoadSequence) return;
+    taskHistoryLimit = limit;
     allTasks = d.tasks || [];
-    const total = typeof d.total === 'number' ? d.total : allTasks.length;
-    $('taskCount').textContent = (d.truncated && total > allTasks.length)
-      ? `${allTasks.length} / ${total}`
+    taskHistoryTotal = typeof d.total === 'number' ? d.total : allTasks.length;
+    $('taskCount').textContent = taskHistoryTotal > allTasks.length
+      ? `${allTasks.length} / ${taskHistoryTotal}`
       : allTasks.length;
     updateTaskStats(allTasks);
     renderTasks();
+    renderTaskHistoryScope();
   }catch(e){
-    $('taskBody').innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    if (seq !== taskLoadSequence) return;
+    if (allTasks.length) toast((LANG === 'en' ? 'Could not load tasks: ' : '加载任务失败：') + e.message, 'bad');
+    else $('taskBody').innerHTML = `<tr><td colspan="8" class="empty">${LANG === 'en' ? 'Could not load tasks: ' : '加载任务失败：'}${esc(e.message)}</td></tr>`;
+  }finally{
+    if (seq === taskLoadSequence) more.disabled = false;
   }
 }
 async function delTask(id){
@@ -262,7 +288,7 @@ async function clearFailedTasks(){
   }catch(e){ toast('清理失败：' + e.message, 'bad'); }
 }
 async function clearTasks(){
-  if (!confirm('确定清空全部任务记录？（已生成的媒体文件不会被删除）')) return;
+  if (!confirm(LANG === 'en' ? 'Clear finished task records? Active tasks and generated media will be kept.' : '确定清理已结束的任务记录？排队、处理中任务和已生成的媒体文件会保留。')) return;
   try{
     const r = await api('/admin/tasks/clear', {method:'POST', body: JSON.stringify({keep: 0})});
     toast(`已清空 ${r.removed} 条记录`, 'ok'); loadTasks();

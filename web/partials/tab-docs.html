@@ -98,7 +98,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET / POST</td><td class="mono">/admin/apikeys</td><td>列出或新建带权限隔离的子 API Key</td></tr>
           <tr><td class="mono">PATCH / DELETE</td><td class="mono">/admin/apikeys/{id}</td><td>编辑限流/配额/过期/模型/账号或删除子密钥</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/accounts/clear-cooldowns</td><td>一键解除全部视频冷却</td></tr>
-          <tr><td class="mono">POST</td><td class="mono">/admin/tasks/clear</td><td>清空任务（传 <code>{"only_failed":true}</code> 仅清失败）</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/tasks/clear</td><td>清理已结束记录：<code>{"keep":0}</code> 清理全部，<code>{"only_failed":true}</code> 仅清失败</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/storage/cleanup</td><td>手动清理临时下载缓存与超期媒体</td></tr>
         </tbody>
       </table></div>

@@ -248,7 +248,7 @@ refreshAll();
 setInterval(() => {
   if (document.hidden || authOK === false) return;
   loadStatus(); loadPool();
-  if ($('tab-tasks').classList.contains('active')) loadTasks();
+  if ($('tab-tasks').classList.contains('active') && !$('btnLoadMoreTasks').disabled) loadTasks();
 }, 8000);
 setInterval(() => {
   if (document.hidden || authOK === false) return;

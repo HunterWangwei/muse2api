@@ -61,6 +61,7 @@ from engine import (ESSENTIAL_COOKIES, MAX_REFERENCE_IMAGE_BYTES,
 from engine import MuseDeliveryError, MuseProxyError, MuseQuotaExhaustedError, MuseServiceBusyError, MuseSessionUnavailable
 import shutil
 from store import (
+    ActiveTaskError,
     EPHEMERAL_AUTH_COOKIES,
     Store,
     clean_auth_cookies,
@@ -136,9 +137,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.35")
+            return str(json.load(handle).get("version") or "1.6.36")
     except Exception:
-        return "1.6.35"
+        return "1.6.36"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -4159,23 +4160,34 @@ def admin_tasks(limit: int = 50, _=Depends(auth)):
 
 @app.delete("/admin/tasks/{tid}")
 def del_task(tid: str, _=Depends(auth)):
-    if not store.delete_task(tid):
+    try:
+        deleted = store.delete_task(tid)
+    except ActiveTaskError:
+        raise HTTPException(409, "排队或处理中的任务不能删除") from None
+    if not deleted:
         raise HTTPException(404, "任务不存在")
+    _record_audit("task_deleted", "删除任务记录", target=tid)
     return {"deleted": True}
 
 
 @app.post("/admin/tasks/clear")
 def clear_tasks(payload: Any = Body(default=None), _=Depends(auth)):
-    only_failed = bool(payload.get("only_failed")) if isinstance(payload, dict) else False
+    if not isinstance(payload, dict) or payload.keys() - {"only_failed", "keep"}:
+        raise HTTPException(400, "清理参数只支持 only_failed 和 keep")
+    only_failed = payload.get("only_failed", False)
+    keep = payload.get("keep", 0)
+    if not isinstance(only_failed, bool):
+        raise HTTPException(400, "only_failed 必须是布尔值")
+    if not only_failed and "keep" not in payload:
+        raise HTTPException(400, "请指定保留条数 keep，或传 only_failed: true")
+    if only_failed and "keep" in payload:
+        raise HTTPException(400, "仅清理失败任务时不能同时指定 keep")
+    if type(keep) is not int or keep < 0:
+        raise HTTPException(400, "keep 必须是非负整数")
     if only_failed:
         removed = store.clear_tasks(only_failed=True)
         _record_audit("tasks_cleared", f"清理失败任务 {removed} 条")
         return {"removed": removed}
-    keep_raw = payload.get("keep", 0) if isinstance(payload, dict) else 0
-    try:
-        keep = max(0, int(keep_raw or 0))
-    except (TypeError, ValueError):
-        raise HTTPException(400, "keep 必须是非负整数") from None
     removed = store.clear_tasks(keep)
     _record_audit("tasks_cleared", f"清理任务 {removed} 条（保留 {keep}）")
     return {"removed": removed}

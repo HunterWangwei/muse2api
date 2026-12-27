@@ -271,10 +271,10 @@ class HealthCheckRegressionTests(unittest.TestCase):
         self.assertTrue(data["truncated"])
         self.assertEqual(len(data["tasks"]), 1)
 
-    def test_version_json_is_1_6_35(self):
+    def test_runtime_version_matches_metadata(self):
         ver = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual(ver, "1.6.35")
-        self.assertEqual(app._runtime_app_version(), "1.6.35")
+        self.assertRegex(ver, r"^[0-9]+[.][0-9]+[.][0-9]+$")
+        self.assertEqual(app._runtime_app_version(), ver)
 
     def test_clear_all_video_cooldowns_endpoint(self):
         with tempfile.TemporaryDirectory() as td:
@@ -303,7 +303,7 @@ class HealthCheckRegressionTests(unittest.TestCase):
         ))
         self.assertEqual(status, 200)
         data = json.loads(body)
-        self.assertEqual(data["version"], "1.6.35")
+        self.assertEqual(data["version"], app._runtime_app_version())
         self.assertIn("uptime_sec", data)
         self.assertIn("concurrency", data)
         self.assertIn("active_tasks", data)
@@ -439,6 +439,30 @@ class HealthCheckRegressionTests(unittest.TestCase):
             self.assertNotIn(t_fail["id"], st.tasks)
             self.assertIn(t_queue["id"], st.tasks)
             self.assertIn(t_run["id"], st.tasks)
+
+    def test_delete_task_never_removes_active_records(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+            })()
+            st = Store(cfg)
+            with patch.object(app, "store", st), patch.object(app, "_record_audit") as audit:
+                for task_status in ("queued", "processing", "pending", "running", "completed"):
+                    tid = st.create_task("video", "test")["id"]
+                    st.update_task(tid, status=task_status)
+                    path = f"/admin/tasks/{tid}"
+                    headers = {"x-api-key": os.environ["MUSE2API_KEY"]}
+                    status, _, _ = asyncio.run(_asgi_request("DELETE", path, headers=headers))
+                    if task_status != "completed":
+                        self.assertEqual(status, 409)
+                        self.assertEqual(Store(cfg).get_task(tid)["status"], task_status)
+                    else:
+                        self.assertEqual(status, 200)
+                        self.assertIsNone(Store(cfg).get_task(tid))
+                        status, _, _ = asyncio.run(_asgi_request("DELETE", path, headers=headers))
+                        self.assertEqual(status, 404)
+                        audit.assert_called_once_with("task_deleted", "删除任务记录", target=tid)
 
     def test_round5_ui_features_present(self):
         admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")

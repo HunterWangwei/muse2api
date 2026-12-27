@@ -2787,7 +2787,11 @@ class MuseEngine:
     def _download_fallback(self, src: str, timeout: int = 180,
                            deadline: float | None = None, stop_event=None) -> str | None:
         if deadline is not None:
-            timeout = max(5, min(timeout, int(deadline - time.monotonic())))
+            # An unbounded generation deadline still uses the local download timeout.
+            remaining = deadline - time.monotonic()
+            if not remaining > 0:
+                return None
+            timeout = min(timeout, remaining)
         directory = self.download_dir
         before = set(os.listdir(directory))
         # ponytail: fail closed when the selected result has no local download;
