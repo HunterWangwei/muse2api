@@ -149,6 +149,12 @@ async function loadPool(){
       disErrBtn.style.display = errorCount > 0 ? '' : 'none';
       disErrBtn.textContent = (LANG === 'en' ? `Disable errors (${errorCount})` : `禁用异常 (${errorCount})`);
     }
+    const circuitCount = accounts.filter(a => a.enabled && a.circuit_open_left > 0).length;
+    const clearCircBtn = $('btnClearAllCircuits');
+    if (clearCircBtn) {
+      clearCircBtn.style.display = circuitCount > 0 ? '' : 'none';
+      clearCircBtn.textContent = (LANG === 'en' ? `Clear circuits (${circuitCount})` : `解除全部熔断 (${circuitCount})`);
+    }
     const coolingCount = accounts.filter(a => a.enabled && a.video_cooldown_left > 0).length;
     const clearCoolBtn = $('btnClearAllCooldowns');
     if (clearCoolBtn) {
@@ -189,6 +195,7 @@ function bindPoolActions(){
       else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
+      else if (act === 'circuit') clearCircuit(id);
       else if (act === 'del') delAcc(id, label);
     });
   });
@@ -399,6 +406,25 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function clearCircuit(aid){
+  try{
+    await api(`/admin/accounts/${encodeURIComponent(aid)}/clear-circuit`, {method:'POST'});
+    toast('已解除该账号熔断状态', 'ok');
+    loadPool();
+  }catch(e){
+    toast('解除熔断失败：' + e.message, 'bad');
+  }
+}
+
+async function clearAllCircuits(){
+  if (!confirm(LANG === 'en' ? 'Clear active circuit breakers for all accounts?' : '确定解除所有账号当前的熔断状态？')) return;
+  try{
+    const r = await api('/admin/accounts/clear-circuits', {method:'POST'});
+    toast(`已解除 ${r.cleared || 0} 个账号的熔断状态`, 'ok');
+    loadPool();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
 async function clearAllCooldowns(){
   if (!confirm(LANG === 'en' ? 'Clear active video cooldowns for all accounts?' : '确定解除所有账号当前的视频冷却？')) return;
   try{
@@ -442,6 +468,13 @@ function renderPool(){
     const cool = (a.enabled && a.video_cooldown_left > 0)
                 ? ` <span class="badge warn" title="视频自动冷却至 ${fmtTime(a.video_cooldown_until)}（期间自动跳过该号发视频，图片/对话不受影响）\n原因：${esc(a.video_cooldown_reason || '')}">⏳ 冷却 ${fmtCooldownLeft(a.video_cooldown_left)}</span>`
                 : '';
+    const circ = (a.enabled && a.circuit_open_left > 0)
+                ? ` <span class="badge bad" title="连续失败触发熔断至 ${fmtTime(a.circuit_open_until)}\n原因：${esc(a.circuit_reason || '')}">⚡ 熔断 ${fmtCooldownLeft(a.circuit_open_left)}</span>`
+                : '';
+    const hScore = (a.health_score != null) ? Number(a.health_score) : 100;
+    const hCls = hScore >= 80 ? 'color:var(--ok)' : hScore >= 50 ? 'color:var(--warn)' : 'color:var(--bad)';
+    const latStr = (a.avg_latency_ms > 0) ? ` · ${(a.avg_latency_ms / 1000).toFixed(1)}s` : '';
+    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;${hCls}" title="近10次调用健康分">健康分 ${hScore}${latStr}</div>`;
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
     const grpBadges = (Array.isArray(a.groups) && a.groups.length)
       ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
@@ -449,7 +482,7 @@ function renderPool(){
     return `<tr>
       <td><b>${esc(a.label)}</b>${grpBadges}<div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
       <td class="mono">${esc(a.id)}</td>
-      <td>${badge}${cool}${miss}</td>
+      <td>${badge}${cool}${circ}${miss}${healthLine}</td>
       <td>${expiryBadge(a)}</td>
       <td>${quotaBadge(a)}</td>
       <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" data-toggle-acc="${safeId}" ${a.enabled ? 'checked' : ''}><span class="slider"></span></label></td>
@@ -468,7 +501,8 @@ function renderPool(){
             <button type="button" role="menuitem" data-pool-act="groups" data-aid="${safeId}">设置分组</button>
             <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
-            <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}
+            <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}${a.circuit_open_left > 0 ? `
+            <button type="button" role="menuitem" data-pool-act="circuit" data-aid="${safeId}">解除熔断</button>` : ''}
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" class="danger-item" data-pool-act="del" data-aid="${safeId}">删除</button>
           </div>
@@ -608,5 +642,127 @@ async function delAcc(id, label){
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'DELETE'});
     toast('已删除', 'ok'); loadPool();
   }catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+
+/* ================= 代理池管理 ================= */
+let _proxies = [];
+
+async function loadProxies(){
+  const body = $('proxyPoolBody');
+  if (!body) return;
+  try{
+    const d = await api('/admin/proxies');
+    _proxies = d.proxies || [];
+    if ($('proxyPoolCount')) $('proxyPoolCount').textContent = _proxies.length;
+    if (!_proxies.length){
+      body.innerHTML = '<tr><td colspan="5" class="empty">暂无代理，可在上方粘贴 HTTP / SOCKS5 代理链接导入。</td></tr>';
+      return;
+    }
+    body.innerHTML = _proxies.map(p => {
+      const safeId = esc(encodeURIComponent(String(p.id)));
+      const st = p.status || {};
+      const stBadge = !st.checked_at
+        ? '<span class="badge mute">未测试</span>'
+        : st.ok
+          ? `<span class="badge ok">✓ ${esc(st.exit_ip || '连通')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
+          : `<span class="badge bad">✗ 失败</span> <span style="font-size:11px;color:var(--muted)">${esc(st.message || '')}</span>`;
+      const tags = (p.tags || []).map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join(' ');
+      return `<tr>
+        <td><b>${esc(p.name)}</b></td>
+        <td class="mono">${esc(p.proxy?.server || '—')}</td>
+        <td>${tags || '—'}</td>
+        <td>${stBadge}</td>
+        <td>
+          <button type="button" class="ghost mini" onclick="testProxyEntry('${safeId}')">测试</button>
+          <button type="button" class="ghost mini" onclick="openAssignProxy('${safeId}', 'single')">分配</button>
+          <button type="button" class="danger mini" onclick="delProxyEntry('${safeId}')">删除</button>
+        </td>
+      </tr>`;
+    }).join('');
+  }catch(e){
+    body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function addProxies(){
+  const raw = ($('pxNewBatch')?.value || '').trim();
+  if (!raw) return toast('请填写代理地址', 'warn');
+  const tags = ($('pxNewTags')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean);
+  const body = (raw.includes('\n') || raw.includes('|')) ? {batch: raw, tags} : {server: raw, tags};
+  try{
+    const r = await api('/admin/proxies', {method:'POST', body: JSON.stringify(body)});
+    toast(`已导入 ${r.count || 1} 个代理`, 'ok');
+    if ($('pxNewBatch')) $('pxNewBatch').value = '';
+    loadProxies();
+  }catch(e){ toast('导入失败：' + e.message, 'bad'); }
+}
+
+async function testProxyEntry(encId){
+  const pid = decodeURIComponent(encId);
+  toast('正在检测代理连通性与出口 IP…');
+  try{
+    const r = await api('/admin/proxies/' + encodeURIComponent(pid) + '/test', {method:'POST'});
+    toast(r.ok ? `✓ 代理连通：${r.result?.exit_ip || ''} (${r.result?.latency_ms || 0}ms)` : `✗ 代理失败：${r.result?.message || ''}`, r.ok ? 'ok' : 'bad');
+    loadProxies();
+  }catch(e){ toast('检测失败：' + e.message, 'bad'); }
+}
+
+async function testAllProxies(){
+  const btn = $('btnTestAllProxies');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/proxies/test-all', {method:'POST'});
+    toast(`批量检测完成：通过 ${r.passed || 0} / ${r.total || 0}`, (r.passed === r.total) ? 'ok' : 'warn');
+    loadProxies();
+  }catch(e){ toast('批量检测失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
+}
+
+async function delProxyEntry(encId){
+  const pid = decodeURIComponent(encId);
+  if (!confirm('确定从代理池删除该代理？')) return;
+  try{
+    await api('/admin/proxies/' + encodeURIComponent(pid), {method:'DELETE'});
+    toast('已删除代理', 'ok');
+    loadProxies();
+  }catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+
+function openAssignProxy(encId, mode){
+  const pid = encId ? decodeURIComponent(encId) : '';
+  const dlg = $('assignProxyDialog');
+  if (!dlg) return;
+  if ($('apProxyId')) $('apProxyId').value = pid;
+  if ($('apMode')) $('apMode').value = mode || (pid ? 'single' : 'round_robin');
+  if ($('apGroup')) $('apGroup').value = '';
+  const box = $('apAccountsBox');
+  if (box) {
+    box.innerHTML = accounts.length
+      ? accounts.map(a =>
+          `<label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer">` +
+          `<input type="checkbox" name="apAcc" value="${esc(a.id)}"><span>${esc(a.label)}</span></label>`
+        ).join('')
+      : '<span style="color:var(--muted);font-size:12px">暂无账号</span>';
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitAssignProxy(){
+  const btn = $('apSubmitBtn');
+  if (btn) btn.disabled = true;
+  const mode = $('apMode')?.value || 'single';
+  const payload = {
+    mode,
+    proxy_id: $('apProxyId')?.value || '',
+    group: ($('apGroup')?.value || '').trim(),
+    account_ids: Array.from(document.querySelectorAll('#apAccountsBox input[name="apAcc"]:checked')).map(x => x.value),
+  };
+  try{
+    const r = await api('/admin/proxies/assign', {method:'POST', body: JSON.stringify(payload)});
+    toast(`已分配 ${r.assigned || 0} 个账号${r.skipped_busy ? `，跳过忙碌 ${r.skipped_busy} 个` : ''}`, 'ok');
+    $('assignProxyDialog').close();
+    loadPool();
+  }catch(e){ toast('分配失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
 }
 

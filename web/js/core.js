@@ -196,7 +196,8 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
+    if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); }
     if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
@@ -366,7 +367,12 @@ function renderApiKeys(){
       : '<span class="badge mute">全部账号</span>';
     const limits = [];
     if (k.rpm_limit > 0) limits.push(`${k.rpm_limit} RPM`);
+    if (k.max_concurrency > 0) limits.push(`并发≤${k.max_concurrency}`);
     if (k.daily_limit > 0) limits.push(`今日 ${k.daily_count || 0}/${k.daily_limit}`);
+    if (k.monthly_limit > 0) limits.push(`本月 ${k.monthly_count || 0}/${k.monthly_limit}`);
+    if (k.total_limit > 0) limits.push(`总量 ${k.use_count || 0}/${k.total_limit}`);
+    if (k.allowed_endpoints && k.allowed_endpoints.length) limits.push(`端点:${k.allowed_endpoints.join('/')}`);
+    if (k.allowed_ips && k.allowed_ips.length) limits.push(`IP:${k.allowed_ips.length}条`);
     if (k.expires_at) {
       const expDay = fmtDateLocal(k.expires_at);
       limits.push(k.expired ? `已过期 ${expDay}` : `至 ${expDay}`);
@@ -402,10 +408,7 @@ $('apiKeyBody')?.addEventListener('click', (e) => {
     if (hit) copyText(hit.key);
   } else if (act === 'copycfg') {
     const hit = _apiKeys.find(x => x.id === kid);
-    if (hit) {
-      const base = ($('inBase')?.value || (location.origin + '/v1')).replace(/\/+$/, '');
-      copyText(`BASE_URL: ${base}\nAPI_KEY: ${hit.key}`);
-    }
+    if (hit) openClientSnippets(hit.key, hit.name);
   } else if (act === 'test') {
     testApiKey(kid);
   } else if (act === 'rotate') {
@@ -438,6 +441,12 @@ function openApiKeyDialog(kid){
   $('akNote').value = item ? (item.note || '') : '';
   if ($('akRpm')) $('akRpm').value = item ? String(item.rpm_limit || 0) : '0';
   if ($('akDaily')) $('akDaily').value = item ? String(item.daily_limit || 0) : '0';
+  if ($('akMonthly')) $('akMonthly').value = item ? String(item.monthly_limit || 0) : '0';
+  if ($('akTotal')) $('akTotal').value = item ? String(item.total_limit || 0) : '0';
+  if ($('akMaxConc')) $('akMaxConc').value = item ? String(item.max_concurrency || 0) : '0';
+  if ($('akAllowedIps')) $('akAllowedIps').value = (item && Array.isArray(item.allowed_ips)) ? item.allowed_ips.join(', ') : '';
+  const selEps = new Set((item && item.allowed_endpoints) || []);
+  document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]').forEach(cb => { cb.checked = selEps.has(cb.value); });
   if ($('akExpires')) {
     $('akExpires').value = (item && item.expires_at)
       ? fmtDateLocal(item.expires_at)
@@ -514,6 +523,11 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
     allowed_groups: allowedGroups,
     rpm_limit: Number($('akRpm')?.value || 0) || 0,
     daily_limit: Number($('akDaily')?.value || 0) || 0,
+    monthly_limit: Number($('akMonthly')?.value || 0) || 0,
+    total_limit: Number($('akTotal')?.value || 0) || 0,
+    max_concurrency: Number($('akMaxConc')?.value || 0) || 0,
+    allowed_endpoints: Array.from(document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]:checked')).map(x => x.value),
+    allowed_ips: ($('akAllowedIps')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean),
     expires_at: ($('akExpires')?.value || '').trim() || null,
     note: $('akNote').value.trim(),
   };
@@ -601,5 +615,120 @@ async function deleteApiKey(kid){
     toast('已删除 API Key', 'ok');
     loadApiKeys();
   }catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+
+/* ================= 多客户端配置生成器（含无限画布） ================= */
+let _snippetKey = '';
+let _snippetLabel = '';
+let _snippetTab = 'canvas';
+
+function openClientSnippets(apiKey, label){
+  _snippetKey = apiKey || realKey || 'm2a_YOUR_API_KEY';
+  _snippetLabel = label || 'API Key';
+  const dlg = $('clientSnippetDialog');
+  if (!dlg) return;
+  if ($('clientSnippetTitle')) $('clientSnippetTitle').textContent = `客户端配置 · ${_snippetLabel}`;
+  selectSnippetTab(_snippetTab || 'canvas');
+  if (!dlg.open) dlg.showModal();
+}
+
+function selectSnippetTab(tab){
+  _snippetTab = tab;
+  document.querySelectorAll('#snippetTabs .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.snip === tab);
+  });
+  const base = ($('inBase')?.value || (location.origin + '/v1')).replace(/\/+$/, '');
+  const root = base.replace(/\/v1$/i, '');
+  const key = _snippetKey || 'm2a_YOUR_API_KEY';
+  const noteEl = $('snippetNote');
+  const codeEl = $('snippetCode');
+  if (!noteEl || !codeEl) return;
+
+  if (tab === 'canvas') {
+    noteEl.textContent = '适用 hetun925/infinite-canvas：在「设置 → 模型渠道」添加 OpenAI 兼容渠道并拉取模型，全部 5 个模型均开箱即用。';
+    codeEl.textContent = JSON.stringify({
+      name: "muse2api",
+      baseUrl: base,
+      groups: [{
+        id: "muse-default",
+        name: _snippetLabel,
+        apiKey: key,
+        models: [
+          { name: "muse-spark", capability: "text", scriptId: "openai-chat" },
+          { name: "muse-image", capability: "image", scriptId: "openai-image" },
+          { name: "muse-image-2.0", capability: "image", scriptId: "openai-image" },
+          { name: "muse-video", capability: "video", scriptId: "openai-video" },
+          { name: "muse-video-2.0", capability: "video", scriptId: "openai-video" }
+        ]
+      }]
+    }, null, 2) +
+    `\n\n# 备注：muse-video / muse-video-2.0 也支持内置 grok2api-video 脚本（返回 request_id）；\n# 若需在无限画布上传视频/音频参考素材进行编辑或续拍，可在自定义脚本中调用 POST /v1/videos（JSON 含 images / videos / audios / video_mode）。`;
+  } else if (tab === 'python') {
+    noteEl.textContent = '使用官方 openai Python SDK（对话、流式、生图 n=1..4）。';
+    codeEl.textContent = `from openai import OpenAI
+
+client = OpenAI(base_url="${base}", api_key="${key}")
+
+# 对话
+resp = client.chat.completions.create(
+    model="muse-spark",
+    messages=[{"role": "user", "content": "你好，介绍一下你自己"}],
+)
+print(resp.choices[0].message.content)
+
+# 并发生成多张图片
+img = client.images.generate(
+    model="muse-image-2.0",
+    prompt="赛博朋克柴犬，霓虹灯背景",
+    size="1:1",
+    n=2,
+)
+for item in img.data:
+    print(item.url)`;
+  } else if (tab === 'node') {
+    noteEl.textContent = '使用官方 openai Node.js / TypeScript SDK。';
+    codeEl.textContent = `import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${base}",
+  apiKey: "${key}",
+});
+
+const chat = await client.chat.completions.create({
+  model: "muse-spark",
+  messages: [{ role: "user", content: "Write a hello world in TS" }],
+});
+console.log(chat.choices[0].message.content);`;
+  } else if (tab === 'claude') {
+    noteEl.textContent = 'Anthropic Messages 兼容端点（适合问答/看图，不支持自主工具调用）。';
+    codeEl.textContent = `# Linux / macOS
+export ANTHROPIC_BASE_URL="${root}"
+export ANTHROPIC_AUTH_TOKEN="${key}"
+export ANTHROPIC_MODEL="muse-spark"
+
+# PowerShell
+$env:ANTHROPIC_BASE_URL="${root}"
+$env:ANTHROPIC_AUTH_TOKEN="${key}"
+$env:ANTHROPIC_MODEL="muse-spark"`;
+  } else if (tab === 'lobechat') {
+    noteEl.textContent = '通用第三方平台（LobeChat / New-API / One-API / Cherry Studio）。';
+    codeEl.textContent = `渠道类型: OpenAI 兼容
+API Base URL: ${base}
+API Key: ${key}
+模型列表: muse-spark,muse-image,muse-image-2.0,muse-video,muse-video-2.0`;
+  } else {
+    noteEl.textContent = '通过 /v1/models 拉取模型能力，通过 /v1/usage 自助查询子密钥剩余配额。';
+    codeEl.textContent = `# 获取模型与能力列表
+curl "${base}/models" -H "Authorization: Bearer ${key}"
+
+# 查询当前密钥剩余配额与并发
+curl "${base}/usage" -H "Authorization: Bearer ${key}"
+
+# 创建视频任务
+curl -X POST "${base}/videos" \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"muse-video-2.0","prompt":"海边日落，镜头缓慢推进","duration":6,"size":"16:9"}'`;
+  }
 }
 

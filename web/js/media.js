@@ -51,9 +51,50 @@ function openMediaPreview(name){
     _previewingMediaName = name;
     if (!$('mediaDialog').open) $('mediaDialog').showModal();
   }
+  const info = document.createElement('div');
+  info.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);font-size:12px;display:flex;flex-direction:column;gap:6px';
+  const metaLine = [media.model || '', media.elapsed ? `${Number(media.elapsed).toFixed(1)}s` : '', fmtBytes(media.bytes), fmtTime(media.mtime)].filter(Boolean).join(' · ');
+  const metaDiv = document.createElement('div');
+  metaDiv.className = 'mono';
+  metaDiv.style.color = 'var(--muted)';
+  metaDiv.textContent = metaLine;
+  info.appendChild(metaDiv);
+  if (media.prompt) {
+    const pDiv = document.createElement('div');
+    pDiv.style.cssText = 'color:var(--text);white-space:pre-wrap;line-height:1.5';
+    pDiv.textContent = media.prompt;
+    info.appendChild(pDiv);
+  }
+  const actionsDiv = document.createElement('div');
+  actionsDiv.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+  const favBtn = document.createElement('button');
+  favBtn.type = 'button';
+  favBtn.className = 'ghost mini';
+  favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
+  favBtn.onclick = () => toggleMediaFavorite(media.name, !media.favorite).then(() => { if (_previewingMediaName === name) openMediaPreview(name); });
+  actionsDiv.appendChild(favBtn);
+  if (media.prompt) {
+    const cpBtn = document.createElement('button');
+    cpBtn.type = 'button';
+    cpBtn.className = 'ghost mini';
+    cpBtn.textContent = '复制提示词';
+    cpBtn.onclick = () => copyText(media.prompt);
+    actionsDiv.appendChild(cpBtn);
+  }
+  info.appendChild(actionsDiv);
+  $('mediaPlayer').appendChild(info);
 }
 
 $('mediaGrid').addEventListener('click', e => {
+  const favBtn = e.target.closest('[data-fav-media]');
+  if (favBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const fname = favBtn.dataset.favMedia || '';
+    const nextFav = favBtn.dataset.favNext === '1';
+    toggleMediaFavorite(fname, nextFav);
+    return;
+  }
   const copyBtn = e.target.closest('[data-copy-media]');
   if (copyBtn) {
     e.preventDefault();
@@ -79,10 +120,24 @@ $('mediaGrid').addEventListener('click', e => {
 function getFilteredMedia(){
   const q = ($('mediaSearch')?.value || '').trim().toLowerCase();
   return _allMedia.filter(m => {
-    if (_mediaKind && m.kind !== _mediaKind) return false;
-    if (q && !String(m.name || '').toLowerCase().includes(q)) return false;
+    if (_mediaKind === 'favorite') { if (!m.favorite) return false; }
+    else if (_mediaKind && m.kind !== _mediaKind) return false;
+    if (q) {
+      const hay = `${m.name || ''} ${m.prompt || ''} ${m.model || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+}
+
+async function toggleMediaFavorite(name, fav){
+  try{
+    await api('/admin/media/favorite', {method:'POST', body: JSON.stringify({name, favorite: !!fav})});
+    const hit = _allMedia.find(m => m.name === name);
+    if (hit) hit.favorite = !!fav;
+    toast(fav ? '★ 已收藏（自动清理时将永久保留）' : '已取消收藏', 'ok');
+    renderMedia();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
 function onMediaSearchChange(){ _mediaPage = 1; renderMedia(); }
@@ -219,9 +274,11 @@ function renderMedia(){
           </button>`
         : `<button type="button" class="thumb" data-preview-image aria-label="预览图片" title="点击查看大图"><img src="${esc(safeUrl(m.url))}" loading="lazy" alt=""></button>`}
       <div class="meta">
-        <div class="nm" title="${esc(m.name)}">${esc(m.name)}</div>
-        <div style="margin-top:3px">${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
+        <div class="nm" title="${esc(m.prompt || m.name)}">${m.favorite ? '★ ' : ''}${esc(m.name)}</div>
+        ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
+        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
+          <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>

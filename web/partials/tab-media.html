@@ -21,10 +21,11 @@
             <button type="button" class="seg-btn active" data-mkind="" onclick="setMediaKind('')">全部</button>
             <button type="button" class="seg-btn" data-mkind="video" onclick="setMediaKind('video')">视频</button>
             <button type="button" class="seg-btn" data-mkind="image" onclick="setMediaKind('image')">图片</button>
+            <button type="button" class="seg-btn" data-mkind="favorite" onclick="setMediaKind('favorite')">⭐ 收藏</button>
           </div>
-          <div class="search-box" style="min-width:180px;max-width:240px">
+          <div class="search-box" style="min-width:200px;max-width:280px">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="mediaSearch" placeholder="搜索文件名…" oninput="onMediaSearchChange()">
+            <input type="text" id="mediaSearch" placeholder="搜索文件名 / 提示词 / 模型…" oninput="onMediaSearchChange()">
           </div>
         </div>
         <div class="card-bar-right">

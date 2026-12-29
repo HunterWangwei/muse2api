@@ -161,6 +161,12 @@ class Config:
         default_factory=lambda: _env_int("MUSE2API_AUTH_FAIL_LIMIT", 30, min_val=0))
     webhook_allow_private: bool = field(
         default_factory=lambda: _env("MUSE2API_WEBHOOK_ALLOW_PRIVATE", "0").strip() == "1")
+    ip_allowlist: str = field(
+        default_factory=lambda: _env("MUSE2API_IP_ALLOWLIST", "").strip())
+    ip_denylist: str = field(
+        default_factory=lambda: _env("MUSE2API_IP_DENYLIST", "").strip())
+    metrics_public: bool = field(
+        default_factory=lambda: _env("MUSE2API_METRICS_PUBLIC", "0").strip() == "1")
 
     @property
     def data_dir(self) -> str:
@@ -194,6 +200,22 @@ class Config:
     @property
     def webhook_file(self) -> str:
         return os.path.join(self.data_dir, "webhook.json")
+
+    @property
+    def proxies_file(self) -> str:
+        return os.path.join(self.data_dir, "proxies.json")
+
+    @property
+    def analytics_file(self) -> str:
+        return os.path.join(self.data_dir, "analytics.json")
+
+    @property
+    def media_meta_file(self) -> str:
+        return os.path.join(self.data_dir, "media_meta.json")
+
+    @property
+    def maintenance_file(self) -> str:
+        return os.path.join(self.data_dir, "maintenance.json")
 
     def ensure_dirs(self):
         for d in (self.base_dir, self.data_dir, self.media_dir, self.download_dir,

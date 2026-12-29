@@ -40,6 +40,9 @@
           全部 5 个模型：<code>muse-spark</code>（对话/代码/看图）、<code>muse-image</code> / <code>muse-image-2.0</code>（生图/编辑）、<code>muse-video</code> / <code>muse-video-2.0</code>（生视频/音画同步）。
           使用 <code>BASE URL + API Key</code> 调用 <code>GET /v1/models</code> 即可自动获取模型名称与完整能力（可直接接入无限画布）；详情见「接入文档」页签。
         </div>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="secondary" onclick="openClientSnippets(realKey, '主密钥')">🚀 一键生成客户端配置（含无限画布）</button>
+        </div>
       </div>
 
       <div class="card" id="generationQueuePanel">
@@ -79,6 +82,7 @@
           <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
+          <button type="button" class="ghost mini" onclick="copyText((location.origin || '') + '/metrics')">复制 /metrics 地址</button>
         </div>
         <div class="hint">默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。</div>
       </div>
@@ -146,11 +150,86 @@
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_completed" checked> 任务完成</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+        </div>
+      </div>
+
+      <div class="card" id="analyticsPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              用量统计与调用分析
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+            <select id="analyticsDays" onchange="loadAnalytics()" style="padding:4px 8px;font-size:12px">
+              <option value="1">今天 (24h)</option>
+              <option value="7" selected>近 7 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+            <button type="button" class="ghost mini" onclick="loadAnalytics()">刷新</button>
+          </div>
+        </div>
+        <div id="analyticsKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:8px 0 12px"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:12px">
+          <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2)">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px">每日调用趋势</div>
+            <div id="analyticsDailyChart" style="min-height:110px"></div>
+          </div>
+          <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2)">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px">近 24 小时活跃分布</div>
+            <div id="analyticsHourlyChart" style="min-height:110px"></div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按模型统计</div><div class="tblwrap"><table><thead><tr><th>模型</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anModelBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按密钥统计</div><div class="tblwrap"><table><thead><tr><th>密钥</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anKeyBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按账号统计</div><div class="tblwrap"><table><thead><tr><th>账号</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anAccBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+        </div>
+      </div>
+
+      <div class="card" id="maintenancePanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          定时维护与每日日报
+        </h3>
+        <div class="hint">自定义后台保活巡检间隔，并在每天指定小时通过 Webhook 自动推送账号健康与当日调用汇总。</div>
+        <div class="field-stack">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div><label for="mtInterval">保活巡检间隔（分钟，5–1440）</label><input id="mtInterval" type="number" min="5" max="1440" value="15"></div>
+            <div><label for="mtHour">日报推送时间（小时，0–23）</label><input id="mtHour" type="number" min="0" max="23" value="9"></div>
+          </div>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" onclick="saveMaintenance()">保存维护设置</button>
+            <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
+          </div>
+          <div id="mtLastDigest" class="hint" style="margin:0"></div>
+        </div>
+      </div>
+
+      <div class="card" id="backupPanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          配置备份与恢复
+        </h3>
+        <div class="hint">导出/导入账号、子 API Key、代理池、Webhook、维护策略、排队设置与收藏元数据。含密钥的完整备份请妥善离线保管。</div>
+        <div class="field-stack">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="bkIncludeSecrets"> 导出包含敏感凭据（Cookie / 子密钥 / 代理密码）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" onclick="exportBackup()">导出备份 JSON</button>
+            <select id="bkImportMode" style="padding:5px 8px;font-size:12px">
+              <option value="merge">合并导入 (merge)</option>
+              <option value="replace">覆盖导入 (replace)</option>
+            </select>
+            <label class="btnlike ghostlike" style="cursor:pointer;padding:6px 12px;font-size:12px;margin:0">选择文件恢复<input type="file" id="bkFileInput" accept="application/json,.json" style="display:none" onchange="importBackupFile(this)"></label>
+          </div>
         </div>
       </div>
 

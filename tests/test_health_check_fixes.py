@@ -456,10 +456,10 @@ class HealthCheckRegressionTests(unittest.TestCase):
                 self.assertTrue(all(path.exists() for path in (abandoned, original, orphan)))
                 with patch.object(app.shutil, "rmtree", side_effect=remove):
                     result = app._cleanup_storage_sync(include_media=False)
-                self.assertEqual(result, {"removed_temp": 1, "removed_media": 0, "removed_thumbs": 1, "failures": 1})
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 0, "removed_thumbs": 1, "protected_favorites": 0, "failures": 1})
                 self.assertTrue(all(path.exists() for path in (active, blocked, original, linked, hidden, recent, loose)))
                 result = app._cleanup_storage_sync()
-                self.assertEqual(result, {"removed_temp": 1, "removed_media": 1, "removed_thumbs": 0, "failures": 0})
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 1, "removed_thumbs": 0, "protected_favorites": 0, "failures": 0})
                 self.assertTrue(all(path.exists() for path in (active, hidden, recent, loose)))
                 self.assertFalse(any(path.exists() for path in (abandoned, blocked, original, linked, orphan)))
 

@@ -149,43 +149,91 @@ async function _readFilesAsDataUrls(inputId, maxCount = 10){
   return out;
 }
 
+function toggleImgBatchMode(){
+  const on = !!$('imgBatchMode')?.checked;
+  if ($('imgBatchWrap')) $('imgBatchWrap').style.display = on ? '' : 'none';
+}
+
 async function runImage(){
   const btn = $('imgBtn'), box = $('imgRes');
+  const batchMode = !!$('imgBatchMode')?.checked;
+  const imgModel = $('imgModel')?.value || 'muse-image';
+  const imgSize = $('imgSize').value;
+  const imgCount = Math.max(1, Math.min(4, Number($('imgCount')?.value || 1)));
+  if (batchMode) {
+    const prompts = ($('imgBatchPrompts')?.value || '').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 4);
+    if (!prompts.length) return toast('请至少填写一行提示词', 'warn');
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>批量出图中…';
+    box.className = 'result show';
+    box.innerHTML = `<span class="spin"></span>正在并发提交 ${prompts.length} 条生图请求…`;
+    const t0 = Date.now();
+    try{
+      const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+      const settled = await Promise.allSettled(prompts.map(p => {
+        const body = {model: imgModel, prompt: p, size: imgSize, timeout: 600};
+        if (refImgs.length) body.images = refImgs;
+        _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt: p, ts: Date.now()});
+        return _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(body)}).then(r => ({prompt: p, data: r.data || []}));
+      }));
+      const cards = settled.map((res, idx) => {
+        if (res.status === 'fulfilled' && res.value.data[0]) {
+          const it = res.value.data[0];
+          return `<div style="border:1px solid var(--line);border-radius:9px;padding:8px;background:var(--bg2)"><img src="${esc(safeUrl(it.url))}" alt="" style="width:100%;border-radius:6px"><div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(res.value.prompt)}</div></div>`;
+        }
+        const msg = res.status === 'rejected' ? (res.reason?.message || '失败') : '无返回图片';
+        return `<div style="border:1px solid var(--bad);border-radius:9px;padding:10px;font-size:12px;color:var(--bad)">#${idx + 1} ${esc(prompts[idx])}<br>${esc(msg)}</div>`;
+      }).join('');
+      box.innerHTML = `<b style="color:var(--ok)">✓ 批量完成</b> <span class="mono" style="color:var(--muted);margin-left:8px">${((Date.now()-t0)/1000).toFixed(1)}s</span><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:10px">${cards}</div>`;
+      loadMedia();
+    }catch(e){
+      box.innerHTML = `<b style="color:var(--bad)">✗ 批量失败</b><pre class="out">${esc(e.message)}</pre>`;
+    }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
+    return;
+  }
+
   const prompt = $('imgPrompt').value.trim();
   if (!prompt) return toast('请输入提示词', 'warn');
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>生成中…';
   box.className = 'result show';
-  box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
+  box.innerHTML = imgCount > 1
+    ? `<span class="spin"></span>正在并发生成 ${imgCount} 张图片…`
+    : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
     const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
-    const imgModel = $('imgModel')?.value || 'muse-image';
-    const imgSize = $('imgSize').value;
-    const imgPayload = {model: imgModel, prompt, size: imgSize, timeout:600};
+    const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
-    let r = await _playApi('/v1/images/tasks', {method:'POST',
-      body: JSON.stringify(imgPayload)});
-    const taskId = r.id;
-    const deadline = Date.now() + 15 * 60 * 1000;
-    let failures = 0;
-    while (r.status !== 'completed') {
-      if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
-      if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
-      box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      try {
-        r = await _playApi('/v1/images/tasks/' + encodeURIComponent(taskId));
-        failures = 0;
-      } catch (e) {
-        if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
+    let r;
+    if (imgCount > 1) {
+      r = await _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(imgPayload)});
+    } else {
+      r = await _playApi('/v1/images/tasks', {method:'POST', body: JSON.stringify(imgPayload)});
+      const taskId = r.id;
+      const deadline = Date.now() + 15 * 60 * 1000;
+      let failures = 0;
+      while (r.status !== 'completed') {
+        if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
+        if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
+        box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        try {
+          r = await _playApi('/v1/images/tasks/' + encodeURIComponent(taskId));
+          failures = 0;
+        } catch (e) {
+          if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
+        }
       }
     }
-    const it = (Array.isArray(r.data) && r.data[0]) || null;
-    if (!it) throw new Error('任务已完成但未返回图片数据');
-    box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功</b>
-      <span class="mono" style="color:var(--muted);margin-left:10px">${((Date.now()-t0)/1000).toFixed(1)}s · ${fmtBytes(it.bytes)}</span>
-      <img src="${esc(safeUrl(it.url))}" alt="">
+    const items = Array.isArray(r.data) ? r.data : [];
+    if (!items.length) throw new Error('任务已完成但未返回图片数据');
+    const imgsHtml = items.length > 1
+      ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:8px">` +
+        items.map(it => `<img src="${esc(safeUrl(it.url))}" alt="" style="width:100%;border-radius:8px">`).join('') + `</div>`
+      : `<img src="${esc(safeUrl(items[0].url))}" alt="">`;
+    box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功（${items.length} 张）</b>
+      <span class="mono" style="color:var(--muted);margin-left:10px">${((Date.now()-t0)/1000).toFixed(1)}s · ${fmtBytes(items[0].bytes)}</span>
+      ${imgsHtml}
       <pre class="out">${esc(JSON.stringify(r, null, 2))}</pre>`;
     loadMedia();
   }catch(e){
@@ -202,12 +250,22 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const refImgs = await _readFilesAsDataUrls('vidRefs', 10);
+    const refAll = await _readFilesAsDataUrls('vidRefs', 10);
+    const refImgs = [], refVids = [], refAuds = [];
+    for (const u of refAll) {
+      if (u.startsWith('data:video/')) refVids.push(u);
+      else if (u.startsWith('data:audio/')) refAuds.push(u);
+      else refImgs.push(u);
+    }
     const vidModel = $('vidModel')?.value || 'muse-video';
     const vidDur = parseInt($('vidDur').value) || 5;
     const vidSize = $('vidSize').value;
+    const vidMode = ($('vidMode')?.value || '').trim();
     const vidPayload = {model: vidModel, prompt, duration: vidDur, size: vidSize};
+    if (vidMode) vidPayload.video_mode = vidMode;
     if (refImgs.length) vidPayload.images = refImgs;
+    if (refVids.length) vidPayload.videos = refVids;
+    if (refAuds.length) vidPayload.audios = refAuds;
     _savePlayHistory({kind: 'video', model: vidModel, duration: vidDur, size: vidSize, prompt, ts: Date.now()});
     const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
     const deadline = Date.now() + 20 * 60 * 1000;

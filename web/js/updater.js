@@ -311,8 +311,8 @@ async function runStorageCleanup(){
       return;
     }
     const summary = en
-      ? 'Expired downloads: ' + temp + '\nExpired originals: ' + media + '\nOrphaned thumbnails: ' + thumbs
-      : '超期临时下载：' + temp + ' 项\n超期媒体原件：' + media + ' 项\n孤立缩略图：' + thumbs + ' 项';
+      ? 'Expired downloads: ' + temp + '\nExpired originals: ' + media + '\nOrphaned thumbnails: ' + thumbs + (p.protected_favorites ? '\nProtected favorites: ' + p.protected_favorites : '')
+      : '超期临时下载：' + temp + ' 项\n超期媒体原件：' + media + ' 项\n孤立缩略图：' + thumbs + ' 项' + (p.protected_favorites ? '\n已保护收藏原件：' + p.protected_favorites + ' 项' : '');
     const scope = p.include_media && p.media_retention_days > 0
       ? (en ? 'Originals older than ' + p.media_retention_days + ' days may be permanently deleted.'
             : '超过 ' + p.media_retention_days + ' 天的媒体原件可能被永久删除。')
@@ -372,7 +372,141 @@ async function loadStatus(){
   }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
+function renderSvgBarChart(containerId, items, labelKey, valueKey, color){
+  const el = $(containerId);
+  if (!el) return;
+  if (!items || !items.length){
+    el.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:18px 0;text-align:center">暂无调用数据</div>';
+    return;
+  }
+  const maxVal = Math.max(1, ...items.map(x => Number(x[valueKey] || 0)));
+  const w = Math.max(240, items.length * 24);
+  const h = 110;
+  const padB = 22, padT = 12;
+  const barArea = h - padB - padT;
+  const step = w / items.length;
+  const bw = Math.max(4, Math.min(18, step - 4));
+  const bars = items.map((x, i) => {
+    const val = Number(x[valueKey] || 0);
+    const okVal = Number(x.ok || 0);
+    const bh = Math.round((val / maxVal) * barArea);
+    const okh = val > 0 ? Math.round((okVal / maxVal) * barArea) : 0;
+    const cx = i * step + (step - bw) / 2;
+    const lbl = String(x[labelKey] || '').slice(-5);
+    const showLbl = items.length <= 12 || i % Math.ceil(items.length / 8) === 0 || i === items.length - 1;
+    const tip = `${x[labelKey] || ''}: ${val} 次 (成功 ${okVal} / 失败 ${Number(x.fail || 0)})`;
+    return `<g><title>${esc(tip)}</title>` +
+      `<rect x="${cx.toFixed(1)}" y="${(h - padB - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="2" fill="var(--bad)" opacity="0.75"/>` +
+      `<rect x="${cx.toFixed(1)}" y="${(h - padB - okh).toFixed(1)}" width="${bw.toFixed(1)}" height="${okh}" rx="2" fill="${color}"/>` +
+      (showLbl ? `<text x="${(cx + bw / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--muted)" font-size="9">${esc(lbl)}</text>` : '') +
+      `</g>`;
+  }).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:110px;display:block" preserveAspectRatio="none">${bars}</svg>`;
+}
+
+function renderAnRows(bodyId, rows){
+  const body = $(bodyId);
+  if (!body) return;
+  if (!rows || !rows.length) {
+    body.innerHTML = '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.slice(0, 8).map(r =>
+    `<tr><td class="mono ellip" style="max-width:130px" title="${esc(r.name || r.id)}">${esc(r.name || r.id)}</td>` +
+    `<td class="mono">${r.calls || 0}</td>` +
+    `<td class="mono">${r.success_rate ?? 0}%</td>` +
+    `<td class="mono">${r.avg_latency_ms ? (r.avg_latency_ms / 1000).toFixed(1) + 's' : '—'}</td></tr>`
+  ).join('');
+}
+
+async function loadAnalytics(){
+  if (!$('analyticsPanel')) return;
+  try{
+    const days = Number($('analyticsDays')?.value || 7);
+    const d = await api('/admin/analytics?days=' + encodeURIComponent(days));
+    const tot = d.totals || {};
+    const kpis = $('analyticsKpis');
+    if (kpis) {
+      kpis.innerHTML = [
+        ['总调用', String(tot.calls ?? 0)],
+        ['成功', String(tot.ok ?? 0)],
+        ['失败', String(tot.fail ?? 0)],
+        ['成功率', `${tot.success_rate ?? 0}%`],
+        ['平均耗时', tot.avg_latency_ms ? `${(tot.avg_latency_ms / 1000).toFixed(1)}s` : '—'],
+      ].map(([k, v]) => `<div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">${esc(k)}</div><div class="mono" style="font-size:16px;font-weight:600;margin-top:2px">${esc(v)}</div></div>`).join('');
+    }
+    renderSvgBarChart('analyticsDailyChart', d.daily_series || [], 'date', 'calls', 'var(--accent)');
+    renderSvgBarChart('analyticsHourlyChart', d.hourly_24h || [], 'hour', 'calls', 'var(--ok)');
+    renderAnRows('anModelBody', d.by_model);
+    renderAnRows('anKeyBody', d.by_key);
+    renderAnRows('anAccBody', d.by_account);
+  }catch(_){}
+}
+
+async function loadMaintenance(){
+  if (!$('maintenancePanel')) return;
+  try{
+    const d = await api('/admin/maintenance');
+    if ($('mtInterval')) $('mtInterval').value = String(d.keepalive_interval_min || 15);
+    if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
+    if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
+    if ($('mtLastDigest')) $('mtLastDigest').textContent = d.last_digest_date ? `上次日报发送日期：${d.last_digest_date}` : '尚未推送过日报';
+  }catch(_){}
+}
+
+async function saveMaintenance(){
+  const payload = {
+    keepalive_interval_min: Number($('mtInterval')?.value || 15),
+    daily_digest_hour: Number($('mtHour')?.value ?? 9),
+    daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
+  };
+  try{
+    await api('/admin/maintenance', {method:'PUT', body: JSON.stringify(payload)});
+    toast('维护与日报设置已保存', 'ok');
+    loadMaintenance();
+  }catch(e){ toast('保存失败：' + e.message, 'bad'); }
+}
+
+async function sendDigestNow(){
+  try{
+    await api('/admin/maintenance/digest-now', {method:'POST'});
+    toast('✓ 日报已推送到 Webhook', 'ok');
+    loadMaintenance();
+  }catch(e){ toast('推送失败：' + e.message, 'bad'); }
+}
+
+async function exportBackup(){
+  const includeSecrets = !!$('bkIncludeSecrets')?.checked;
+  if (includeSecrets && !confirm('确定导出包含明文 Cookie、子密钥与代理密码的完整备份？请妥善离线保管。')) return;
+  try{
+    const data = await api('/admin/backup/export', {method:'POST', body: JSON.stringify({include_secrets: includeSecrets})});
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-backup-${includeSecrets ? 'full' : 'redacted'}-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('备份文件已导出', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
+
+async function importBackupFile(input){
+  const f = input?.files?.[0];
+  if (!f) return;
+  const mode = $('bkImportMode')?.value || 'merge';
+  if (mode === 'replace' && !confirm('覆盖导入将替换现有账号/密钥/代理/收藏配置，确定继续？')) { input.value = ''; return; }
+  try{
+    const text = await f.text();
+    const bundle = JSON.parse(text);
+    const r = await api('/admin/backup/import', {method:'POST', body: JSON.stringify({backup: bundle, mode})});
+    toast(`✓ 恢复完成（${mode}）：账号 ${r.imported?.accounts || 0}、密钥 ${r.imported?.api_keys || 0}、代理 ${r.imported?.proxies || 0}`, 'ok');
+    refreshAll();
+  }catch(e){ toast('恢复失败：' + e.message, 'bad'); }
+  finally{ input.value = ''; }
+}
+
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

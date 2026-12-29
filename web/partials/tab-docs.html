@@ -99,9 +99,26 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">PATCH / DELETE</td><td class="mono">/admin/apikeys/{id}</td><td>编辑限流/配额/过期/模型/账号或删除子密钥</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/accounts/clear-cooldowns</td><td>一键解除全部视频冷却</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/tasks/clear</td><td>清理已结束记录：<code>{"keep":0}</code> 清理全部，<code>{"only_failed":true}</code> 仅清失败</td></tr>
-          <tr><td class="mono">POST</td><td class="mono">/admin/storage/cleanup</td><td>手动清理临时下载缓存与超期媒体</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/storage/cleanup</td><td>手动清理临时下载缓存与超期媒体（保护收藏文件）</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/usage</td><td>子 API Key 自助查询日/月/总配额、并发与过期时间</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/metrics</td><td>Prometheus 监控指标（默认需主密钥；<code>MUSE2API_METRICS_PUBLIC=1</code> 可公开）</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/admin/analytics</td><td>用量统计趋势与模型/密钥/账号聚合报表</td></tr>
+          <tr><td class="mono">GET/POST/PATCH/DEL</td><td class="mono">/admin/proxies</td><td>代理池管理、批量测试（<code>/test-all</code>）与批量分配（<code>/assign</code>）</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/backup/export|import</td><td>配置备份导出与合并/覆盖恢复</td></tr>
+          <tr><td class="mono">GET/PUT</td><td class="mono">/admin/maintenance</td><td>定时保活周期与每日日报推送设置</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/media/favorite</td><td>收藏/取消收藏媒体文件（防自动清理误删）</td></tr>
         </tbody>
       </table></div>
+
+      <h4>6.5 接入无限画布 (hetun925/infinite-canvas)</h4>
+      <div class="hint">
+        在无限画布 → 设置 → 模型渠道中新建渠道，选择 <b>OpenAI 兼容</b> 格式：
+        <br>Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型：
+        <br>• <code>muse-spark</code>：选用内置 <b>Chat Completions</b> 或 <b>Responses</b> 脚本；
+        <br>• <code>muse-image</code> / <code>muse-image-2.0</code>：选用内置 <b>Images 协议生图</b> 脚本（已兼容 <code>size: "auto"</code>、<code>n &gt; 1</code> 并发出图与 <code>/v1/images/edits</code>）；
+        <br>• <code>muse-video</code> / <code>muse-video-2.0</code>：选用内置 <b>Videos 协议视频</b> 脚本（已兼容 <code>multipart/form-data</code> + <code>input_reference</code> 及 JSON 回退）或 <b>Grok2API 协议视频</b> 脚本（已返回 <code>request_id</code> 并支持 <code>ratio</code> / <code>reference_images</code>）。
+        <br>在「系统设置 → 接入信息」或任意子密钥行点击「配置」即可一键复制无限画布专用配置与自定义多素材视频脚本。
+      </div>
 
       <h4>7. 鉴权</h4>
       <div class="hint" style="margin:0" data-i18n="auth-hint">

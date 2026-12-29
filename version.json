@@ -1,17 +1,17 @@
 {
-  "version": "1.6.39",
+  "version": "1.6.40",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.6.39 四大重磅功能全量上线：新增 SSRF 安全防护的 Webhook 消息通知引擎（支持飞书群机器人、Telegram Bot、通用 JSON + HMAC-SHA256 签名，订阅任务完成/失败/账号异常事件）；新增媒体库多选一键打包下载 ZIP（POST /admin/media/download-zip）。",
-    "账号分组与动态子密钥路由：账号支持多分组标签（PATCH/POST /admin/accounts 支持 groups），账号池新增分组筛选与「设置分组」；子 API Key 支持绑定 allowed_groups 按分组动态路由账号池，新增账号自动生效。",
-    "接口测试页全面升级：对话测试支持上传看图图片（最多 5 张多模态视觉对话）；对话/生图/生视频新增一键快捷预设与本地测试历史记录（muse2api_play_history，一键回填提示词与参数）。",
-    "1.6.38 延续：实时脱敏运行日志、审计筛选与导出、账号备注编辑与批量启用。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
+    "1.6.40 全量功能增强与无限画布（hetun925/infinite-canvas）深度适配：POST /v1/videos 与 /v1/videos/generations 支持 multipart/form-data（input_reference）与 JSON（ratio/resolution_name/reference_images），返回 request_id；/v1/images/generations 与 /v1/images/edits 支持 n=1..4 并发多图与 size=auto；内置一键生成多客户端配置（无限画布 / OpenAI Python & Node / Claude Code / LobeChat / cURL）。",
+    "安全与配额精细化：新增全局 IP 黑白名单（MUSE2API_IP_ALLOWLIST / MUSE2API_IP_DENYLIST）与子密钥 allowed_ips（CIDR）；子密钥新增并发上限 max_concurrency、月/总量限额与端点限制 allowed_endpoints，并新增自助查询端点 GET /v1/usage 与 /v1/dashboard/billing/usage。",
+    "高可用与运维监控：新增账号健康分与智能熔断器（连续失败自动熔断冷却、择优调度）；新增代理池管理（批量导入、出口 IP/延迟检测、批量/轮询分配）；新增用量统计 SVG 仪表盘（/admin/analytics）、Prometheus /metrics 指标端点、配置备份与合并/覆盖恢复、定时保活间隔与每日日报 Webhook。",
+    "媒体与测试页升级：媒体库关联生成任务提示词/模型并支持搜索与收藏保护（防过期自动清理误删）；接口测试页新增多图并发/多行批量提示词出图，以及视频编辑/续拍（video_mode）与视频/音频参考素材上传。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.6.39 major feature release: adds SSRF-safe Webhook notifications (Feishu bot, Telegram bot, generic JSON with optional HMAC-SHA256 signature for task_completed, task_failed, and account_error events); adds Media Library multi-select ZIP download (POST /admin/media/download-zip).",
-    "Account groups & dynamic sub-key routing: accounts support multiple group tags (groups field on POST/PATCH /admin/accounts) with pool filtering and Edit groups action; sub-API-keys support allowed_groups for dynamic pool routing as accounts join or leave groups.",
-    "Playground upgrades: adds multimodal vision image upload (up to 5 images) to Streaming Chat Test, one-click quick presets for chat/image/video, and local test history with one-click restore.",
-    "Carries forward 1.6.38: live redacted server logs, audit log filters/export, account note editing, and batch enable. Extension stays 1.0.4 and userscript 1.1.3."
+    "1.6.40 major release & Infinite Canvas (hetun925/infinite-canvas) compatibility: POST /v1/videos & /v1/videos/generations now accept multipart/form-data (input_reference) and JSON (ratio/resolution_name/reference_images) and return request_id; /v1/images/generations & /v1/images/edits support parallel n=1..4 and size=auto; adds one-click multi-client config snippet generator.",
+    "Security & fine-grained sub-key controls: adds global IP allowlist/denylist (MUSE2API_IP_ALLOWLIST / MUSE2API_IP_DENYLIST) and per-key allowed_ips (CIDR); adds max_concurrency, monthly_limit, total_limit, allowed_endpoints, and self-service GET /v1/usage & /v1/dashboard/billing/usage.",
+    "Reliability & operations: adds account health score & smart circuit breaker, managed proxy pool (CRUD, batch import, exit-IP/latency test, bulk/round-robin assign), SVG usage analytics dashboard (/admin/analytics), Prometheus /metrics, config backup & restore (merge/replace), and configurable keepalive interval with daily Webhook digest.",
+    "Media & Playground upgrades: media library links task prompt/model metadata with prompt search and favorite protection from retention cleanup; Playground adds multi-image/batch-prompt generation and video edit/extend (video_mode) with video/audio reference uploads. Extension stays 1.0.4 and userscript 1.1.3."
   ]
 }

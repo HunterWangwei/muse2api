@@ -236,6 +236,22 @@ class Store:
         )
         raw_wh = _read(self._webhook_file, {})
         self.webhook: dict = raw_wh if isinstance(raw_wh, dict) else {}
+        base_data = os.path.dirname(cfg.accounts_file)
+        self._proxies_file = getattr(cfg, "proxies_file", os.path.join(base_data, "proxies.json"))
+        raw_px = _read(self._proxies_file, [])
+        self.proxies: list[dict] = raw_px if isinstance(raw_px, list) else []
+        self._analytics_file = getattr(cfg, "analytics_file", os.path.join(base_data, "analytics.json"))
+        raw_an = _read(self._analytics_file, {"daily": {}, "hourly": {}})
+        self.analytics: dict = raw_an if isinstance(raw_an, dict) else {"daily": {}, "hourly": {}}
+        self.analytics.setdefault("daily", {})
+        self.analytics.setdefault("hourly", {})
+        self._last_analytics_disk_write = 0.0
+        self._media_meta_file = getattr(cfg, "media_meta_file", os.path.join(base_data, "media_meta.json"))
+        raw_mm = _read(self._media_meta_file, {})
+        self.media_meta: dict[str, dict] = raw_mm if isinstance(raw_mm, dict) else {}
+        self._maintenance_file = getattr(cfg, "maintenance_file", os.path.join(base_data, "maintenance.json"))
+        raw_mt = _read(self._maintenance_file, {})
+        self.maintenance: dict = raw_mt if isinstance(raw_mt, dict) else {}
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
@@ -308,6 +324,13 @@ class Store:
                 item["video_cooldown_until"] = v_until if v_until > now else None
                 item["video_cooldown_left"] = max(0, v_until - now)
                 item["video_cooldown_reason"] = (a.get("video_cooldown_reason") or "") if v_until > now else ""
+                c_until = int(a.get("circuit_open_until") or 0)
+                item["health_score"] = self.account_health_score(a, now)
+                item["consecutive_failures"] = int(a.get("consecutive_failures") or 0)
+                item["circuit_open_until"] = c_until if c_until > now else None
+                item["circuit_open_left"] = max(0, c_until - now)
+                item["circuit_reason"] = (a.get("circuit_reason") or "") if c_until > now else ""
+                item["avg_latency_ms"] = int(a.get("avg_latency_ms") or 0)
                 out.append(item)
             return out
 
@@ -321,6 +344,8 @@ class Store:
             return changed
 
     VIDEO_WINDOW_SEC = 86400
+    CIRCUIT_BREAKER_THRESHOLD = 3
+    CIRCUIT_BREAKER_COOLDOWN_SEC = 600
     VIDEO_WEEKLY_COOLDOWN_SEC = 7 * 86400  # 命中过去/最近 7 天视频额度上限时冷却 7 天
     VIDEO_REGION_COOLDOWN_SEC = 12 * 3600  # 命中账号/出口地区不支持视频生成时冷却 12 小时（改代理自动解除）
     VIDEO_QUOTA_MIN_COOLDOWN = 1800      # 至少冷却 30 分钟
@@ -691,6 +716,71 @@ class Store:
             return pr.strip().lower()
         return "__direct__"
 
+    @staticmethod
+    def account_health_score(acc: dict, now: float | None = None) -> int:
+        cur = now if now is not None else time.time()
+        hist = acc.get("health_history") or []
+        valid = [1 if int(x) else 0 for x in hist[-10:] if isinstance(x, (int, float, bool))]
+        score = int(round((sum(valid) / len(valid)) * 100)) if valid else 100
+        if (acc.get("circuit_open_until") or 0) > cur:
+            score = max(0, score - 30)
+        if acc.get("ok") is False:
+            score = min(score, 20)
+        return max(0, min(100, score))
+
+    def record_account_outcome(self, aid: str, ok: bool, latency_ms: int | None = None,
+                               reason: str = "") -> dict | None:
+        with _LOCK:
+            now = int(time.time())
+            for a in self.accounts:
+                if a["id"] != aid:
+                    continue
+                hist = [1 if int(x) else 0 for x in (a.get("health_history") or [])
+                        if isinstance(x, (int, float, bool))]
+                hist.append(1 if ok else 0)
+                a["health_history"] = hist[-10:]
+                if latency_ms is not None and latency_ms > 0:
+                    prev_lat = float(a.get("avg_latency_ms") or 0)
+                    a["avg_latency_ms"] = int(round(latency_ms if prev_lat <= 0 else (prev_lat * 0.7 + latency_ms * 0.3)))
+                if ok:
+                    a["consecutive_failures"] = 0
+                    a["circuit_open_until"] = 0
+                    a["circuit_reason"] = ""
+                else:
+                    cf = int(a.get("consecutive_failures") or 0) + 1
+                    a["consecutive_failures"] = cf
+                    if cf >= self.CIRCUIT_BREAKER_THRESHOLD:
+                        a["circuit_open_until"] = now + self.CIRCUIT_BREAKER_COOLDOWN_SEC
+                        a["circuit_reason"] = (reason or "连续失败触发熔断")[:160]
+                _write(self.cfg.accounts_file, self.accounts)
+                return a
+            return None
+
+    def clear_circuit_breaker(self, aid: str) -> bool:
+        with _LOCK:
+            for a in self.accounts:
+                if a["id"] == aid:
+                    a["consecutive_failures"] = 0
+                    a["circuit_open_until"] = 0
+                    a["circuit_reason"] = ""
+                    _write(self.cfg.accounts_file, self.accounts)
+                    return True
+            return False
+
+    def clear_all_circuit_breakers(self) -> int:
+        with _LOCK:
+            now = int(time.time())
+            cleared = 0
+            for a in self.accounts:
+                if (a.get("circuit_open_until") or 0) > now or int(a.get("consecutive_failures") or 0) > 0:
+                    if (a.get("circuit_open_until") or 0) > now:
+                        cleared += 1
+                    a["consecutive_failures"] = 0
+                    a["circuit_open_until"] = 0
+                    a["circuit_reason"] = ""
+            _write(self.cfg.accounts_file, self.accounts)
+            return cleared
+
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
                      exclude_ids: set[str] | list[str] | None = None,
@@ -741,9 +831,24 @@ class Store:
                 candidates = healthy if healthy else live
 
             avoid_p = set(avoid_proxies or ())
+            non_circuit = [a for a in candidates if (a.get("circuit_open_until") or 0) <= now]
+            if non_circuit:
+                candidates = non_circuit
+            else:
+                candidates.sort(key=lambda a: (a.get("circuit_open_until") or 0))
+                acc = candidates[0]
+                self._sticky_id = acc["id"]
+                self._sticky_count = 1
+                if record_use:
+                    acc["last_used"] = now
+                    acc["use_count"] = acc.get("use_count", 0) + 1
+                    _write(self.cfg.accounts_file, self.accounts)
+                return acc
+
             if is_video:
                 candidates.sort(key=lambda a: (
                     1 if (avoid_p and self._account_proxy_key(a) in avoid_p) else 0,
+                    0 if self.account_health_score(a, now) >= 60 else 1,
                     a.get("last_used") or 0.0,
                     len(self._prune_video_ts(a, now)),
                     a.get("use_count") or 0,
@@ -751,6 +856,7 @@ class Store:
             else:
                 candidates.sort(key=lambda a: (
                     1 if (avoid_p and self._account_proxy_key(a) in avoid_p) else 0,
+                    0 if self.account_health_score(a, now) >= 60 else 1,
                     a.get("last_used") or 0.0,
                     a.get("use_count") or 0,
                 ))
@@ -980,7 +1086,12 @@ class Store:
                     allowed_models: list[str] | None = None,
                     enabled: bool = True, note: str = "",
                     rpm_limit: int = 0, daily_limit: int = 0,
-                    expires_at: int | None = None) -> dict:
+                    expires_at: int | None = None,
+                    max_concurrency: int = 0,
+                    monthly_limit: int = 0,
+                    total_limit: int = 0,
+                    allowed_endpoints: list[str] | None = None,
+                    allowed_ips: list[str] | None = None) -> dict:
         with _LOCK:
             now = int(time.time())
             item = {
@@ -991,11 +1102,18 @@ class Store:
                 "allowed_accounts": list(dict.fromkeys(str(x).strip() for x in (allowed_accounts or []) if str(x).strip())),
                 "allowed_groups": normalize_groups(allowed_groups),
                 "allowed_models": list(dict.fromkeys(str(x).strip() for x in (allowed_models or []) if str(x).strip())),
+                "allowed_endpoints": list(dict.fromkeys(str(x).strip().lower() for x in (allowed_endpoints or []) if str(x).strip().lower() in ("chat", "image", "video"))),
+                "allowed_ips": list(dict.fromkeys(str(x).strip() for x in (allowed_ips or []) if str(x).strip())),
                 "rpm_limit": max(0, int(rpm_limit or 0)),
                 "daily_limit": max(0, int(daily_limit or 0)),
+                "monthly_limit": max(0, int(monthly_limit or 0)),
+                "total_limit": max(0, int(total_limit or 0)),
+                "max_concurrency": max(0, int(max_concurrency or 0)),
                 "expires_at": int(expires_at) if (expires_at is not None and int(expires_at) > 0) else None,
                 "daily_date": "",
                 "daily_count": 0,
+                "monthly_ym": "",
+                "monthly_count": 0,
                 "note": str(note or "").strip()[:300],
                 "created_at": now,
                 "updated_at": now,
@@ -1027,10 +1145,25 @@ class Store:
                     k["allowed_models"] = list(dict.fromkeys(
                         str(x).strip() for x in kw["allowed_models"] if str(x).strip()
                     ))
+                if "allowed_endpoints" in kw and kw["allowed_endpoints"] is not None:
+                    k["allowed_endpoints"] = list(dict.fromkeys(
+                        str(x).strip().lower() for x in kw["allowed_endpoints"]
+                        if str(x).strip().lower() in ("chat", "image", "video")
+                    ))
+                if "allowed_ips" in kw and kw["allowed_ips"] is not None:
+                    k["allowed_ips"] = list(dict.fromkeys(
+                        str(x).strip() for x in kw["allowed_ips"] if str(x).strip()
+                    ))
                 if "rpm_limit" in kw and kw["rpm_limit"] is not None:
                     k["rpm_limit"] = max(0, int(kw["rpm_limit"] or 0))
                 if "daily_limit" in kw and kw["daily_limit"] is not None:
                     k["daily_limit"] = max(0, int(kw["daily_limit"] or 0))
+                if "monthly_limit" in kw and kw["monthly_limit"] is not None:
+                    k["monthly_limit"] = max(0, int(kw["monthly_limit"] or 0))
+                if "total_limit" in kw and kw["total_limit"] is not None:
+                    k["total_limit"] = max(0, int(kw["total_limit"] or 0))
+                if "max_concurrency" in kw and kw["max_concurrency"] is not None:
+                    k["max_concurrency"] = max(0, int(kw["max_concurrency"] or 0))
                 if "expires_at" in kw:
                     val = kw["expires_at"]
                     k["expires_at"] = int(val) if (val is not None and int(val) > 0) else None
@@ -1050,18 +1183,62 @@ class Store:
                 return True
             return False
 
-    def reset_api_key_daily(self, kid: str) -> dict | None:
+    def reset_api_key_daily(self, kid: str, *, reset_monthly: bool = False,
+                            reset_total: bool = False) -> dict | None:
         with _LOCK:
             now = int(time.time())
             today = time.strftime("%Y-%m-%d", time.localtime(now))
+            ym = time.strftime("%Y-%m", time.localtime(now))
             for k in self.api_keys:
                 if k.get("id") == kid:
                     k["daily_date"] = today
                     k["daily_count"] = 0
+                    if reset_monthly:
+                        k["monthly_ym"] = ym
+                        k["monthly_count"] = 0
+                    if reset_total:
+                        k["use_count"] = 0
                     k["updated_at"] = now
                     _write(self._api_keys_file, self.api_keys)
                     return dict(k)
             return None
+
+    def consume_api_key_quota(self, kid: str) -> tuple[bool, str]:
+        """Atomically enforce daily/monthly/total limits and increment usage counters."""
+        with _LOCK:
+            now = int(time.time())
+            lt = time.localtime(now)
+            today = time.strftime("%Y-%m-%d", lt)
+            ym = time.strftime("%Y-%m", lt)
+            now_mono = time.monotonic()
+            for k in self.api_keys:
+                if k.get("id") != kid:
+                    continue
+                if k.get("daily_date") != today:
+                    k["daily_date"] = today
+                    k["daily_count"] = 0
+                if k.get("monthly_ym") != ym:
+                    k["monthly_ym"] = ym
+                    k["monthly_count"] = 0
+                d_lim = int(k.get("daily_limit") or 0)
+                if d_lim > 0 and int(k.get("daily_count") or 0) >= d_lim:
+                    return False, f"当前 API Key 今日调用次数已达上限 ({d_lim}/天)"
+                m_lim = int(k.get("monthly_limit") or 0)
+                if m_lim > 0 and int(k.get("monthly_count") or 0) >= m_lim:
+                    return False, f"当前 API Key 本月调用次数已达上限 ({m_lim}/月)"
+                t_lim = int(k.get("total_limit") or 0)
+                if t_lim > 0 and int(k.get("use_count") or 0) >= t_lim:
+                    return False, f"当前 API Key 总调用次数已达上限 ({t_lim} 次)"
+                first = k.get("last_used") is None
+                k["last_used"] = now
+                k["use_count"] = int(k.get("use_count") or 0) + 1
+                k["daily_count"] = int(k.get("daily_count") or 0) + 1
+                k["monthly_count"] = int(k.get("monthly_count") or 0) + 1
+                if first or (now_mono - self._last_apikey_disk_write) >= 5.0:
+                    _write(self._api_keys_file, self.api_keys)
+                    self._last_apikey_disk_write = now_mono
+                return True, ""
+            return True, ""
 
     def touch_api_key(self, kid: str, enforce_daily: bool = True) -> tuple[bool, int]:
         """Record one API key call and enforce optional daily_limit.
@@ -1098,3 +1275,488 @@ class Store:
             self.webhook = dict(cfg_dict or {})
             _write(self._webhook_file, self.webhook)
             return dict(self.webhook)
+
+    # ---------- 代理池管理 ----------
+    @staticmethod
+    def public_proxy_item(item: dict) -> dict:
+        px = public_proxy(item.get("proxy"))
+        return {
+            "id": item.get("id"),
+            "name": item.get("name") or item.get("id"),
+            "proxy": px,
+            "tags": list(item.get("tags") or []),
+            "enabled": bool(item.get("enabled", True)),
+            "status": dict(item.get("status") or {}),
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+
+    def list_proxies(self) -> list[dict]:
+        with _LOCK:
+            return [self.public_proxy_item(p) for p in self.proxies]
+
+    def get_proxy(self, pid: str) -> dict | None:
+        with _LOCK:
+            for p in self.proxies:
+                if p.get("id") == pid:
+                    return dict(p)
+            return None
+
+    def add_proxy(self, name: str, proxy_cfg: dict, tags: list[str] | str | None = None,
+                  enabled: bool = True) -> dict:
+        with _LOCK:
+            now = int(time.time())
+            pid = "px_" + uuid.uuid4().hex[:10]
+            item = {
+                "id": pid,
+                "name": str(name or "").strip()[:80] or pid,
+                "proxy": dict(proxy_cfg or {}),
+                "tags": normalize_groups(tags),
+                "enabled": bool(enabled),
+                "status": {},
+                "created_at": now,
+                "updated_at": now,
+            }
+            self.proxies.append(item)
+            _write(self._proxies_file, self.proxies)
+            return self.public_proxy_item(item)
+
+    def update_proxy(self, pid: str, **kw) -> dict | None:
+        with _LOCK:
+            for p in self.proxies:
+                if p.get("id") != pid:
+                    continue
+                if "name" in kw and kw["name"] is not None:
+                    p["name"] = str(kw["name"]).strip()[:80] or p.get("name", pid)
+                if "proxy" in kw and kw["proxy"] is not None:
+                    p["proxy"] = dict(kw["proxy"])
+                if "tags" in kw and kw["tags"] is not None:
+                    p["tags"] = normalize_groups(kw["tags"])
+                if "enabled" in kw and kw["enabled"] is not None:
+                    p["enabled"] = bool(kw["enabled"])
+                p["updated_at"] = int(time.time())
+                _write(self._proxies_file, self.proxies)
+                return self.public_proxy_item(p)
+            return None
+
+    def update_proxy_test(self, pid: str, result: dict) -> dict | None:
+        with _LOCK:
+            for p in self.proxies:
+                if p.get("id") != pid:
+                    continue
+                p["status"] = dict(result or {})
+                p["updated_at"] = int(time.time())
+                _write(self._proxies_file, self.proxies)
+                return self.public_proxy_item(p)
+            return None
+
+    def delete_proxy(self, pid: str) -> bool:
+        with _LOCK:
+            n = len(self.proxies)
+            self.proxies = [p for p in self.proxies if p.get("id") != pid]
+            if len(self.proxies) != n:
+                _write(self._proxies_file, self.proxies)
+                return True
+            return False
+
+    # ---------- 用量统计 ----------
+    def record_usage_event(self, kind: str, model: str, key_id: str | None,
+                           account_id: str | None, ok: bool, latency_ms: int = 0) -> None:
+        with _LOCK:
+            now = int(time.time())
+            lt = time.localtime(now)
+            day = time.strftime("%Y-%m-%d", lt)
+            hour = time.strftime("%Y-%m-%d %H", lt)
+            daily = self.analytics.setdefault("daily", {})
+            d_rec = daily.setdefault(day, {
+                "calls": 0, "ok": 0, "fail": 0,
+                "latency_ms_sum": 0, "latency_count": 0,
+                "by_model": {}, "by_key": {}, "by_account": {}, "by_kind": {},
+            })
+            d_rec["calls"] = int(d_rec.get("calls") or 0) + 1
+            if ok:
+                d_rec["ok"] = int(d_rec.get("ok") or 0) + 1
+            else:
+                d_rec["fail"] = int(d_rec.get("fail") or 0) + 1
+            lat = int(latency_ms or 0)
+            if lat > 0:
+                d_rec["latency_ms_sum"] = int(d_rec.get("latency_ms_sum") or 0) + lat
+                d_rec["latency_count"] = int(d_rec.get("latency_count") or 0) + 1
+
+            def _bump(bucket_name: str, item_key: str):
+                bucket = d_rec.setdefault(bucket_name, {})
+                row = bucket.setdefault(item_key, {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0})
+                row["calls"] = int(row.get("calls") or 0) + 1
+                row["ok" if ok else "fail"] = int(row.get("ok" if ok else "fail") or 0) + 1
+                if lat > 0:
+                    row["latency_ms_sum"] = int(row.get("latency_ms_sum") or 0) + lat
+                    row["latency_count"] = int(row.get("latency_count") or 0) + 1
+
+            _bump("by_kind", str(kind or "unknown"))
+            _bump("by_model", str(model or "unknown"))
+            _bump("by_key", str(key_id or "master"))
+            if account_id:
+                _bump("by_account", str(account_id))
+
+            hourly = self.analytics.setdefault("hourly", {})
+            h_rec = hourly.setdefault(hour, {"calls": 0, "ok": 0, "fail": 0})
+            h_rec["calls"] = int(h_rec.get("calls") or 0) + 1
+            h_rec["ok" if ok else "fail"] = int(h_rec.get("ok" if ok else "fail") or 0) + 1
+
+            # Prune daily to last 30 days and hourly to last 48 hours
+            if len(daily) > 30:
+                for old_d in sorted(daily.keys())[:-30]:
+                    daily.pop(old_d, None)
+            if len(hourly) > 48:
+                for old_h in sorted(hourly.keys())[:-48]:
+                    hourly.pop(old_h, None)
+
+            now_mono = time.monotonic()
+            if self._last_analytics_disk_write == 0.0 or (now_mono - self._last_analytics_disk_write) >= 10.0:
+                _write(self._analytics_file, self.analytics)
+                self._last_analytics_disk_write = now_mono
+
+    def flush_analytics(self) -> None:
+        with _LOCK:
+            if self._last_analytics_disk_write > 0.0:
+                _write(self._analytics_file, self.analytics)
+                self._last_analytics_disk_write = time.monotonic()
+
+    def get_analytics(self, days: int = 7) -> dict:
+        days = max(1, min(int(days or 7), 30))
+        with _LOCK:
+            now = int(time.time())
+            daily = self.analytics.get("daily") or {}
+            hourly = self.analytics.get("hourly") or {}
+            day_keys = [
+                time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+                for i in range(days - 1, -1, -1)
+            ]
+            hour_keys = [
+                time.strftime("%Y-%m-%d %H", time.localtime(now - i * 3600))
+                for i in range(23, -1, -1)
+            ]
+            totals = {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0}
+            by_model: dict[str, dict] = {}
+            by_key: dict[str, dict] = {}
+            by_account: dict[str, dict] = {}
+            by_kind: dict[str, dict] = {}
+            daily_series = []
+
+            def _merge(dst: dict[str, dict], src: dict | None):
+                for k, v in (src or {}).items():
+                    row = dst.setdefault(k, {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0})
+                    for fld in ("calls", "ok", "fail", "latency_ms_sum", "latency_count"):
+                        row[fld] += int(v.get(fld) or 0)
+
+            for dk in day_keys:
+                rec = daily.get(dk) or {}
+                c = int(rec.get("calls") or 0)
+                o = int(rec.get("ok") or 0)
+                f = int(rec.get("fail") or 0)
+                ls = int(rec.get("latency_ms_sum") or 0)
+                lc = int(rec.get("latency_count") or 0)
+                totals["calls"] += c
+                totals["ok"] += o
+                totals["fail"] += f
+                totals["latency_ms_sum"] += ls
+                totals["latency_count"] += lc
+                daily_series.append({
+                    "date": dk,
+                    "calls": c,
+                    "ok": o,
+                    "fail": f,
+                    "avg_latency_ms": int(round(ls / lc)) if lc > 0 else 0,
+                })
+                _merge(by_model, rec.get("by_model"))
+                _merge(by_key, rec.get("by_key"))
+                _merge(by_account, rec.get("by_account"))
+                _merge(by_kind, rec.get("by_kind"))
+
+            hourly_24h = []
+            for hk in hour_keys:
+                rec = hourly.get(hk) or {}
+                hourly_24h.append({
+                    "hour": hk[-2:],
+                    "label": hk,
+                    "calls": int(rec.get("calls") or 0),
+                    "ok": int(rec.get("ok") or 0),
+                    "fail": int(rec.get("fail") or 0),
+                })
+
+            key_names = {"master": "主密钥"}
+            for k in self.api_keys:
+                key_names[str(k.get("id"))] = str(k.get("name") or k.get("id"))
+            acc_names = {str(a.get("id")): str(a.get("label") or a.get("id")) for a in self.accounts}
+
+            def _fmt_rows(bucket: dict[str, dict], names: dict[str, str] | None = None):
+                out = []
+                for k, v in bucket.items():
+                    c = v["calls"]
+                    out.append({
+                        "id": k,
+                        "name": (names or {}).get(k, k),
+                        "calls": c,
+                        "ok": v["ok"],
+                        "fail": v["fail"],
+                        "success_rate": round((v["ok"] / c) * 100, 1) if c > 0 else 0.0,
+                        "avg_latency_ms": int(round(v["latency_ms_sum"] / v["latency_count"])) if v["latency_count"] > 0 else 0,
+                    })
+                out.sort(key=lambda r: (-r["calls"], r["id"]))
+                return out
+
+            tot_c = totals["calls"]
+            return {
+                "days": days,
+                "totals": {
+                    "calls": tot_c,
+                    "ok": totals["ok"],
+                    "fail": totals["fail"],
+                    "success_rate": round((totals["ok"] / tot_c) * 100, 1) if tot_c > 0 else 0.0,
+                    "avg_latency_ms": int(round(totals["latency_ms_sum"] / totals["latency_count"])) if totals["latency_count"] > 0 else 0,
+                },
+                "daily_series": daily_series,
+                "hourly_24h": hourly_24h,
+                "by_model": _fmt_rows(by_model),
+                "by_key": _fmt_rows(by_key, key_names),
+                "by_account": _fmt_rows(by_account, acc_names),
+                "by_kind": {k: {"calls": v["calls"], "ok": v["ok"], "fail": v["fail"]} for k, v in by_kind.items()},
+            }
+
+    # ---------- 定时维护配置 ----------
+    def get_maintenance(self) -> dict:
+        defaults = {
+            "keepalive_interval_min": 15,
+            "daily_digest_enabled": False,
+            "daily_digest_hour": 9,
+            "daily_quota_refresh": False,
+            "last_digest_date": "",
+        }
+        with _LOCK:
+            merged = dict(defaults)
+            if isinstance(self.maintenance, dict):
+                merged.update(self.maintenance)
+            return merged
+
+    def save_maintenance(self, cfg_dict: dict) -> dict:
+        with _LOCK:
+            cur = self.get_maintenance()
+            if "keepalive_interval_min" in cfg_dict:
+                try:
+                    cur["keepalive_interval_min"] = max(5, min(1440, int(cfg_dict["keepalive_interval_min"])))
+                except (TypeError, ValueError):
+                    pass
+            if "daily_digest_enabled" in cfg_dict:
+                cur["daily_digest_enabled"] = bool(cfg_dict["daily_digest_enabled"])
+            if "daily_digest_hour" in cfg_dict:
+                try:
+                    cur["daily_digest_hour"] = max(0, min(23, int(cfg_dict["daily_digest_hour"])))
+                except (TypeError, ValueError):
+                    pass
+            if "daily_quota_refresh" in cfg_dict:
+                cur["daily_quota_refresh"] = bool(cfg_dict["daily_quota_refresh"])
+            if "last_digest_date" in cfg_dict and isinstance(cfg_dict["last_digest_date"], str):
+                cur["last_digest_date"] = cfg_dict["last_digest_date"][:20]
+            self.maintenance = cur
+            _write(self._maintenance_file, self.maintenance)
+            return dict(cur)
+
+    # ---------- 媒体收藏元数据 ----------
+    def is_media_favorite(self, name: str) -> bool:
+        with _LOCK:
+            rec = self.media_meta.get(name)
+            return bool(isinstance(rec, dict) and rec.get("favorite"))
+
+    def favorite_media_names(self) -> set[str]:
+        with _LOCK:
+            return {
+                name for name, rec in self.media_meta.items()
+                if isinstance(rec, dict) and rec.get("favorite")
+            }
+
+    def set_media_favorite(self, name: str, favorite: bool) -> dict:
+        with _LOCK:
+            rec = dict(self.media_meta.get(name) or {})
+            rec["favorite"] = bool(favorite)
+            rec["updated_at"] = int(time.time())
+            if rec["favorite"]:
+                self.media_meta[name] = rec
+            else:
+                self.media_meta.pop(name, None)
+            _write(self._media_meta_file, self.media_meta)
+            return {"name": name, "favorite": bool(favorite)}
+
+    def remove_media_meta(self, name: str) -> None:
+        with _LOCK:
+            if name in self.media_meta:
+                self.media_meta.pop(name, None)
+                _write(self._media_meta_file, self.media_meta)
+
+    # ---------- 配置备份与恢复 ----------
+    def export_backup(self, include_secrets: bool = False,
+                      queue_settings: dict | None = None) -> dict:
+        with _LOCK:
+            if include_secrets:
+                accs = [dict(a) for a in self.accounts]
+                keys = [dict(k) for k in self.api_keys]
+                proxies = [dict(p) for p in self.proxies]
+                wh = dict(self.webhook)
+            else:
+                accs = [self.public_account(a) for a in self.accounts]
+                keys = [{k: v for k, v in item.items() if k != "key"} for item in self.api_keys]
+                proxies = [self.public_proxy_item(p) for p in self.proxies]
+                wh = {k: v for k, v in self.webhook.items() if k != "secret"}
+            return {
+                "format": "muse2api-backup-v1",
+                "exported_at": int(time.time()),
+                "include_secrets": bool(include_secrets),
+                "accounts": accs,
+                "api_keys": keys,
+                "proxies": proxies,
+                "webhook": wh,
+                "maintenance": self.get_maintenance(),
+                "media_meta": {k: dict(v) for k, v in self.media_meta.items() if isinstance(v, dict)},
+                "queue_settings": dict(queue_settings or {}),
+            }
+
+    def import_backup(self, bundle: dict, mode: str = "merge") -> dict:
+        if not isinstance(bundle, dict) or bundle.get("format") not in ("muse2api-backup-v1", None):
+            raise ValueError("不支持的备份文件格式")
+        if mode not in ("merge", "replace"):
+            raise ValueError("mode 仅支持 merge 或 replace")
+        counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0}
+        with _LOCK:
+            if isinstance(bundle.get("accounts"), list):
+                incoming_accs = [a for a in bundle["accounts"] if isinstance(a, dict) and a.get("id")]
+                if mode == "replace":
+                    new_accs = []
+                    for a in incoming_accs:
+                        item = dict(a)
+                        ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
+                        item["cookies"] = ck
+                        item["cookies_exp"] = ce
+                        item["groups"] = normalize_groups(item.get("groups"))
+                        if item.get("proxy") is not None and not isinstance(item.get("proxy"), dict):
+                            item["proxy"] = {}
+                        new_accs.append(item)
+                    self.accounts = new_accs
+                    counts["accounts"] = len(new_accs)
+                else:
+                    by_id = {a.get("id"): a for a in self.accounts}
+                    for a in incoming_accs:
+                        aid = a["id"]
+                        if aid in by_id:
+                            target = by_id[aid]
+                            for k in ("label", "enabled", "note"):
+                                if k in a:
+                                    target[k] = a[k]
+                            if "groups" in a:
+                                target["groups"] = normalize_groups(a.get("groups"))
+                            if a.get("cookies"):
+                                ck, ce = clean_auth_cookies(a.get("cookies"), a.get("cookies_exp") or target.get("cookies_exp"))
+                                target["cookies"] = ck
+                                target["cookies_exp"] = ce
+                            if isinstance(a.get("proxy"), dict) and a["proxy"].get("server"):
+                                px = dict(a["proxy"])
+                                if not px.get("password") and isinstance(target.get("proxy"), dict) and target["proxy"].get("server") == px.get("server"):
+                                    if target["proxy"].get("password"):
+                                        px["password"] = target["proxy"]["password"]
+                                px.pop("has_password", None)
+                                target["proxy"] = px
+                        else:
+                            item = dict(a)
+                            ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
+                            item["cookies"] = ck
+                            item["cookies_exp"] = ce
+                            item["groups"] = normalize_groups(item.get("groups"))
+                            if isinstance(item.get("proxy"), dict):
+                                item["proxy"].pop("has_password", None)
+                            self.accounts.append(item)
+                            by_id[aid] = item
+                        counts["accounts"] += 1
+                _write(self.cfg.accounts_file, self.accounts)
+
+            if isinstance(bundle.get("api_keys"), list):
+                incoming_keys = [k for k in bundle["api_keys"] if isinstance(k, dict) and k.get("id")]
+                if mode == "replace":
+                    valid_keys = [dict(k) for k in incoming_keys if k.get("key")]
+                    self.api_keys = valid_keys
+                    counts["api_keys"] = len(valid_keys)
+                else:
+                    by_id = {k.get("id"): k for k in self.api_keys}
+                    for k in incoming_keys:
+                        kid = k["id"]
+                        if kid in by_id:
+                            target = by_id[kid]
+                            for fld in ("name", "enabled", "allowed_accounts", "allowed_groups", "allowed_models",
+                                        "allowed_endpoints", "allowed_ips", "rpm_limit", "daily_limit",
+                                        "monthly_limit", "total_limit", "max_concurrency", "expires_at", "note"):
+                                if fld in k:
+                                    target[fld] = k[fld]
+                            if k.get("key"):
+                                target["key"] = k["key"]
+                            counts["api_keys"] += 1
+                        elif k.get("key"):
+                            item = dict(k)
+                            self.api_keys.append(item)
+                            by_id[kid] = item
+                            counts["api_keys"] += 1
+                _write(self._api_keys_file, self.api_keys)
+
+            if isinstance(bundle.get("proxies"), list):
+                incoming_px = [p for p in bundle["proxies"] if isinstance(p, dict) and p.get("id")]
+                if mode == "replace":
+                    new_px = []
+                    for p in incoming_px:
+                        item = dict(p)
+                        if isinstance(item.get("proxy"), dict):
+                            item["proxy"].pop("has_password", None)
+                        new_px.append(item)
+                    self.proxies = new_px
+                    counts["proxies"] = len(new_px)
+                else:
+                    by_id = {p.get("id"): p for p in self.proxies}
+                    for p in incoming_px:
+                        pid = p["id"]
+                        item = dict(p)
+                        if isinstance(item.get("proxy"), dict):
+                            px = dict(item["proxy"])
+                            px.pop("has_password", None)
+                            if pid in by_id and not px.get("password") and isinstance(by_id[pid].get("proxy"), dict):
+                                old_px = by_id[pid]["proxy"]
+                                if old_px.get("server") == px.get("server") and old_px.get("password"):
+                                    px["password"] = old_px["password"]
+                            item["proxy"] = px
+                        if pid in by_id:
+                            by_id[pid].update(item)
+                        else:
+                            self.proxies.append(item)
+                            by_id[pid] = item
+                        counts["proxies"] += 1
+                _write(self._proxies_file, self.proxies)
+
+            if isinstance(bundle.get("webhook"), dict) and bundle["webhook"]:
+                wh = dict(bundle["webhook"])
+                if mode == "merge" and not wh.get("secret") and self.webhook.get("secret"):
+                    wh["secret"] = self.webhook["secret"]
+                self.webhook = wh
+                _write(self._webhook_file, self.webhook)
+                counts["webhook"] = 1
+
+            if isinstance(bundle.get("maintenance"), dict) and bundle["maintenance"]:
+                self.save_maintenance(bundle["maintenance"])
+                counts["maintenance"] = 1
+
+            if isinstance(bundle.get("media_meta"), dict):
+                if mode == "replace":
+                    self.media_meta = {
+                        str(k): dict(v) for k, v in bundle["media_meta"].items()
+                        if isinstance(v, dict) and v.get("favorite")
+                    }
+                else:
+                    for k, v in bundle["media_meta"].items():
+                        if isinstance(v, dict) and v.get("favorite"):
+                            self.media_meta[str(k)] = dict(v)
+                _write(self._media_meta_file, self.media_meta)
+                counts["media_meta"] = len(self.media_meta)
+        return counts

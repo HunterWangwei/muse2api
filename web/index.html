@@ -220,12 +220,63 @@
       <div><label for="akDaily">每日限额（0=不限）</label><input id="akDaily" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akExpires">过期日期（留空永久）</label><input id="akExpires" type="date"></div>
     </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
+      <div><label for="akMonthly">每月限额（0=不限）</label><input id="akMonthly" type="number" min="0" max="10000000" value="0"></div>
+      <div><label for="akTotal">总量上限（0=不限）</label><input id="akTotal" type="number" min="0" max="10000000" value="0"></div>
+      <div><label for="akMaxConc">并发上限（0=不限）</label><input id="akMaxConc" type="number" min="0" max="1000" value="0"></div>
+    </div>
+    <label>允许端点类型（不勾选 = 全部端点）</label>
+    <div id="akEndpointsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px">
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="chat"><span>chat (对话)</span></label>
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="image"><span>image (生图)</span></label>
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="video"><span>video (生视频)</span></label>
+    </div>
+    <label for="akAllowedIps">IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）</label>
+    <input id="akAllowedIps" type="text" placeholder="留空表示不限制调用来源 IP" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
     <label for="akNote">备注（可选）</label>
     <input id="akNote" type="text" placeholder="用途说明" maxlength="300" autocomplete="off">
     <div id="akError" role="alert" style="color:var(--bad);font-size:12px;margin-top:6px"></div>
     <div class="proxy-actions">
       <button type="button" class="ghost" onclick="$('apiKeyDialog').close()">取消</button>
       <button type="submit" id="akSaveBtn">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="clientSnippetDialog" class="media-dialog" aria-labelledby="clientSnippetTitle" style="max-width:760px;width:92vw">
+  <header><h2 id="clientSnippetTitle">一键生成多客户端配置</h2><button class="btn" type="button" onclick="$('clientSnippetDialog').close()">关闭</button></header>
+  <div id="snippetTabs" class="media-seg" style="margin:0 0 10px;flex-wrap:wrap">
+    <button type="button" class="seg-btn active" data-snip="canvas" onclick="selectSnippetTab('canvas')">无限画布</button>
+    <button type="button" class="seg-btn" data-snip="python" onclick="selectSnippetTab('python')">OpenAI Python</button>
+    <button type="button" class="seg-btn" data-snip="node" onclick="selectSnippetTab('node')">OpenAI Node</button>
+    <button type="button" class="seg-btn" data-snip="claude" onclick="selectSnippetTab('claude')">Claude Code</button>
+    <button type="button" class="seg-btn" data-snip="lobechat" onclick="selectSnippetTab('lobechat')">LobeChat / New-API</button>
+    <button type="button" class="seg-btn" data-snip="curl" onclick="selectSnippetTab('curl')">cURL &amp; 用量查询</button>
+  </div>
+  <div id="snippetNote" class="hint" style="margin:0 0 8px"></div>
+  <pre id="snippetCode" class="out" style="max-height:52dvh;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap"></pre>
+  <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+    <button type="button" onclick="copyText($('snippetCode').textContent)">复制配置</button>
+  </div>
+</dialog>
+
+<dialog id="assignProxyDialog" class="proxy-dialog" aria-labelledby="assignProxyTitle">
+  <form id="assignProxyForm" onsubmit="event.preventDefault();submitAssignProxy()">
+    <h2 id="assignProxyTitle">分配代理到账号</h2>
+    <input type="hidden" id="apProxyId">
+    <label for="apMode">分配模式</label>
+    <select id="apMode">
+      <option value="single">将当前选定代理应用到目标账号</option>
+      <option value="round_robin">将代理池全部启用代理轮询分配到目标账号</option>
+    </select>
+    <label for="apGroup">按账号分组筛选（留空 = 下方勾选或全部账号）</label>
+    <input id="apGroup" type="text" placeholder="例如：vip（留空按全部/勾选分配）" autocomplete="off">
+    <label>选择目标账号（不勾选 = 该分组或全部账号）</label>
+    <div id="apAccountsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px;max-height:150px;overflow-y:auto"></div>
+    <div class="hint" style="margin:0 0 8px">正在执行任务的账号会自动跳过，不会中断当前生成。</div>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="$('assignProxyDialog').close()">取消</button>
+      <button type="submit" id="apSubmitBtn">开始分配</button>
     </div>
   </form>
 </dialog>
