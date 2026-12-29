@@ -1,15 +1,15 @@
 {
-  "version": "1.12.0",
+  "version": "1.13.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.12.0 版本：修复备份合并丢失路由权重与积分上限、/v1/images/edits 参数/溢出缺失、任务重试丢失回调地址、超期媒体清理残留元数据、门户跳转画布竞态及 SSE 密钥切换重连等 6 项缺陷，并新增 MCP v2（8 工具 + GET /mcp 发现）、一键全站体检、S3 存量媒体补传、账号批量分组与分析报表导出。",
-    "MCP 与图像编辑升级：新增 GET /mcp 能力发现端点，POST /mcp 扩展至 8 个工具（新增 muse_enhance_prompt、muse_list_templates、muse_estimate、muse_list_tasks，润色工具强制配额校验）；/v1/images/edits 补齐 enhance_prompt、callback_url 与无本地账号时的联邦节点溢出转发；门户跳转无限画布改为等待 IndexedDB 事务完成后再跳转。",
-    "运维与效率增强：新增 GET /admin/self-check 八维实时全站体检与管理台评分面板；新增 POST /admin/storage/s3/sync-all 存量媒体补传与按钮；新增 POST /admin/accounts/groups-batch 账号批量分组；新增 GET /admin/analytics/export?format=csv|json；媒体预览新增「存为模板」；SSE 新增 stopAdminEventStream() 在切换/清除/轮换密钥时安全重启。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.13.0 版本：修复 S3 删除本地原件后 /v1/media 与视频取片 404（改为安全 302 跳转外链并防回环）、补齐 HEAD 响应、放行只读观察者密钥检查版本更新、统一视频取片子密钥隔离、补全 /v1/estimate 权限/限额预检以及任务重试保留 n/enhance_prompt/api_key_id 等 6 项缺陷。",
+    "视频抽帧与 MCP v2.1：新增公开视频抽帧接口 POST /v1/videos/{task_id}/frame，MCP 扩展至 9 个工具（新增 muse_extract_frame），支持智能体直接抽取尾帧串联续拍。",
+    "运营与集群增强：新增 POST /admin/tasks/retry-failed 批量重试失败任务、POST /admin/apikeys/{kid}/topup 子密钥充值/延期、POST /admin/apikeys/batch-action 批量启停删与重置、POST /admin/nodes/test-all 集群并发测速、全站体检第 9 项「密钥与缓存卫生」以及测试页容量预检按钮。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.12.0 release: fixes 6 audit bugs (backup merge dropping priority/preferred_kinds/credit_limit, /v1/images/edits missing enhance/callback/overflow, retry dropping callback_url, cleanup leaving stale media_meta, Portal-to-Canvas IndexedDB race, and SSE key-change reconnect) and adds MCP v2 (8 tools + GET /mcp discovery), live self-check, S3 backfill, batch account grouping, and analytics export.",
-    "MCP & edits upgrades: adds GET /mcp discovery and expands POST /mcp to 8 tools (adding muse_enhance_prompt, muse_list_templates, muse_estimate, muse_list_tasks); adds enhance_prompt, callback_url, and peer overflow to POST /v1/images/edits; Portal waits for IndexedDB channel commit before navigating to /canvas.",
-    "Ops & UX: adds 8-point GET /admin/self-check with Settings scorecard; adds POST /admin/storage/s3/sync-all backfill; adds POST /admin/accounts/groups-batch; adds GET /admin/analytics/export?format=csv|json; adds Save-as-Template inside media preview; adds stopAdminEventStream() for clean SSE restart on key changes. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.13.0 release: fixes 6 audit bugs (S3 delete_local 302 redirect on /v1/media and /content with anti-loop check, HEAD support for media & thumbnails, viewer-key read access for update checks, unified sub-key isolation on video content, full model/endpoint/quota checks in /v1/estimate, and retry preserving n/enhance_prompt/api_key_id).",
+    "Video frame API & MCP v2.1: adds public POST /v1/videos/{task_id}/frame and expands MCP to 9 tools with muse_extract_frame for seamless last-frame video chaining.",
+    "Ops & cluster upgrades: adds POST /admin/tasks/retry-failed, POST /admin/apikeys/{kid}/topup, POST /admin/apikeys/batch-action, POST /admin/nodes/test-all, a 9th 'hygiene' check in /admin/self-check, and Playground capacity preflight buttons. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

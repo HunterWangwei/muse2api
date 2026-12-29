@@ -694,6 +694,13 @@ async function addNode(){
     loadNodes();
   }catch(e){ toast('添加失败：' + e.message, 'bad'); }
 }
+async function testAllNodes(){
+  try{
+    const r = await api('/admin/nodes/test-all', {method:'POST'});
+    toast(`节点批量测速完成：在线 ${r.online || 0} / 离线 ${r.offline || 0}（共 ${r.total || 0}）`, (r.offline || 0) > 0 ? 'warn' : 'ok');
+    loadNodes();
+  }catch(e){ toast('批量测速失败：' + e.message, 'bad'); }
+}
 async function testNode(encId){
   try{
     const r = await api('/admin/nodes/' + encodeURIComponent(decodeURIComponent(encId)) + '/test', {method:'POST'});

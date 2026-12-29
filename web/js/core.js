@@ -401,6 +401,7 @@ function renderApiKeys(){
       <td><label class="switch"><input type="checkbox" data-ak-toggle="${safeId}" ${k.enabled ? 'checked' : ''}><span class="slider"></span></label></td>
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
+        <button type="button" class="ghost mini" data-ak-act="topup" data-ak-id="${safeId}">充值</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
         ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.credit_limit > 0 || k.credits_used > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
@@ -423,6 +424,8 @@ $('apiKeyBody')?.addEventListener('click', (e) => {
     if (hit) openClientSnippets(hit.key, hit.name);
   } else if (act === 'test') {
     testApiKey(kid);
+  } else if (act === 'topup') {
+    topupApiKey(kid);
   } else if (act === 'rotate') {
     rotateApiKey(kid);
   } else if (act === 'reset') {
@@ -648,6 +651,27 @@ async function testApiKey(kid){
   }catch(e){
     toast(`✗ 测试失败：${e.message}`, 'bad');
   }
+}
+
+async function topupApiKey(kid){
+  const hit = _apiKeys.find(x => x.id === kid);
+  const rawC = prompt(`为 API Key「${hit ? hit.name : kid}」增加积分上限（留空或 0 表示不增加）：`, '100');
+  if (rawC === null) return;
+  const rawD = prompt('可选：延长有效期天数（留空或 0 表示不延长）：', '0');
+  if (rawD === null) return;
+  const addCredits = parseInt(String(rawC).trim() || '0', 10);
+  const extendDays = parseInt(String(rawD).trim() || '0', 10);
+  if (Number.isNaN(addCredits) || addCredits < 0 || Number.isNaN(extendDays) || extendDays < 0 || (addCredits === 0 && extendDays === 0)) {
+    return toast('请输入大于 0 的积分或延长天数', 'warn');
+  }
+  try{
+    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/topup', {
+      method: 'POST',
+      body: JSON.stringify({add_credits: addCredits, extend_days: extendDays}),
+    });
+    toast(`已充值（+${addCredits} 积分 / +${extendDays} 天）`, 'ok');
+    loadApiKeys();
+  }catch(e){ toast('充值失败：' + e.message, 'bad'); }
 }
 
 async function rotateApiKey(kid){

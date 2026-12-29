@@ -1231,6 +1231,7 @@
           </button>
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
           <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
+          <button type="button" class="ghost mini" onclick="retryFailedTasks()">重试失败任务</button>
           <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
           <button class="danger mini" onclick="clearTasks()">清理已结束记录</button>
         </div>
@@ -1467,7 +1468,11 @@
         <span id="imgRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
         <button type="button" class="ghost mini" onclick="clearPlayRefs('imgRefs','imgRefsInfo')">清除</button>
       </div>
-      <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button>
+        <button type="button" class="ghost mini" onclick="estimatePlay('image')">⚡ 预检容量</button>
+        <span id="imgEstimateInfo" class="mono" style="font-size:12px;color:var(--muted)"></span>
+      </div>
       <div class="result" id="imgRes"></div>
     </div>
 
@@ -1501,7 +1506,11 @@
         <span id="vidRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
         <button type="button" class="ghost mini" onclick="clearPlayRefs('vidRefs','vidRefsInfo')">清除</button>
       </div>
-      <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button>
+        <button type="button" class="ghost mini" onclick="estimatePlay('video')">⚡ 预检容量</button>
+        <span id="vidEstimateInfo" class="mono" style="font-size:12px;color:var(--muted)"></span>
+      </div>
       <div class="result" id="vidRes"></div>
     </div>
 
@@ -1972,7 +1981,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
       <div class="card" id="nodesPanel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
-          <div class="card-bar-right"><button type="button" class="ghost mini" onclick="loadNodes()">刷新</button></div>
+          <div class="card-bar-right" style="display:flex;gap:8px">
+            <button type="button" class="ghost mini" onclick="testAllNodes()">全部测速</button>
+            <button type="button" class="ghost mini" onclick="loadNodes()">刷新</button>
+          </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
         <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">
@@ -3605,6 +3617,7 @@ function renderApiKeys(){
       <td><label class="switch"><input type="checkbox" data-ak-toggle="${safeId}" ${k.enabled ? 'checked' : ''}><span class="slider"></span></label></td>
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
+        <button type="button" class="ghost mini" data-ak-act="topup" data-ak-id="${safeId}">充值</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
         ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.credit_limit > 0 || k.credits_used > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
@@ -3627,6 +3640,8 @@ $('apiKeyBody')?.addEventListener('click', (e) => {
     if (hit) openClientSnippets(hit.key, hit.name);
   } else if (act === 'test') {
     testApiKey(kid);
+  } else if (act === 'topup') {
+    topupApiKey(kid);
   } else if (act === 'rotate') {
     rotateApiKey(kid);
   } else if (act === 'reset') {
@@ -3852,6 +3867,27 @@ async function testApiKey(kid){
   }catch(e){
     toast(`✗ 测试失败：${e.message}`, 'bad');
   }
+}
+
+async function topupApiKey(kid){
+  const hit = _apiKeys.find(x => x.id === kid);
+  const rawC = prompt(`为 API Key「${hit ? hit.name : kid}」增加积分上限（留空或 0 表示不增加）：`, '100');
+  if (rawC === null) return;
+  const rawD = prompt('可选：延长有效期天数（留空或 0 表示不延长）：', '0');
+  if (rawD === null) return;
+  const addCredits = parseInt(String(rawC).trim() || '0', 10);
+  const extendDays = parseInt(String(rawD).trim() || '0', 10);
+  if (Number.isNaN(addCredits) || addCredits < 0 || Number.isNaN(extendDays) || extendDays < 0 || (addCredits === 0 && extendDays === 0)) {
+    return toast('请输入大于 0 的积分或延长天数', 'warn');
+  }
+  try{
+    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/topup', {
+      method: 'POST',
+      body: JSON.stringify({add_credits: addCredits, extend_days: extendDays}),
+    });
+    toast(`已充值（+${addCredits} 积分 / +${extendDays} 天）`, 'ok');
+    loadApiKeys();
+  }catch(e){ toast('充值失败：' + e.message, 'bad'); }
 }
 
 async function rotateApiKey(kid){
@@ -5316,6 +5352,16 @@ async function delTask(id){
   try{ await api('/admin/tasks/' + encodeURIComponent(id), {method:'DELETE'}); loadTasks(); }
   catch(e){ toast('删除失败：' + e.message, 'bad'); }
 }
+async function retryFailedTasks(){
+  if (!confirm(LANG === 'en' ? 'Retry up to 10 recent failed/cancelled tasks?' : '确定批量重试最近最多 10 条失败或已取消的任务？')) return;
+  try{
+    const r = await api('/admin/tasks/retry-failed', {method:'POST', body: JSON.stringify({limit: 10})});
+    toast(LANG === 'en'
+      ? `Retried ${r.retried || 0} task(s), skipped ${r.skipped || 0}`
+      : `已批量重试 ${r.retried || 0} 条任务，跳过 ${r.skipped || 0} 条`, 'ok');
+    loadTasks();
+  }catch(e){ toast('批量重试失败：' + e.message, 'bad'); }
+}
 async function clearFailedTasks(){
   if (!confirm(LANG === 'en' ? 'Remove all failed task records?' : '确定清理所有失败的任务记录？（排队、处理中及已完成记录会保留）')) return;
   try{
@@ -6643,6 +6689,40 @@ async function runImage(){
   }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
 }
 
+async function estimatePlay(kind){
+  const isVid = kind === 'video';
+  const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
+  if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
+  const payload = isVid
+    ? {
+        model: $('vidModel')?.value || 'muse-video-2.0',
+        kind: 'video',
+        duration: parseInt($('vidDur')?.value || '5', 10) || 5,
+      }
+    : {
+        model: $('imgModel')?.value || 'muse-image-2.0',
+        kind: 'image',
+        n: parseInt($('imgCount')?.value || '1', 10) || 1,
+      };
+  try{
+    const r = await _playApi('/v1/estimate', {method:'POST', body: JSON.stringify(payload)});
+    const parts = [
+      `预计 ${r.total_credits} 积分`,
+      r.credits_remaining !== null && r.credits_remaining !== undefined ? `剩余 ${r.credits_remaining}` : '不限额',
+      `可用账号 ${r.available_accounts}`,
+      `超时 ${r.estimated_timeout_sec}s`,
+    ];
+    if (r.can_afford && r.available_accounts > 0) {
+      if (infoEl) { infoEl.style.color = 'var(--ok)'; infoEl.textContent = '✓ ' + parts.join(' · '); }
+    } else {
+      const why = r.reason || (r.available_accounts <= 0 ? '暂无可用账号' : '额度/权限受限');
+      if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = `✗ ${why} · ` + parts.join(' · '); }
+    }
+  }catch(e){
+    if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = '预检失败：' + e.message; }
+  }
+}
+
 async function runVideo(){
   const btn = $('vidBtn'), box = $('vidRes');
   const prompt = $('vidPrompt').value.trim();
@@ -7502,6 +7582,13 @@ async function addNode(){
     toast('已添加远端节点', 'ok');
     loadNodes();
   }catch(e){ toast('添加失败：' + e.message, 'bad'); }
+}
+async function testAllNodes(){
+  try{
+    const r = await api('/admin/nodes/test-all', {method:'POST'});
+    toast(`节点批量测速完成：在线 ${r.online || 0} / 离线 ${r.offline || 0}（共 ${r.total || 0}）`, (r.offline || 0) > 0 ? 'warn' : 'ok');
+    loadNodes();
+  }catch(e){ toast('批量测速失败：' + e.message, 'bad'); }
 }
 async function testNode(encId){
   try{

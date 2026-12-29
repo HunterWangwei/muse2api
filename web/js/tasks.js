@@ -310,6 +310,16 @@ async function delTask(id){
   try{ await api('/admin/tasks/' + encodeURIComponent(id), {method:'DELETE'}); loadTasks(); }
   catch(e){ toast('删除失败：' + e.message, 'bad'); }
 }
+async function retryFailedTasks(){
+  if (!confirm(LANG === 'en' ? 'Retry up to 10 recent failed/cancelled tasks?' : '确定批量重试最近最多 10 条失败或已取消的任务？')) return;
+  try{
+    const r = await api('/admin/tasks/retry-failed', {method:'POST', body: JSON.stringify({limit: 10})});
+    toast(LANG === 'en'
+      ? `Retried ${r.retried || 0} task(s), skipped ${r.skipped || 0}`
+      : `已批量重试 ${r.retried || 0} 条任务，跳过 ${r.skipped || 0} 条`, 'ok');
+    loadTasks();
+  }catch(e){ toast('批量重试失败：' + e.message, 'bad'); }
+}
 async function clearFailedTasks(){
   if (!confirm(LANG === 'en' ? 'Remove all failed task records?' : '确定清理所有失败的任务记录？（排队、处理中及已完成记录会保留）')) return;
   try{

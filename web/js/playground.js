@@ -476,6 +476,40 @@ async function runImage(){
   }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
 }
 
+async function estimatePlay(kind){
+  const isVid = kind === 'video';
+  const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
+  if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
+  const payload = isVid
+    ? {
+        model: $('vidModel')?.value || 'muse-video-2.0',
+        kind: 'video',
+        duration: parseInt($('vidDur')?.value || '5', 10) || 5,
+      }
+    : {
+        model: $('imgModel')?.value || 'muse-image-2.0',
+        kind: 'image',
+        n: parseInt($('imgCount')?.value || '1', 10) || 1,
+      };
+  try{
+    const r = await _playApi('/v1/estimate', {method:'POST', body: JSON.stringify(payload)});
+    const parts = [
+      `预计 ${r.total_credits} 积分`,
+      r.credits_remaining !== null && r.credits_remaining !== undefined ? `剩余 ${r.credits_remaining}` : '不限额',
+      `可用账号 ${r.available_accounts}`,
+      `超时 ${r.estimated_timeout_sec}s`,
+    ];
+    if (r.can_afford && r.available_accounts > 0) {
+      if (infoEl) { infoEl.style.color = 'var(--ok)'; infoEl.textContent = '✓ ' + parts.join(' · '); }
+    } else {
+      const why = r.reason || (r.available_accounts <= 0 ? '暂无可用账号' : '额度/权限受限');
+      if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = `✗ ${why} · ` + parts.join(' · '); }
+    }
+  }catch(e){
+    if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = '预检失败：' + e.message; }
+  }
+}
+
 async function runVideo(){
   const btn = $('vidBtn'), box = $('vidRes');
   const prompt = $('vidPrompt').value.trim();

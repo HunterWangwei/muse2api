@@ -178,9 +178,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.12.0")
+            return str(json.load(handle).get("version") or "1.13.0")
     except Exception:
-        return "1.12.0"
+        return "1.13.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3021,13 +3021,51 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
             continue
         avail_accs += 1
     credits_remaining = None
-    can_afford = True
+    credits_ok = True
+    model_allowed = True
+    endpoint_allowed = True
+    quota_ok = True
+    reason = None
     if isinstance(principal, dict) and not principal.get("is_master"):
         rec = store.get_api_key(str(principal.get("id") or "")) or {}
+        allowed_m = rec.get("allowed_models") or []
+        if allowed_m:
+            allowed_m_set = {str(m).strip().lower() for m in allowed_m if str(m).strip()}
+            raw_m = str(req.model or "").strip().lower()
+            model_allowed = resolved.lower() in allowed_m_set or (bool(raw_m) and raw_m in allowed_m_set)
+            if not model_allowed and not reason:
+                reason = f"当前密钥未授权模型 {resolved}"
+        allowed_ep = rec.get("allowed_endpoints") or []
+        if allowed_ep:
+            allowed_ep_set = {str(e).strip().lower() for e in allowed_ep if str(e).strip()}
+            endpoint_allowed = raw_kind in allowed_ep_set
+            if not endpoint_allowed and not reason:
+                reason = f"当前密钥未授权端点 {raw_kind}"
+        lt = time.localtime(now_s)
+        today = time.strftime("%Y-%m-%d", lt)
+        ym = time.strftime("%Y-%m", lt)
+        d_lim = int(rec.get("daily_limit") or 0)
+        d_used = int(rec.get("daily_count") or 0) if rec.get("daily_date") == today else 0
+        m_lim = int(rec.get("monthly_limit") or 0)
+        m_used = int(rec.get("monthly_count") or 0) if rec.get("monthly_ym") == ym else 0
+        t_lim = int(rec.get("total_limit") or 0)
+        t_used = int(rec.get("use_count") or 0)
+        if d_lim > 0 and d_used >= d_lim:
+            quota_ok = False
+            reason = reason or "今日调用配额已用尽"
+        elif m_lim > 0 and m_used >= m_lim:
+            quota_ok = False
+            reason = reason or "本月调用配额已用尽"
+        elif t_lim > 0 and t_used >= t_lim:
+            quota_ok = False
+            reason = reason or "总调用配额已用尽"
         lim = int(rec.get("credit_limit") or 0)
         if lim > 0:
             credits_remaining = max(0, lim - int(rec.get("credits_used") or 0))
-            can_afford = credits_remaining >= total_credits
+            credits_ok = credits_remaining >= total_credits
+            if not credits_ok and not reason:
+                reason = f"积分不足（需 {total_credits}，剩余 {credits_remaining}）"
+    can_afford = bool(credits_ok and model_allowed and endpoint_allowed and quota_ok)
     est_timeout = (
         default_video_timeout(req.duration, CFG.video_timeout) if raw_kind == "video"
         else CFG.image_timeout if raw_kind == "image"
@@ -3040,6 +3078,10 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
         "total_credits": total_credits,
         "credits_remaining": credits_remaining,
         "can_afford": can_afford,
+        "model_allowed": model_allowed,
+        "endpoint_allowed": endpoint_allowed,
+        "quota_ok": quota_ok,
+        "reason": reason,
         "available_accounts": avail_accs,
         "estimated_timeout_sec": est_timeout,
         "recommended_script": _recommended_canvas_script(req.model or resolved, raw_kind),
@@ -3441,6 +3483,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
         tid = task["id"]
         store.update_task(tid, api_prompt=prompt, size=req.size,
                           model=resolve_model(req.model, default="muse-image"),
+                          n=max(1, min(int(req.n or 1), 4)),
+                          enhance_prompt=bool(req.enhance_prompt),
                           callback_url=callback_url,
                           response_format=req.response_format, progress=0, queue_elapsed=0.0,
                           image_request_key=key_hash, image_request_hash=request_hash,
@@ -4017,6 +4061,7 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
                           size=req.size or req.aspect_ratio or req.ratio,
                           duration=req.duration if req.duration is not None else req.seconds,
                           video_mode=req.video_mode,
+                          enhance_prompt=bool(req.enhance_prompt),
                           callback_url=callback_url,
                           queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
 
@@ -4139,6 +4184,59 @@ def get_video(task_id: str, principal: dict = Depends(api_auth_readonly)):
     return out
 
 
+async def _extract_frame_for_task(task_id: str, mode: str = "last",
+                                  at_sec: Any = None, principal: dict | None = None) -> dict:
+    t = store.get_task(task_id)
+    if not t or (t.get("kind") and t.get("kind") != "video"):
+        raise HTTPException(404, "task 不存在")
+    _check_task_key_access(principal, t)
+    result = t.get("result") if isinstance(t.get("result"), dict) else {}
+    url = t.get("url") or result.get("url") or ""
+    fname = result.get("filename") or os.path.basename(str(url).split("?", 1)[0])
+    fname = os.path.basename(str(fname or ""))
+    if not fname or fname.startswith(".") or fname in (".", ".."):
+        raise HTTPException(404, "该任务还没有可用的视频文件")
+    local_path = _safe_media_path(fname)
+    if not os.path.isfile(local_path):
+        raise HTTPException(404, "该任务没有可用的本地视频文件")
+    mode_norm = str(mode or "last").strip().lower()
+    try:
+        out_path = await asyncio.to_thread(extract_video_frame, CFG.media_dir, fname, mode_norm, at_sec)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except FileNotFoundError:
+        raise HTTPException(404, "视频文件不存在") from None
+    except ThumbnailUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    out_name = out_path.name
+    size = out_path.stat().st_size
+    if hasattr(store, "set_media_info"):
+        parent_meta = store.get_media_meta(fname) if hasattr(store, "get_media_meta") else {}
+        p_txt = parent_meta.get("prompt") or ""
+        store.set_media_info(
+            out_name,
+            prompt=(f"[抽帧:{mode_norm}] {p_txt}".strip()[:500] if p_txt else f"[抽帧:{mode_norm}] {fname}"),
+            model="ffmpeg-frame",
+        )
+    ext_url = _maybe_sync_media_to_s3(out_name, str(out_path))
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "filename": out_name,
+        "url": ext_url or media_url(out_name),
+        "bytes": size,
+        "mode": mode_norm,
+    }
+
+
+@app.post("/v1/videos/{task_id}/frame")
+async def extract_video_task_frame(task_id: str, payload: Any = Body(default=None),
+                                   principal: dict = Depends(api_auth_readonly)):
+    body = payload if isinstance(payload, dict) else {}
+    mode = str(body.get("mode") or "last").strip().lower()
+    return await _extract_frame_for_task(task_id, mode=mode, at_sec=body.get("at_sec"), principal=principal)
+
+
 @app.get("/v1/videos/{task_id}/content")
 @app.head("/v1/videos/{task_id}/content")
 def get_video_content(task_id: str, principal: dict = Depends(api_auth_readonly)):
@@ -4153,19 +4251,22 @@ def get_video_content(task_id: str, principal: dict = Depends(api_auth_readonly)
         raise HTTPException(404, "task 不存在")
     if t.get("kind") and t.get("kind") != "video":
         raise HTTPException(404, "该任务不是视频任务")
-    if isinstance(principal, dict) and not principal.get("is_master"):
-        owner_kid = t.get("api_key_id")
-        if owner_kid and owner_kid != principal.get("id"):
-            raise HTTPException(403, "当前 API Key 无权访问该任务")
+    _check_task_key_access(principal, t)
     result = t.get("result") if isinstance(t.get("result"), dict) else {}
     url = t.get("url") or result.get("url") or ""
     name = result.get("filename") or os.path.basename(str(url).split("?", 1)[0])
     name = os.path.basename(str(name or ""))
     if not name or name.startswith(".") or name in (".", ".."):
+        ext_url = _safe_external_media_url("", fallback_url=str(url or ""))
+        if ext_url:
+            return RedirectResponse(ext_url, status_code=302, headers={"Cache-Control": "private, no-store"})
         raise HTTPException(404, "该任务还没有可用的视频文件")
     base_dir = os.path.realpath(CFG.media_dir)
     path = os.path.join(CFG.media_dir, name)
     if os.path.islink(path) or os.path.commonpath([base_dir, os.path.realpath(path)]) != base_dir or not os.path.isfile(path):
+        ext_url = _safe_external_media_url(name, fallback_url=str(url or ""))
+        if ext_url:
+            return RedirectResponse(ext_url, status_code=302, headers={"Cache-Control": "private, no-store"})
         raise HTTPException(404, "文件不存在")
     import mimetypes
     media_type, _ = mimetypes.guess_type(path)
@@ -4903,10 +5004,39 @@ def _safe_media_path(name: str) -> str:
     return candidate
 
 
+def _safe_external_media_url(name: str, fallback_url: str = "") -> str | None:
+    from urllib.parse import urlsplit
+    cand = ""
+    if name and hasattr(store, "get_media_meta"):
+        meta = store.get_media_meta(name) or {}
+        cand = str(meta.get("external_url") or "").strip()
+    if not cand and fallback_url:
+        cand = str(fallback_url).strip()
+    if not cand:
+        return None
+    try:
+        parsed = urlsplit(cand)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    path_low = (parsed.path or "").rstrip("/").lower()
+    if re.search(r"/v1/videos/[^/]+/content$", path_low):
+        return None
+    if name and path_low.endswith("/v1/media/" + name.lower()):
+        return None
+    return cand
+
+
 @app.get("/v1/media/{name}")
+@app.head("/v1/media/{name}")
 def get_media(name: str):
     p = _safe_media_path(name)
     if not os.path.isfile(p) or os.path.islink(p):
+        ext_url = _safe_external_media_url(name)
+        if ext_url:
+            return RedirectResponse(ext_url, status_code=302,
+                                    headers={"Cache-Control": "private, max-age=300"})
         raise HTTPException(404, "文件不存在")
     if os.path.splitext(name)[1].lower() in (".svg", ".html", ".htm", ".xml"):
         return FileResponse(p, media_type="application/octet-stream", filename=name)
@@ -4923,6 +5053,7 @@ def save_generation_queue(req: QueueSettings, _=Depends(auth)):
     return QUEUE_POLICY.settings()
 
 @app.get("/v1/media/{name}/thumbnail")
+@app.head("/v1/media/{name}/thumbnail")
 def get_media_thumbnail(name: str):
     try:
         _safe_media_path(name)
@@ -5458,6 +5589,36 @@ def admin_self_check(_=Depends(auth_readonly)):
         _add("security", "安全基线", "warn", "；".join(sec_warns))
     else:
         _add("security", "安全基线", "ok", "防爆破与 SSRF 默认防护已开启")
+
+    now_hyg = int(time.time())
+    exp_keys = 0
+    if hasattr(store, "list_api_keys"):
+        for k in store.list_api_keys():
+            if k.get("enabled", True) and k.get("expires_at") and int(k["expires_at"]) <= now_hyg:
+                exp_keys += 1
+    orphan_thumbs = 0
+    thumb_dir = os.path.join(CFG.data_dir, "thumbnails")
+    if os.path.isdir(thumb_dir):
+        valid_thumbs = set()
+        if os.path.isdir(CFG.media_dir):
+            for mn in os.listdir(CFG.media_dir):
+                _, ext = os.path.splitext(mn)
+                if ext.lower() not in VIDEO_FORMATS:
+                    continue
+                mp = os.path.join(CFG.media_dir, mn)
+                try:
+                    if os.path.isfile(mp) and not os.path.islink(mp):
+                        digest = hashlib.sha256(mn.encode()).hexdigest()
+                        valid_thumbs.add(f"{digest}-{source_version(os.stat(mp))}.jpg")
+                except OSError:
+                    continue
+        for tn in os.listdir(thumb_dir):
+            if tn.lower().endswith(".jpg") and tn not in valid_thumbs:
+                orphan_thumbs += 1
+    if exp_keys > 0 or orphan_thumbs > 0:
+        _add("hygiene", "密钥与缓存卫生", "warn", f"过期未禁用子密钥 {exp_keys} 个；孤立缩略图 {orphan_thumbs} 张")
+    else:
+        _add("hygiene", "密钥与缓存卫生", "ok", "无过期未禁用子密钥，无孤立缩略图")
 
     pts = sum(100 if c["status"] == "ok" else (60 if c["status"] == "warn" else 0) for c in checks)
     score = int(round(pts / max(1, len(checks))))
@@ -6729,6 +6890,82 @@ def reset_apikey_usage(kid: str, payload: Any = Body(default=None), _=Depends(au
     return {"ok": True, "api_key": _public_apikey(item)}
 
 
+@app.post("/admin/apikeys/{kid}/topup")
+def topup_apikey(kid: str, payload: Any = Body(default=None), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    raw_c = payload.get("add_credits", 0)
+    raw_d = payload.get("extend_days", 0)
+    if isinstance(raw_c, bool) or isinstance(raw_d, bool):
+        raise HTTPException(400, "add_credits 和 extend_days 必须是整数")
+    try:
+        add_credits = int(raw_c or 0)
+        extend_days = int(raw_d or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "add_credits 和 extend_days 必须是整数") from None
+    if add_credits < 0 or add_credits > 10_000_000:
+        raise HTTPException(400, "add_credits 必须在 0–10000000 之间")
+    if extend_days < 0 or extend_days > 3650:
+        raise HTTPException(400, "extend_days 必须在 0–3650 之间")
+    if add_credits == 0 and extend_days == 0:
+        raise HTTPException(400, "请至少指定 add_credits 或 extend_days 大于 0")
+    if not hasattr(store, "topup_api_key_credits"):
+        raise HTTPException(500, "当前存储后端不支持充值")
+    updated = store.topup_api_key_credits(kid, add_credits=add_credits, extend_days=extend_days)
+    if not updated:
+        raise HTTPException(404, "API Key 不存在")
+    _record_audit("subkey_topup", f"add_credits={add_credits}, extend_days={extend_days}", target=kid)
+    return {"ok": True, "api_key": _public_apikey(updated)}
+
+
+@app.post("/admin/apikeys/batch-action")
+def batch_action_apikeys(payload: Any = Body(default=None), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    raw_ids = payload.get("ids")
+    action = str(payload.get("action") or "").strip().lower()
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(400, "ids 必须是非空数组")
+    if len(raw_ids) > 100:
+        raise HTTPException(400, "单次批量操作最多 100 个子密钥")
+    if action not in ("enable", "disable", "delete", "reset_daily"):
+        raise HTTPException(400, "action 仅支持 enable / disable / delete / reset_daily")
+    seen: list[str] = []
+    for x in raw_ids:
+        s = str(x or "").strip()
+        if s and s not in seen:
+            seen.append(s)
+    affected = 0
+    not_found: list[str] = []
+    for kid in seen:
+        if action == "enable":
+            if store.update_api_key(kid, enabled=True):
+                affected += 1
+            else:
+                not_found.append(kid)
+        elif action == "disable":
+            if store.update_api_key(kid, enabled=False):
+                affected += 1
+            else:
+                not_found.append(kid)
+        elif action == "delete":
+            if store.delete_api_key(kid):
+                with _API_KEY_RPM_LOCK:
+                    _API_KEY_RPM_BUCKETS.pop(kid, None)
+                affected += 1
+            else:
+                not_found.append(kid)
+        elif action == "reset_daily":
+            if store.reset_api_key_daily(kid):
+                with _API_KEY_RPM_LOCK:
+                    _API_KEY_RPM_BUCKETS.pop(kid, None)
+                affected += 1
+            else:
+                not_found.append(kid)
+    _record_audit("subkey_batch_action", f"action={action}, affected={affected}, not_found={len(not_found)}")
+    return {"ok": True, "action": action, "affected": affected, "not_found": not_found}
+
+
 @app.post("/admin/apikeys/{kid}/rotate")
 def rotate_sub_apikey(kid: str, _=Depends(auth)):
     existing = store.get_api_key(kid)
@@ -6839,8 +7076,7 @@ def admin_tasks(limit: int = 50, _=Depends(auth_readonly)):
     return {"tasks": tasks, "total": total, "truncated": total > len(tasks)}
 
 
-@app.post("/admin/tasks/{tid}/retry")
-async def retry_admin_task(tid: str, _=Depends(auth)):
+async def _retry_single_task(tid: str) -> dict:
     task = store.get_task(tid)
     if not task:
         raise HTTPException(404, "任务不存在")
@@ -6850,6 +7086,7 @@ async def retry_admin_task(tid: str, _=Depends(auth)):
     prompt = str(task.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(400, "原任务缺少提示词，无法重试")
+    orig_kid = task.get("api_key_id") or None
     if kind == "video":
         vreq = VideoRequest(
             prompt=prompt,
@@ -6857,20 +7094,86 @@ async def retry_admin_task(tid: str, _=Depends(auth)):
             duration=task.get("duration"),
             size=task.get("size"),
             video_mode=task.get("video_mode"),
+            enhance_prompt=bool(task.get("enhance_prompt", False)),
             callback_url=task.get("callback_url"),
         )
         res = await create_video(vreq, principal=_master_principal())
-        return {"ok": True, "old_task_id": tid, "new_task_id": res["id"], "status": res.get("status", "queued")}
+        new_id = res["id"]
+        if orig_kid:
+            store.update_task(new_id, api_key_id=orig_kid)
+        return {"ok": True, "old_task_id": tid, "new_task_id": new_id, "status": res.get("status", "queued")}
+    raw_n = task.get("n")
+    try:
+        img_n = max(1, min(int(raw_n or 1), 4))
+    except (TypeError, ValueError):
+        img_n = 1
     ireq = ImageRequest(
         prompt=prompt,
         model=str(task.get("model") or "muse-image"),
+        n=img_n,
         size=task.get("size"),
+        enhance_prompt=bool(task.get("enhance_prompt", False)),
         response_format=str(task.get("response_format") or "url"),
         callback_url=task.get("callback_url"),
     )
-    resp = _queue_image(ireq, build_image_prompt(ireq), [])
+    resp = _queue_image(ireq, build_image_prompt(ireq), [], api_key_id=orig_kid)
     data = json.loads(resp.body.decode("utf-8"))
-    return {"ok": True, "old_task_id": tid, "new_task_id": data["id"], "status": data.get("status", "queued")}
+    new_id = data["id"]
+    if orig_kid:
+        store.update_task(new_id, api_key_id=orig_kid)
+    return {"ok": True, "old_task_id": tid, "new_task_id": new_id, "status": data.get("status", "queued")}
+
+
+@app.post("/admin/tasks/retry-failed")
+async def retry_failed_tasks_batch(payload: Any = Body(default=None), _=Depends(auth)):
+    body = payload if isinstance(payload, dict) else {}
+    raw_lim = body.get("limit", 10)
+    if isinstance(raw_lim, bool):
+        raise HTTPException(400, "limit 必须是整数")
+    try:
+        lim = max(1, min(int(raw_lim if raw_lim is not None else 10), 20))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "limit 必须是整数") from None
+    kind_filter = str(body.get("kind") or "").strip().lower()
+    if kind_filter and kind_filter not in ("image", "video"):
+        raise HTTPException(400, "kind 仅支持 image 或 video")
+    raw_ids = body.get("task_ids")
+    if isinstance(raw_ids, list) and raw_ids:
+        candidates = []
+        for x in raw_ids:
+            t = store.get_task(str(x or "").strip())
+            if t:
+                candidates.append(t)
+    else:
+        candidates = store.list_tasks(500)
+    eligible = [
+        t for t in candidates
+        if t.get("status") in ("failed", "cancelled", "error")
+        and (not kind_filter or (t.get("kind") or "image") == kind_filter)
+        and str(t.get("prompt") or "").strip()
+    ][:lim]
+    results = []
+    retried = 0
+    skipped = 0
+    for t in eligible:
+        tid = str(t.get("id") or "")
+        try:
+            r = await _retry_single_task(tid)
+            results.append(r)
+            retried += 1
+        except HTTPException as exc:
+            skipped += 1
+            results.append({"ok": False, "old_task_id": tid, "error": str(exc.detail)})
+        except Exception as exc:  # noqa: BLE001
+            skipped += 1
+            results.append({"ok": False, "old_task_id": tid, "error": str(exc)})
+    _record_audit("tasks_batch_retried", f"retried={retried}, skipped={skipped}, kind={kind_filter or 'all'}")
+    return {"ok": True, "retried": retried, "skipped": skipped, "results": results}
+
+
+@app.post("/admin/tasks/{tid}/retry")
+async def retry_admin_task(tid: str, _=Depends(auth)):
+    return await _retry_single_task(tid)
 
 
 @app.post("/admin/media/{name}/frame")
@@ -7105,6 +7408,33 @@ def _test_node_sync(nid: str) -> dict:
         st["message"] = f"连接失败: {type(exc).__name__}"
     updated = store.update_node_status(nid, st)
     return {"ok": st["ok"], "status": st, "node": updated}
+
+
+@app.post("/admin/nodes/test-all")
+async def test_all_federation_nodes(_=Depends(auth)):
+    from concurrent.futures import ThreadPoolExecutor
+    nodes = store.list_nodes()
+
+    def _run_all() -> list[dict]:
+        if not nodes:
+            return []
+        with ThreadPoolExecutor(max_workers=min(4, len(nodes))) as ex:
+            futs = [(n["id"], n.get("name") or n["id"], ex.submit(_test_node_sync, n["id"])) for n in nodes]
+            out = []
+            for nid, name, fut in futs:
+                try:
+                    r = fut.result()
+                    out.append({"id": nid, "name": name, "ok": bool(r.get("ok")), "status": r.get("status")})
+                except HTTPException as exc:
+                    out.append({"id": nid, "name": name, "ok": False, "error": str(exc.detail)})
+                except Exception as exc:  # noqa: BLE001
+                    out.append({"id": nid, "name": name, "ok": False, "error": type(exc).__name__})
+            return out
+
+    results = await asyncio.to_thread(_run_all)
+    online = sum(1 for r in results if r.get("ok"))
+    offline = len(results) - online
+    return {"ok": True, "total": len(results), "online": online, "offline": offline, "results": results}
 
 
 @app.post("/admin/nodes/{nid}/test")
@@ -7588,6 +7918,19 @@ _MCP_TOOLS = [
             },
         },
     },
+    {
+        "name": "muse_extract_frame",
+        "description": "Extract a frame (last, first, or at_sec) from a completed video task for chaining.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "mode": {"type": "string", "default": "last"},
+                "at_sec": {"type": "number"},
+            },
+            "required": ["task_id"],
+        },
+    },
 ]
 
 
@@ -7684,6 +8027,14 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                 res = {"data": _filter_tasks_for_principal(
                     t_kind, principal, limit=int(args.get("limit") or 10), status=str(args.get("status") or ""),
                 )}
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_extract_frame":
+                res = await _extract_frame_for_task(
+                    str(args.get("task_id") or ""),
+                    mode=str(args.get("mode") or "last"),
+                    at_sec=args.get("at_sec"),
+                    principal=principal,
+                )
                 txt = json.dumps(res, ensure_ascii=False)
             else:
                 return _err(-32601, f"Unknown tool: {name}")
@@ -8825,7 +9176,7 @@ def _upgrade_from_github_sync() -> dict:
 
 @app.get("/admin/update/check")
 @app.get("/admin/repo/status")
-async def admin_check_update(force: bool = False, _=Depends(auth)):
+async def admin_check_update(force: bool = False, _=Depends(auth_readonly)):
     """供所有已部署节点实时检测 GitHub 官方仓库是否有新版本更新。"""
     return await asyncio.to_thread(_check_update_sync, force)
 

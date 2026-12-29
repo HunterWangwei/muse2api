@@ -282,7 +282,10 @@
       <div class="card" id="nodesPanel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
-          <div class="card-bar-right"><button type="button" class="ghost mini" onclick="loadNodes()">刷新</button></div>
+          <div class="card-bar-right" style="display:flex;gap:8px">
+            <button type="button" class="ghost mini" onclick="testAllNodes()">全部测速</button>
+            <button type="button" class="ghost mini" onclick="loadNodes()">刷新</button>
+          </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
         <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">

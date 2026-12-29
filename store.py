@@ -1321,6 +1321,24 @@ class Store:
                     return dict(k)
             return None
 
+    def topup_api_key_credits(self, kid: str, add_credits: int = 0,
+                              extend_days: int = 0) -> dict | None:
+        add_c = max(0, int(add_credits or 0))
+        ext_d = max(0, int(extend_days or 0))
+        with _LOCK:
+            now = int(time.time())
+            for k in self.api_keys:
+                if k.get("id") == kid:
+                    if add_c > 0:
+                        k["credit_limit"] = int(k.get("credit_limit") or 0) + add_c
+                    if ext_d > 0:
+                        base_ts = max(now, int(k.get("expires_at") or 0))
+                        k["expires_at"] = base_ts + ext_d * 86400
+                    k["updated_at"] = now
+                    _write(self._api_keys_file, self.api_keys)
+                    return dict(k)
+            return None
+
     def consume_api_key_credits(self, kid: str, cost: int) -> tuple[bool, str]:
         cost_val = max(0, int(cost or 0))
         if cost_val <= 0:

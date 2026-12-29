@@ -76,7 +76,11 @@
         <span id="imgRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
         <button type="button" class="ghost mini" onclick="clearPlayRefs('imgRefs','imgRefsInfo')">清除</button>
       </div>
-      <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button>
+        <button type="button" class="ghost mini" onclick="estimatePlay('image')">⚡ 预检容量</button>
+        <span id="imgEstimateInfo" class="mono" style="font-size:12px;color:var(--muted)"></span>
+      </div>
       <div class="result" id="imgRes"></div>
     </div>
 
@@ -110,7 +114,11 @@
         <span id="vidRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
         <button type="button" class="ghost mini" onclick="clearPlayRefs('vidRefs','vidRefsInfo')">清除</button>
       </div>
-      <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button>
+        <button type="button" class="ghost mini" onclick="estimatePlay('video')">⚡ 预检容量</button>
+        <span id="vidEstimateInfo" class="mono" style="font-size:12px;color:var(--muted)"></span>
+      </div>
       <div class="result" id="vidRes"></div>
     </div>
 
