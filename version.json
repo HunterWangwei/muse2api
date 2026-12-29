@@ -1,17 +1,15 @@
 {
-  "version": "1.9.0",
+  "version": "1.10.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.9.0 里程碑版本：正式内置完整版无限画布（hetun925/infinite-canvas v1.1.2）同源工作台，打开管理台即可一键使用画布、快捷创作、提示词库与画布素材，自动注入所选 API Key 与全部 5 个模型。",
-    "Docker 多阶段集成：镜像 ghcr.io/hetun925/muse2api:1.9.0 直接从 ghcr.io/hetun925/infinite-canvas:v1.1.2 集成前端静态产物至 /app/canvas（不向 Git 仓库提交构建垃圾）；源码部署自动探测 ./canvas 或 ../infinite-canvas/apps/web/dist，亦支持 MUSE2API_CANVAS_DIR / MUSE2API_CANVAS_URL 自定义。",
-    "同源自动桥接与路由：新增 GET /admin/canvas/info、GET /config.js（零服务端密钥泄漏，浏览器本地同源写入 infinite-canvas-v1 IndexedDB 渠道并挂载独立全屏返回管理台入口）、静态资源路由与 /canvas、/create、/prompts、/assets、/extensions SPA 路由（防路径穿越与符号链接）。",
-    "多模态兼容修复：_parse_video_request 兼容无限画布 openai-multimodal-video 协议（first_frame / last_frame / video[] / audio[] 与 images 副本去重，max_fields=40）；build_image_prompt 支持任意 WxH 像素尺寸自动映射标准画幅比例。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.10.0 版本：修复门户脚本 ID、只读观察者 4 处权限误拦截、主密钥轮换画布同步与 2.0 模型默认排序等 7 项问题，并新增媒体库一键推入画布素材库、调用方隔离的任务列表接口、批量生成子密钥、异常账号一键恢复探测、SSE 实时事件流、模板管理面板与门户 v2。",
+    "无限画布联动升级：媒体库支持单条与批量「发到画布」（直写 infinite-canvas-v1 IndexedDB 素材库）；/v1/models 透出 recommended_script；内置画布默认优先选中 muse-image-2.0 与 muse-video-2.0；主密钥自定义/轮换自动同步画布桥接；/portal 修复 openai-chat 缺陷并支持一键以此密钥打开内置画布与展示积分单价。",
+    "API 与运维增强：新增 GET /v1/videos 与 GET /v1/images/tasks 调用方隔离任务列表接口；/v1/responses 补齐可选 LRU 缓存（X-Muse2api-Cache: HIT/MISS）与联邦节点溢出转发；新增 POST /admin/apikeys/batch 批量生成子密钥与弹窗；新增 POST /admin/accounts/recover-errors 一键恢复异常账号；新增 GET /admin/events SSE 实时事件总线；设置页新增提示词模板库管理面板。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.9.0 milestone release: embeds full Infinite Canvas (hetun925/infinite-canvas v1.1.2) same-origin inside muse2api, letting users open Canvas, Quick Create, Prompts, and Assets directly from the admin console with one-click API Key and 5-model auto-sync.",
-    "Docker multi-stage integration: ghcr.io/hetun925/muse2api:1.9.0 copies static frontend assets from ghcr.io/hetun925/infinite-canvas:v1.1.2 into /app/canvas without committing built assets to git; source runs auto-detect ./canvas or ../infinite-canvas/apps/web/dist and support MUSE2API_CANVAS_DIR / MUSE2API_CANVAS_URL.",
-    "Same-origin auto-bridge & routing: adds GET /admin/canvas/info, secret-free GET /config.js (auto-upserts muse2api channel into infinite-canvas-v1 IndexedDB + standalone floating return pill), traversal/symlink-safe static asset routes, and SPA routes (/canvas, /create, /prompts, /assets, /extensions).",
-    "Multimodal compatibility fixes: _parse_video_request now supports openai-multimodal-video fields (first_frame / last_frame / video[] / audio[], deduplicating mirrored images field, max_fields=40); build_image_prompt maps arbitrary WxH pixel sizes to the closest standard aspect ratio. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.10.0 release: fixes 7 audit issues (portal scriptId bug, 4 viewer-key GET permissions, master-key rotation canvas sync, 2.0 default model ordering) and adds Media-to-Canvas Asset Sync, caller-scoped task list endpoints, batch sub-key generation, error account recovery, live SSE event bus, template manager UI, and Portal v2.",
+    "Infinite Canvas synergy: Media Library can push single or selected files straight into infinite-canvas-v1 IndexedDB asset store; /v1/models exposes recommended_script; built-in Canvas defaults to muse-image-2.0 and muse-video-2.0; rotating/setting master key syncs the canvas bridge; /portal fixes the openai-chat bug, displays credit costs, and adds one-click Open Canvas with this key.",
+    "API & ops upgrades: adds caller-scoped GET /v1/videos and GET /v1/images/tasks; adds opt-in LRU cache and peer overflow to POST /v1/responses; adds POST /admin/apikeys/batch plus modal UI; adds POST /admin/accounts/recover-errors; adds GET /admin/events SSE stream; adds Prompt Templates Manager panel in Settings. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

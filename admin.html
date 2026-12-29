@@ -873,6 +873,7 @@
             <option value="">全部分组</option>
           </select>
           <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
+          <button class="ghost" id="btnRecoverErrorAccs" onclick="recoverErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">尝试恢复异常</button>
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
           <button class="ghost" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
           <button class="ghost" id="btnExportAccountsCsv" onclick="exportAccountsCsv()" style="font-size:12px;padding:6px 12px">导出 CSV</button>
@@ -1328,6 +1329,7 @@
           </button>
           <button class="ghost mini" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
           <button class="ghost mini" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
+          <button class="ghost mini" id="btnBatchCanvasMedia" onclick="batchSendMediaToCanvas()" style="display:none">发到画布</button>
           <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
           <button class="danger mini icon-btn sel-del-btn" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
@@ -1782,7 +1784,8 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
               多 API Key 与权限管理 <span class="tag" id="apiKeyCount">0</span>
             </h3>
           </div>
-          <div class="card-bar-right">
+          <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
             <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
         </div>
@@ -1970,6 +1973,21 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
           <tbody id="nodesBody"><tr><td colspan="5" class="empty">暂无远端节点</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="templatesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px">
+            <button type="button" class="ghost mini" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">管理内置与自定义提示词模板（可在测试页一键载入，亦支持 <code>GET /v1/templates</code> 对外提供）。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>类型</th><th>模型 / 画幅</th><th>提示词预览</th><th>操作</th></tr></thead>
+          <tbody id="tplTableBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
         </table></div>
       </div>
 
@@ -2221,6 +2239,27 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
   </div>
 </dialog>
 
+<dialog id="batchApiKeyDialog" class="proxy-dialog" aria-labelledby="batchAkTitle" style="max-width:520px;width:92vw">
+  <form id="batchAkForm" onsubmit="event.preventDefault();submitBatchApiKeys()">
+    <h2 id="batchAkTitle">批量生成子 API Key</h2>
+    <div style="display:grid;grid-template-columns:1fr 110px;gap:10px;margin-bottom:8px">
+      <div><label for="bakPrefix">名称前缀</label><input id="bakPrefix" type="text" value="team" maxlength="32" required></div>
+      <div><label for="bakCount">数量 (1–50)</label><input id="bakCount" type="number" min="1" max="50" value="5" required></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px">
+      <div><label for="bakDaily">每日限额（0=不限）</label><input id="bakDaily" type="number" min="0" value="0"></div>
+      <div><label for="bakCredit">积分上限（0=不限）</label><input id="bakCredit" type="number" min="0" value="0"></div>
+    </div>
+    <div id="bakModelsBox" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <textarea id="batchAkResult" rows="5" readonly placeholder="生成后的密钥列表会显示在此处（仅显示一次明文）" style="display:none;margin-bottom:8px;font-family:ui-monospace,monospace;font-size:12px"></textarea>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="copyEl('batchAkResult')" id="bakCopyBtn" style="display:none">复制全部</button>
+      <button type="button" class="ghost" onclick="$('batchApiKeyDialog').close()">关闭</button>
+      <button type="submit" id="bakSubmitBtn">立即生成</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 /* ================= 界面语言 / UI language =================
  * 中文是源语言；英文通过下面的词典在渲染时替换（静态文本、动态插入的节点、alert/confirm/prompt）。
@@ -2428,6 +2467,13 @@ const I18N_EN = {
   "外接模式": "External",
   "未挂载": "Not mounted",
   "无限画布尚未挂载": "Infinite Canvas not mounted",
+  "发到画布": "Send to Canvas",
+  "尝试恢复异常": "Recover errors",
+  "批量生成": "Batch create",
+  "批量生成子 API Key": "Batch Create Sub-API Keys",
+  "提示词模板库管理": "Prompt Templates Manager",
+  "+ 新建模板": "+ New template",
+  "内置": "Built-in",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -3434,6 +3480,7 @@ async function rotateKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast(saved ? '已生成新 Key 并立即生效，本页已自动更新' : '已生成新 Key 并立即生效（浏览器本地存储不可用，请手动复制保存）', saved ? 'ok' : 'warn');
   }catch(e){ toast('生成失败：' + e.message, 'bad'); }
 }
@@ -3453,6 +3500,7 @@ async function setCustomMasterKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast('主 API Key 已更新并立即生效', 'ok');
   }catch(e){ toast('设置失败：' + e.message, 'bad'); }
 }
@@ -3471,6 +3519,7 @@ async function loadApiKeys(){
     if ($('apiKeyCount')) $('apiKeyCount').textContent = _apiKeys.length;
     renderApiKeys();
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+    if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
     body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
@@ -3565,6 +3614,44 @@ $('apiKeyBody')?.addEventListener('change', (e) => {
   const kid = decodeURIComponent(cb.dataset.akToggle || '');
   toggleApiKey(kid, cb.checked);
 });
+
+function openBatchApiKeyDialog(){
+  const dlg = $('batchApiKeyDialog');
+  if (!dlg) return;
+  if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
+  if ($('bakCopyBtn')) $('bakCopyBtn').style.display = 'none';
+  const box = $('bakModelsBox');
+  if (box) {
+    const models = _apiKeyModels.length ? _apiKeyModels : [
+      {id:'muse-spark'},{id:'muse-image-2.0'},{id:'muse-image'},{id:'muse-video-2.0'},{id:'muse-video'}
+    ];
+    box.innerHTML = models.map(m =>
+      `<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="bakModel" value="${esc(m.id)}">${esc(m.id)}</label>`
+    ).join('');
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitBatchApiKeys(){
+  const btn = $('bakSubmitBtn');
+  if (btn) btn.disabled = true;
+  const payload = {
+    prefix: ($('bakPrefix')?.value || 'team').trim(),
+    count: Number($('bakCount')?.value || 5),
+    daily_limit: Number($('bakDaily')?.value || 0),
+    credit_limit: Number($('bakCredit')?.value || 0),
+    allowed_models: Array.from(document.querySelectorAll('#bakModelsBox input[name="bakModel"]:checked')).map(x => x.value),
+  };
+  try{
+    const r = await api('/admin/apikeys/batch', {method:'POST', body: JSON.stringify(payload)});
+    const lines = (r.api_keys || []).map(k => `${k.name}: ${k.key}`).join('\n');
+    if ($('batchAkResult')) { $('batchAkResult').value = lines; $('batchAkResult').style.display = ''; }
+    if ($('bakCopyBtn')) $('bakCopyBtn').style.display = '';
+    toast(`✓ 已批量生成 ${r.count || 0} 个子密钥`, 'ok');
+    loadApiKeys();
+  }catch(e){ toast('批量生成失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
+}
 
 function openApiKeyDialog(kid){
   const dlg = $('apiKeyDialog');
@@ -4131,9 +4218,14 @@ async function loadPool(){
     }
     const errorCount = accounts.filter(a => a.enabled && a.ok === false).length;
     const disErrBtn = $('btnDisableErrorAccs');
+    const recErrBtn = $('btnRecoverErrorAccs');
     if (disErrBtn) {
       disErrBtn.style.display = errorCount > 0 ? '' : 'none';
       disErrBtn.textContent = (LANG === 'en' ? `Disable errors (${errorCount})` : `禁用异常 (${errorCount})`);
+    }
+    if (recErrBtn) {
+      recErrBtn.style.display = errorCount > 0 ? '' : 'none';
+      recErrBtn.textContent = (LANG === 'en' ? `Recover errors (${errorCount})` : `尝试恢复异常 (${errorCount})`);
     }
     const circuitCount = accounts.filter(a => a.enabled && a.circuit_open_left > 0).length;
     const clearCircBtn = $('btnClearAllCircuits');
@@ -4379,6 +4471,20 @@ async function enableAllAccounts(){
     toast(LANG === 'en' ? `Enabled ${r.enabled || 0} account(s)` : `已启用 ${r.enabled || 0} 个账号`, 'ok');
     loadPool();
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function recoverErrorAccounts(){
+  const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
+  if (!errCnt) return toast('当前没有异常账号', 'warn');
+  if (!confirm(`确定逐个探测并尝试恢复当前 ${errCnt} 个异常账号？`)) return;
+  const btn = $('btnRecoverErrorAccs');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/accounts/recover-errors', {method:'POST'});
+    toast(`已探测 ${r.tested || 0} 个：恢复 ${r.recovered || 0} 个，仍异常 ${r.still_failed || 0} 个`, r.recovered > 0 ? 'ok' : 'warn');
+    loadPool();
+  }catch(e){ toast('恢复探测失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
 }
 
 async function disableErrorAccounts(){
@@ -5233,6 +5339,12 @@ function openMediaPreview(name){
   useRefBtn.textContent = '作参考图';
   useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
   actionsDiv.appendChild(useRefBtn);
+  const toCanvasBtn = document.createElement('button');
+  toCanvasBtn.type = 'button';
+  toCanvasBtn.className = 'ghost mini';
+  toCanvasBtn.textContent = '发到画布';
+  toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
+  actionsDiv.appendChild(toCanvasBtn);
   if (media.kind === 'video') {
     const f1 = document.createElement('button');
     f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
@@ -5373,6 +5485,7 @@ function updateMediaSelectionUI(){
   const btnZip = $('btnDownloadZipMedia');
   const btnFav = $('btnBatchFavMedia');
   const btnTag = $('btnBatchTagMedia');
+  const btnCanvas = $('btnBatchCanvasMedia');
   const countEl = $('selMediaCount');
   const zipCountEl = $('zipMediaCount');
 
@@ -5381,6 +5494,7 @@ function updateMediaSelectionUI(){
   if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnFav) btnFav.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnTag) btnTag.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnCanvas) btnCanvas.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;
@@ -5638,10 +5752,10 @@ const MUSE2API_CANVAS_FIXED_STORES = [
 
 const MUSE2API_CANVAS_MODELS = [
   { name: 'muse-spark', capability: 'text', scriptId: 'openai-text' },
-  { name: 'muse-image', capability: 'image', scriptId: 'openai-image' },
   { name: 'muse-image-2.0', capability: 'image', scriptId: 'openai-image' },
-  { name: 'muse-video', capability: 'video', scriptId: 'openai-video' },
-  { name: 'muse-video-2.0', capability: 'video', scriptId: 'openai-multimodal-video' }
+  { name: 'muse-image', capability: 'image', scriptId: 'openai-image' },
+  { name: 'muse-video-2.0', capability: 'video', scriptId: 'openai-multimodal-video' },
+  { name: 'muse-video', capability: 'video', scriptId: 'openai-video' }
 ];
 
 let _canvasInfo = null;
@@ -5844,6 +5958,115 @@ async function openCanvasFullscreen(){
   window.open('/canvas', '_blank', 'noopener');
 }
 
+function pushMediaAssetsToCanvasIdb(items){
+  if (!Array.isArray(items) || !items.length || !window.indexedDB) return Promise.resolve(0);
+  const ensureStores = db => {
+    for (const name of MUSE2API_CANVAS_FIXED_STORES) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+    }
+  };
+  const nowIso = new Date().toISOString();
+  const buildAsset = m => {
+    const rawUrl = String(m.external_url || m.url || '');
+    const fullUrl = rawUrl.startsWith('/') ? (location.origin + rawUrl) : rawUrl;
+    const isVid = m.kind === 'video';
+    const ext = String(m.name || '').split('.').pop().toLowerCase();
+    const mime = isVid
+      ? (ext === 'webm' ? 'video/webm' : 'video/mp4')
+      : (ext === 'webp' ? 'image/webp' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
+    const safeId = 'm2a_' + String(m.name || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    return {
+      id: safeId,
+      title: String(m.prompt || m.name || 'muse2api').slice(0, 60),
+      coverUrl: isVid && m.thumbnail_url ? (m.thumbnail_url.startsWith('/') ? location.origin + m.thumbnail_url : m.thumbnail_url) : '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      source: 'muse2api 媒体库',
+      kind: isVid ? 'video' : 'image',
+      data: isVid
+        ? { url: fullUrl, width: 1280, height: 720, bytes: Number(m.bytes || 0), mimeType: mime }
+        : { dataUrl: fullUrl, width: 1024, height: 1024, bytes: Number(m.bytes || 0), mimeType: mime }
+    };
+  };
+  return new Promise(resolve => {
+    function write(db){
+      if (!db.objectStoreNames.contains('app_state')) { db.close(); resolve(0); return; }
+      let added = 0;
+      try {
+        const tx = db.transaction(['app_state'], 'readwrite');
+        const st = tx.objectStore('app_state');
+        const key = 'infinite-canvas:asset_store';
+        const req = st.get(key);
+        req.onsuccess = () => {
+          let doc = { state: { assets: [] }, version: 0 };
+          try {
+            if (typeof req.result === 'string' && req.result) doc = JSON.parse(req.result);
+            else if (req.result && typeof req.result === 'object') doc = req.result;
+          } catch (_) {}
+          if (!doc || typeof doc !== 'object') doc = { state: { assets: [] }, version: 0 };
+          if (!doc.state || typeof doc.state !== 'object') doc.state = { assets: [] };
+          const list = Array.isArray(doc.state.assets) ? doc.state.assets.slice() : [];
+          for (const m of items) {
+            const rec = buildAsset(m);
+            const idx = list.findIndex(x => x && x.id === rec.id);
+            if (idx >= 0) list[idx] = rec; else list.unshift(rec);
+            added++;
+          }
+          doc.state.assets = list;
+          doc.version = 0;
+          st.put(JSON.stringify(doc), key);
+        };
+        tx.oncomplete = () => { db.close(); resolve(added); };
+        tx.onerror = () => { db.close(); resolve(0); };
+      } catch (_) { db.close(); resolve(0); }
+    }
+    const openReq = indexedDB.open('infinite-canvas-v1');
+    openReq.onupgradeneeded = () => ensureStores(openReq.result);
+    openReq.onsuccess = () => {
+      const db = openReq.result;
+      if (!db.objectStoreNames.contains('app_state')) {
+        const nextVer = db.version + 1;
+        db.close();
+        const r2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        r2.onupgradeneeded = () => ensureStores(r2.result);
+        r2.onsuccess = () => write(r2.result);
+        r2.onerror = () => resolve(0);
+        return;
+      }
+      write(db);
+    };
+    openReq.onerror = () => resolve(0);
+  });
+}
+
+async function sendMediaToCanvas(name){
+  const item = (typeof _allMedia !== 'undefined' && Array.isArray(_allMedia))
+    ? _allMedia.find(m => m.name === name) : null;
+  if (!item) return toast('未找到该媒体文件', 'warn');
+  const n = await pushMediaAssetsToCanvasIdb([item]);
+  if (n > 0) {
+    toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
+    goTab('canvas');
+    openCanvasRoute('/assets');
+  } else {
+    toast('推送到画布素材库失败', 'bad');
+  }
+}
+
+async function batchSendMediaToCanvas(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  const items = _allMedia.filter(m => names.includes(m.name));
+  const n = await pushMediaAssetsToCanvasIdb(items);
+  if (n > 0) {
+    toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
+    goTab('canvas');
+    openCanvasRoute('/assets');
+  } else {
+    toast('推送到画布素材库失败', 'bad');
+  }
+}
+
 let _chatAbort = null;
 let _chatTurns = [];
 let _playTemplates = [];
@@ -5881,6 +6104,48 @@ async function loadTemplates(){
       items.map(t => `<option value="${esc(t.id)}">${t.builtin ? '[内置] ' : ''}${esc(t.name)}</option>`).join('');
     if (prev && items.some(t => t.id === prev)) sel.value = prev;
   }
+  renderTemplatesTable();
+}
+
+function renderTemplatesTable(){
+  const body = $('tplTableBody');
+  if ($('tplCount')) $('tplCount').textContent = _playTemplates.length;
+  if (!body) return;
+  if (!_playTemplates.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">暂无模板</td></tr>';
+    return;
+  }
+  body.innerHTML = _playTemplates.map(t => {
+    const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
+    const act = t.builtin
+      ? '<span class="badge mute">内置</span>'
+      : `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+    return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
+      `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
+  }).join('');
+}
+
+async function createTemplatePrompt(){
+  const name = (prompt('请输入模板名称：', '') || '').trim();
+  if (!name) return;
+  const kind = (prompt('模板类型（chat / image / video）：', 'image') || '').trim().toLowerCase();
+  if (!['chat', 'image', 'video'].includes(kind)) return toast('类型仅支持 chat / image / video', 'warn');
+  const text = (prompt('请输入模板提示词内容：', '') || '').trim();
+  if (!text) return;
+  try{
+    await api('/admin/templates', {method: 'POST', body: JSON.stringify({name, kind, prompt: text})});
+    toast('✓ 模板已创建', 'ok');
+    loadTemplates();
+  }catch(e){ toast('创建失败：' + e.message, 'bad'); }
+}
+
+async function deleteTemplateItem(tid){
+  if (!confirm('确定删除该自定义模板？')) return;
+  try{
+    await api('/admin/templates/' + encodeURIComponent(tid), {method: 'DELETE'});
+    toast('已删除模板', 'ok');
+    loadTemplates();
+  }catch(e){ toast('删除失败：' + e.message, 'bad'); }
 }
 
 function applyTemplate(kind){

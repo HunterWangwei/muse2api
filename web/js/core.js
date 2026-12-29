@@ -299,6 +299,7 @@ async function rotateKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast(saved ? '已生成新 Key 并立即生效，本页已自动更新' : '已生成新 Key 并立即生效（浏览器本地存储不可用，请手动复制保存）', saved ? 'ok' : 'warn');
   }catch(e){ toast('生成失败：' + e.message, 'bad'); }
 }
@@ -318,6 +319,7 @@ async function setCustomMasterKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast('主 API Key 已更新并立即生效', 'ok');
   }catch(e){ toast('设置失败：' + e.message, 'bad'); }
 }
@@ -336,6 +338,7 @@ async function loadApiKeys(){
     if ($('apiKeyCount')) $('apiKeyCount').textContent = _apiKeys.length;
     renderApiKeys();
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+    if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
     body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
@@ -430,6 +433,44 @@ $('apiKeyBody')?.addEventListener('change', (e) => {
   const kid = decodeURIComponent(cb.dataset.akToggle || '');
   toggleApiKey(kid, cb.checked);
 });
+
+function openBatchApiKeyDialog(){
+  const dlg = $('batchApiKeyDialog');
+  if (!dlg) return;
+  if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
+  if ($('bakCopyBtn')) $('bakCopyBtn').style.display = 'none';
+  const box = $('bakModelsBox');
+  if (box) {
+    const models = _apiKeyModels.length ? _apiKeyModels : [
+      {id:'muse-spark'},{id:'muse-image-2.0'},{id:'muse-image'},{id:'muse-video-2.0'},{id:'muse-video'}
+    ];
+    box.innerHTML = models.map(m =>
+      `<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="bakModel" value="${esc(m.id)}">${esc(m.id)}</label>`
+    ).join('');
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitBatchApiKeys(){
+  const btn = $('bakSubmitBtn');
+  if (btn) btn.disabled = true;
+  const payload = {
+    prefix: ($('bakPrefix')?.value || 'team').trim(),
+    count: Number($('bakCount')?.value || 5),
+    daily_limit: Number($('bakDaily')?.value || 0),
+    credit_limit: Number($('bakCredit')?.value || 0),
+    allowed_models: Array.from(document.querySelectorAll('#bakModelsBox input[name="bakModel"]:checked')).map(x => x.value),
+  };
+  try{
+    const r = await api('/admin/apikeys/batch', {method:'POST', body: JSON.stringify(payload)});
+    const lines = (r.api_keys || []).map(k => `${k.name}: ${k.key}`).join('\n');
+    if ($('batchAkResult')) { $('batchAkResult').value = lines; $('batchAkResult').style.display = ''; }
+    if ($('bakCopyBtn')) $('bakCopyBtn').style.display = '';
+    toast(`✓ 已批量生成 ${r.count || 0} 个子密钥`, 'ok');
+    loadApiKeys();
+  }catch(e){ toast('批量生成失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
+}
 
 function openApiKeyDialog(kid){
   const dlg = $('apiKeyDialog');

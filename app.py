@@ -177,9 +177,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.9.0")
+            return str(json.load(handle).get("version") or "1.10.0")
     except Exception:
-        return "1.9.0"
+        return "1.10.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -984,6 +984,27 @@ _AUTH_FAIL_LOCK = threading.Lock()
 _AUTH_FAIL_BUCKETS: dict[str, list[float]] = {}
 _AUDIT_LOCK = threading.Lock()
 _AUDIT_LOG: deque[dict[str, Any]] = deque(maxlen=200)
+_EVENT_BUS_LOCK = threading.Lock()
+_EVENT_SUBSCRIBERS: set[tuple[Any, Any]] = set()
+
+
+def _publish_admin_event(event_type: str, payload: dict) -> None:
+    msg = {"type": str(event_type)[:40], "ts": int(time.time()), "data": payload}
+    with _EVENT_BUS_LOCK:
+        subs = list(_EVENT_SUBSCRIBERS)
+    for loop, q in subs:
+        try:
+            def _push(target_q=q, item=msg):
+                if target_q.full():
+                    try:
+                        target_q.get_nowait()
+                    except Exception:
+                        pass
+                target_q.put_nowait(item)
+            loop.call_soon_threadsafe(_push)
+        except Exception:
+            with _EVENT_BUS_LOCK:
+                _EVENT_SUBSCRIBERS.discard((loop, q))
 
 
 def _record_audit(event: str, detail: str = "", target: str = "", actor: str = "admin") -> None:
@@ -996,6 +1017,7 @@ def _record_audit(event: str, detail: str = "", target: str = "", actor: str = "
     }
     with _AUDIT_LOCK:
         _AUDIT_LOG.append(entry)
+    _publish_admin_event("audit", entry)
 
 
 def _trusted_proxy_networks() -> list:
@@ -2852,9 +2874,22 @@ def _record_generation_failure(cur_acc: dict, exc: Exception, kind: str = "video
 
 
 # ------------------------- 基础接口 -------------------------
+def _recommended_canvas_script(model_id: str, model_type: str) -> str:
+    mid = str(model_id or "").lower()
+    if mid == "muse-video-2.0":
+        return "openai-multimodal-video"
+    if model_type == "video" or "video" in mid:
+        return "openai-video"
+    if model_type == "image" or "image" in mid:
+        return "openai-image"
+    return "openai-text"
+
+
 def _model_with_cost(m: dict) -> dict:
     item = dict(m)
-    item["credit_cost"] = _credit_weights().get(str(m.get("type") or "chat"), 1)
+    mtype = str(m.get("type") or "chat")
+    item["credit_cost"] = _credit_weights().get(mtype, 1)
+    item["recommended_script"] = _recommended_canvas_script(m.get("id", ""), mtype)
     return item
 
 
@@ -3388,6 +3423,49 @@ def create_image_task(req: ImageRequest,
                         api_key_id=principal.get("id") if isinstance(principal, dict) else None)
 
 
+def _filter_tasks_for_principal(kind: str, principal: dict, limit: int = 20, status: str = "") -> list[dict]:
+    safe_limit = max(1, min(int(limit or 20), 100))
+    st_want = str(status or "").strip().lower()
+    if st_want in ("succeeded", "success", "done"):
+        st_want = "completed"
+    elif st_want == "running":
+        st_want = "processing"
+    elif st_want == "pending":
+        st_want = "queued"
+    elif st_want == "error":
+        st_want = "failed"
+    is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
+    kid = "" if is_master else str(principal.get("id") or "")
+    out: list[dict] = []
+    for t in store.list_tasks(500):
+        tkind = t.get("kind") or ""
+        if tkind != kind:
+            continue
+        if not is_master and str(t.get("api_key_id") or "") != kid:
+            continue
+        cur_st = str(t.get("status") or "").lower()
+        norm_st = "completed" if cur_st in ("succeeded", "success", "done") else cur_st
+        if st_want and norm_st != st_want:
+            continue
+        row = dict(t)
+        row["status"] = norm_st
+        if kind == "video":
+            row["request_id"] = row.get("id")
+            vurl = row.get("url") or (row.get("result") or {}).get("url") if isinstance(row.get("result"), dict) else row.get("url")
+            if vurl:
+                row["url"] = vurl
+                row.setdefault("video", {"url": vurl})
+        out.append(row)
+        if len(out) >= safe_limit:
+            break
+    return out
+
+
+@app.get("/v1/images/tasks")
+def list_image_tasks(limit: int = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
+    return {"object": "list", "data": _filter_tasks_for_principal("image", principal, limit=limit, status=status)}
+
+
 @app.get("/v1/images/tasks/{task_id}")
 def get_image_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
     task = store.get_task(task_id)
@@ -3902,6 +3980,11 @@ def cancel_video_task(task_id: str, principal: dict = Depends(api_auth_readonly)
     return {"ok": True, "id": task_id, "status": updated.get("status", "cancelled")}
 
 
+@app.get("/v1/videos")
+def list_video_tasks(limit: int = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
+    return {"object": "list", "data": _filter_tasks_for_principal("video", principal, limit=limit, status=status)}
+
+
 @app.get("/v1/videos/{task_id}")
 @app.get("/v1/videos/generations/{task_id}")
 def get_video(task_id: str, principal: dict = Depends(api_auth_readonly)):
@@ -4296,14 +4379,12 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
 
     allowed_ids = _principal_allowed_accounts(principal)
     timeout = int(req.timeout or CFG.chat_timeout)
-    acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
-    if not acc:
-        raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
+    cache_ttl = _effective_chat_cache_ttl() if (not req.stream and not images) else 0
+    cache_key = _chat_cache_key("responses", model, prompt) if cache_ttl > 0 else ""
 
     rid = "resp_" + uuid.uuid4().hex[:24]
     mid = "msg_" + uuid.uuid4().hex[:24]
     created = int(time.time())
-    acc_id, cookies, expires = acc["id"], acc["cookies"], acc.get("cookies_exp")
 
     def envelope(status: str, text: str = "") -> dict:
         done = status == "completed"
@@ -4317,6 +4398,28 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
                 "usage": {"input_tokens": u["prompt_tokens"],
                           "output_tokens": u["completion_tokens"],
                           "total_tokens": u["total_tokens"]}}
+
+    if cache_key:
+        cached_text = _chat_cache_get(cache_key)
+        if cached_text is not None:
+            _record_usage("chat", model, principal, None, True)
+            if response is not None:
+                response.headers.update(_usage_headers())
+                response.headers["X-Muse2api-Cache"] = "HIT"
+            return envelope("completed", cached_text)
+
+    acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
+    if not acc:
+        if not req.stream and not images:
+            peer_res = await asyncio.to_thread(
+                _forward_to_peer_sync, "/responses",
+                req.model_dump(exclude_none=True), timeout,
+            )
+            if peer_res is not None:
+                return peer_res
+        raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
+
+    acc_id, cookies, expires = acc["id"], acc["cookies"], acc.get("cookies_exp")
 
     if req.stream:
         def sync_stream():
@@ -4394,8 +4497,12 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
         _record_usage("chat", model, principal, acc_id, False, t0)
         raise HTTPException(502, str(exc))
 
+    if cache_key and text:
+        _chat_cache_put(cache_key, text, cache_ttl)
     if response is not None:
         response.headers.update(_usage_headers())
+        if cache_key:
+            response.headers["X-Muse2api-Cache"] = "MISS"
     return envelope("completed", text)
 
 
@@ -4645,7 +4752,7 @@ def get_media(name: str):
 
 
 @app.get("/admin/generation-queue")
-def get_generation_queue(_=Depends(auth)):
+def get_generation_queue(_=Depends(auth_readonly)):
     return QUEUE_POLICY.settings()
 
 @app.put("/admin/generation-queue")
@@ -4718,10 +4825,10 @@ def admin_status(role: str = Depends(auth_readonly)):
 
 
 _AUDIT_CATEGORIES = {
-    "security": {"master_key_rotated", "master_key_updated", "subkey_created", "subkey_updated",
+    "security": {"master_key_rotated", "master_key_updated", "subkey_created", "subkey_batch_created", "subkey_updated",
                  "subkey_deleted", "subkey_rotated", "subkey_reset_usage", "auth_rate_limited", "ip_blocked"},
     "account": {"account_added", "account_deleted", "account_cookies_updated",
-                "account_disable_error", "account_disable_expired", "account_enable_all", "circuit_cleared", "proxy_assigned"},
+                "account_disable_error", "account_disable_expired", "account_recover_errors", "account_enable_all", "circuit_cleared", "proxy_assigned"},
     "system": {"tasks_cleared", "task_cancelled", "storage_cleanup", "online_upgrade", "backup_exported", "backup_imported",
                "maintenance_updated", "webhook_updated", "s3_updated", "templates_updated", "cache_cleared",
                "media_tagged", "media_favorite_batch"},
@@ -5426,7 +5533,7 @@ def _run_daily_digest_sync() -> dict:
 
 
 @app.get("/admin/maintenance")
-def get_maintenance_config(_=Depends(auth)):
+def get_maintenance_config(_=Depends(auth_readonly)):
     return store.get_maintenance()
 
 
@@ -5569,6 +5676,23 @@ def disable_error_accounts(_=Depends(auth)):
             disabled += 1
     _record_audit("account_disable_error", f"已禁用 {disabled} 个异常账号")
     return {"ok": True, "disabled": disabled}
+
+
+@app.post("/admin/accounts/recover-errors")
+async def recover_error_accounts(_=Depends(auth)):
+    targets = [a["id"] for a in store.list_accounts() if a.get("enabled", True) and a.get("ok") is False]
+    results = []
+    recovered = 0
+    still_failed = 0
+    for aid in targets:
+        res = await asyncio.to_thread(_probe_account_sync, aid, False)
+        results.append(res)
+        if res.get("ok"):
+            recovered += 1
+        else:
+            still_failed += 1
+    _record_audit("account_recover_errors", f"tested={len(targets)},recovered={recovered},failed={still_failed}")
+    return {"ok": True, "tested": len(targets), "recovered": recovered, "still_failed": still_failed, "results": results}
 
 
 @app.post("/admin/accounts/enable-all")
@@ -6060,6 +6184,64 @@ def create_apikey(payload: dict = Body(...), _=Depends(auth)):
     return {"ok": True, "api_key": _public_apikey(item)}
 
 
+@app.post("/admin/apikeys/batch")
+def create_apikeys_batch(payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    prefix = re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]+", "", str(payload.get("prefix") or "key").strip())[:32] or "key"
+    raw_count = payload.get("count", 1)
+    if isinstance(raw_count, bool):
+        raise HTTPException(400, "count 必须是整数 (1–50)")
+    try:
+        count = int(raw_count)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "count 必须是整数 (1–50)") from None
+    if count < 1 or count > 50:
+        raise HTTPException(400, "单次批量生成数量须在 1–50 之间")
+    allowed_accounts = payload.get("allowed_accounts") or []
+    if not isinstance(allowed_accounts, list):
+        raise HTTPException(400, "allowed_accounts 必须是数组")
+    allowed_groups = payload.get("allowed_groups") or []
+    if not isinstance(allowed_groups, list):
+        raise HTTPException(400, "allowed_groups 必须是数组")
+    allowed_models = _validate_allowed_models(payload.get("allowed_models"))
+    allowed_endpoints = _validate_allowed_endpoints(payload.get("allowed_endpoints"))
+    allowed_ips = _validate_allowed_ips(payload.get("allowed_ips"))
+    rpm_limit = _parse_nonneg_int(payload.get("rpm_limit"), "rpm_limit")
+    daily_limit = _parse_nonneg_int(payload.get("daily_limit"), "daily_limit")
+    monthly_limit = _parse_nonneg_int(payload.get("monthly_limit"), "monthly_limit")
+    total_limit = _parse_nonneg_int(payload.get("total_limit"), "total_limit")
+    credit_limit = _parse_nonneg_int(payload.get("credit_limit"), "credit_limit")
+    max_concurrency = _parse_nonneg_int(payload.get("max_concurrency"), "max_concurrency")
+    expires_at = _parse_expires_at(payload.get("expires_at"))
+    note = str(payload.get("note") or "")
+    created = []
+    for i in range(1, count + 1):
+        name = f"{prefix}-{i:02d}"
+        key_val = "m2a_" + secrets.token_hex(20)
+        item = store.add_api_key(
+            name=name,
+            key=key_val,
+            allowed_accounts=[str(x).strip() for x in allowed_accounts if str(x).strip()],
+            allowed_groups=allowed_groups,
+            allowed_models=allowed_models,
+            allowed_endpoints=allowed_endpoints,
+            allowed_ips=allowed_ips,
+            enabled=True,
+            note=note,
+            rpm_limit=rpm_limit,
+            daily_limit=daily_limit,
+            monthly_limit=monthly_limit,
+            total_limit=total_limit,
+            credit_limit=credit_limit,
+            max_concurrency=max_concurrency,
+            expires_at=expires_at,
+        )
+        created.append(_public_apikey(item))
+    _record_audit("subkey_batch_created", f"prefix={prefix},count={len(created)}")
+    return {"ok": True, "count": len(created), "api_keys": created}
+
+
 @app.patch("/admin/apikeys/{kid}")
 def patch_apikey(kid: str, payload: dict = Body(...), _=Depends(auth)):
     if not isinstance(payload, dict):
@@ -6531,7 +6713,7 @@ def clear_tasks(payload: Any = Body(default=None), _=Depends(auth)):
 
 
 @app.get("/admin/storage/cleanup/preview")
-async def preview_storage_cleanup(include_media: bool = False, _=Depends(auth)):
+async def preview_storage_cleanup(include_media: bool = False, _=Depends(auth_readonly)):
     return await asyncio.to_thread(_cleanup_storage_sync, preview=True, include_media=include_media)
 
 
@@ -6765,25 +6947,41 @@ def _portal_html() -> str:
 <title>muse2api · 子密钥自助查询门户</title>
 <style>
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:#0b1020;color:#edf1f9;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:36px 16px}
-.wrap{width:100%;max-width:720px;background:#11192b;border:1px solid #24314c;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.wrap{width:100%;max-width:760px;background:#11192b;border:1px solid #24314c;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
 h1{margin:0 0 6px;font-size:20px}p{margin:0 0 16px;color:#93a0b8;font-size:13px}
-.row{display:flex;gap:8px}input{flex:1;padding:10px 12px;border-radius:8px;border:1px solid #2c3a57;background:#080c15;color:#edf1f9;font-family:ui-monospace,monospace}
-button{padding:10px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-weight:600}button.ghost{background:#1f2a40;color:#dbe7ff}
+.row{display:flex;gap:8px;flex-wrap:wrap}input{flex:1;min-width:200px;padding:10px 12px;border-radius:8px;border:1px solid #2c3a57;background:#080c15;color:#edf1f9;font-family:ui-monospace,monospace}
+button{padding:10px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-weight:600}button.ghost{background:#1f2a40;color:#dbe7ff}button.accent{background:#059669;color:#fff}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0}
 .kpi{background:#0b1222;border:1px solid #24314c;border-radius:10px;padding:12px}.kpi .k{font-size:12px;color:#93a0b8}.kpi .v{font-size:18px;font-weight:600;margin-top:4px;font-family:ui-monospace,monospace}
 .bar{height:6px;background:#1f2a40;border-radius:99px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:#4f8cff}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#1e293b;border:1px solid #334155;font-size:12px;margin:2px 4px 2px 0;color:#e2e8f0}
 pre{background:#080c15;border:1px solid #24314c;border-radius:8px;padding:12px;font-size:12px;overflow:auto;white-space:pre-wrap;color:#b8cdf8}
 .err{color:#f87171;margin-top:10px;font-size:13px}
 </style></head><body><div class="wrap">
-<h1>muse2api 子密钥自助门户</h1><p>输入你的子 API Key 查看实时配额、积分、过期时间、可用模型，并一键复制无限画布接入配置。</p>
+<h1>muse2api 子密钥自助门户</h1><p>输入你的子 API Key 查看实时配额、积分、过期时间、可用模型与积分单价，并一键打开内置无限画布或复制配置。</p>
 <div class="row"><input id="k" type="password" placeholder="粘贴 m2a_... API Key"><button onclick="q()">查询</button></div>
 <div id="err" class="err"></div><div id="out" style="display:none">
 <div class="grid" id="kpis"></div>
-<div style="font-size:13px;color:#93a0b8;margin-bottom:6px">允许模型：<span id="models" style="color:#edf1f9"></span></div>
-<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 6px"><b style="font-size:13px">无限画布渠道配置</b><button class="ghost" onclick="cp()">复制 JSON</button></div>
-<pre id="cfg"></pre></div></div>
+<div style="font-size:13px;color:#93a0b8;margin-bottom:8px">允许模型与积分单价：<div id="models" style="margin-top:4px"></div></div>
+<div style="margin:14px 0;display:flex;gap:8px;flex-wrap:wrap">
+  <button class="accent" onclick="openCanvasWithKey()">🎨 一键以此密钥打开无限画布</button>
+  <button class="ghost" onclick="cp('cfg')">复制无限画布 JSON</button>
+  <button class="ghost" onclick="cp('curlCmd')">复制 curl 测试命令</button>
+</div>
+<b style="font-size:13px">无限画布渠道配置</b>
+<pre id="cfg"></pre>
+<b style="font-size:13px">curl 快速验证</b>
+<pre id="curlCmd"></pre>
+</div></div>
 <script>
 const $=id=>document.getElementById(id);
+let _lastBridge=null;
+function scriptFor(id){
+  if(id==='muse-video-2.0')return 'openai-multimodal-video';
+  if(id.includes('video'))return 'openai-video';
+  if(id.includes('image'))return 'openai-image';
+  return 'openai-text';
+}
 async function q(){
   $('err').textContent=''; $('out').style.display='none';
   const key=$('k').value.trim(); if(!key){$('err').textContent='请输入 API Key';return;}
@@ -6796,13 +6994,23 @@ async function q(){
     $('kpis').innerHTML=mk('今日调用',u.used.daily,u.limits.daily)+mk('本月调用',u.used.monthly,u.limits.monthly)+mk('总调用',u.used.total,u.limits.total)+mk('积分用量',u.used.credits||0,u.limits.credits||0)+
       `<div class="kpi"><div class="k">并发中 / 上限</div><div class="v">${u.used.in_flight} / ${u.limits.max_concurrency||'∞'}</div></div>`+
       `<div class="kpi"><div class="k">有效期</div><div class="v" style="font-size:13px">${u.expires_at?new Date(u.expires_at*1000).toLocaleDateString():'永久'}</div></div>`;
-    const list=(m.data||[]).map(x=>x.id); $('models').textContent=list.join(', ')||'—';
+    const items=(m.data||[]);
+    const list=items.map(x=>x.id);
+    $('models').innerHTML=items.length?items.map(x=>`<span class="badge">${x.id} · ${x.credit_cost??1}积分</span>`).join(''):'—';
     const base=location.origin+'/v1';
-    $('cfg').textContent=JSON.stringify({name:'muse2api',baseUrl:base,groups:[{id:'muse-portal',name:u.name||'muse2api',apiKey:key,models:list.map(id=>({name:id,capability:id.includes('video')?'video':id.includes('image')?'image':'text',scriptId:id.includes('video')?'openai-video':id.includes('image')?'openai-image':'openai-chat'}))}]},null,2);
+    const mapped=items.map(x=>({name:x.id,capability:x.type==='video'||x.id.includes('video')?'video':x.type==='image'||x.id.includes('image')?'image':'text',scriptId:x.recommended_script||scriptFor(x.id)}));
+    _lastBridge={baseUrl:base,apiKey:key,keyName:u.name||'muse2api',models:list,updatedAt:Date.now()};
+    $('cfg').textContent=JSON.stringify({id:'muse2api',name:'muse2api',baseUrl:base,groups:[{id:'muse2api-default',name:u.name||'muse2api',apiKey:key,hasApiKey:true,models:mapped}]},null,2);
+    $('curlCmd').textContent=`curl -sS "${base}/models" -H "Authorization: Bearer ${key}"`;
     $('out').style.display='block';
   }catch(e){$('err').textContent='查询失败：'+e.message;}
 }
-function cp(){navigator.clipboard?.writeText($('cfg').textContent);}
+function openCanvasWithKey(){
+  if(!_lastBridge)return;
+  try{localStorage.setItem('muse2api_canvas_bridge',JSON.stringify(_lastBridge));localStorage.removeItem('muse2api_canvas_synced_fp');}catch(_){}
+  location.href='/canvas';
+}
+function cp(id){navigator.clipboard?.writeText($(id).textContent);}
 $('k').addEventListener('keydown',e=>{if(e.key==='Enter')q();});
 </script></body></html>"""
 
@@ -6936,6 +7144,38 @@ def admin_page():
     return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
 
+@app.get("/admin/events")
+async def admin_events_sse(request: Request, _=Depends(auth_readonly)):
+    loop = asyncio.get_running_loop()
+    q: asyncio.Queue = asyncio.Queue(maxsize=50)
+    with _EVENT_BUS_LOCK:
+        if len(_EVENT_SUBSCRIBERS) >= 20:
+            raise HTTPException(503, "事件订阅连接数已达上限")
+        _EVENT_SUBSCRIBERS.add((loop, q))
+
+    async def gen():
+        try:
+            hello = {
+                "version": _runtime_app_version(),
+                "active_tasks": store.active_task_count(),
+                "uptime_sec": max(0, int(time.time() - _SERVER_STARTED_AT)),
+            }
+            yield f"event: hello\ndata: {json.dumps(hello, ensure_ascii=False)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=20.0)
+                    yield f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            with _EVENT_BUS_LOCK:
+                _EVENT_SUBSCRIBERS.discard((loop, q))
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
 # ------------------------- 内置无限画布 (infinite-canvas) -------------------------
 def _canvas_root() -> str:
     return getattr(CFG, "resolved_canvas_dir", os.path.join(BASE_DIR, "canvas"))
@@ -7067,10 +7307,10 @@ _CANVAS_CONFIG_JS = r"""window.__RUNTIME_CONFIG__ = {
   ];
   var ALL_MODELS = [
     { name: "muse-spark", capability: "text", scriptId: "openai-text" },
-    { name: "muse-image", capability: "image", scriptId: "openai-image" },
     { name: "muse-image-2.0", capability: "image", scriptId: "openai-image" },
-    { name: "muse-video", capability: "video", scriptId: "openai-video" },
-    { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" }
+    { name: "muse-image", capability: "image", scriptId: "openai-image" },
+    { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" },
+    { name: "muse-video", capability: "video", scriptId: "openai-video" }
   ];
   function syncChannel() {
     var bridge = null;
@@ -7570,7 +7810,7 @@ async def trigger_keepalive_single(aid: str, _=Depends(auth)):
 
 
 @app.get("/admin/keepalive/status")
-def get_keepalive_status(_=Depends(auth)):
+def get_keepalive_status(_=Depends(auth_readonly)):
     """获取保活守护协程状态。"""
     return KEEPALIVE_STATE
 

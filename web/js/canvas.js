@@ -10,10 +10,10 @@ const MUSE2API_CANVAS_FIXED_STORES = [
 
 const MUSE2API_CANVAS_MODELS = [
   { name: 'muse-spark', capability: 'text', scriptId: 'openai-text' },
-  { name: 'muse-image', capability: 'image', scriptId: 'openai-image' },
   { name: 'muse-image-2.0', capability: 'image', scriptId: 'openai-image' },
-  { name: 'muse-video', capability: 'video', scriptId: 'openai-video' },
-  { name: 'muse-video-2.0', capability: 'video', scriptId: 'openai-multimodal-video' }
+  { name: 'muse-image', capability: 'image', scriptId: 'openai-image' },
+  { name: 'muse-video-2.0', capability: 'video', scriptId: 'openai-multimodal-video' },
+  { name: 'muse-video', capability: 'video', scriptId: 'openai-video' }
 ];
 
 let _canvasInfo = null;
@@ -214,4 +214,113 @@ async function openCanvasFullscreen(){
     }
   }
   window.open('/canvas', '_blank', 'noopener');
+}
+
+function pushMediaAssetsToCanvasIdb(items){
+  if (!Array.isArray(items) || !items.length || !window.indexedDB) return Promise.resolve(0);
+  const ensureStores = db => {
+    for (const name of MUSE2API_CANVAS_FIXED_STORES) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+    }
+  };
+  const nowIso = new Date().toISOString();
+  const buildAsset = m => {
+    const rawUrl = String(m.external_url || m.url || '');
+    const fullUrl = rawUrl.startsWith('/') ? (location.origin + rawUrl) : rawUrl;
+    const isVid = m.kind === 'video';
+    const ext = String(m.name || '').split('.').pop().toLowerCase();
+    const mime = isVid
+      ? (ext === 'webm' ? 'video/webm' : 'video/mp4')
+      : (ext === 'webp' ? 'image/webp' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
+    const safeId = 'm2a_' + String(m.name || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    return {
+      id: safeId,
+      title: String(m.prompt || m.name || 'muse2api').slice(0, 60),
+      coverUrl: isVid && m.thumbnail_url ? (m.thumbnail_url.startsWith('/') ? location.origin + m.thumbnail_url : m.thumbnail_url) : '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      source: 'muse2api 媒体库',
+      kind: isVid ? 'video' : 'image',
+      data: isVid
+        ? { url: fullUrl, width: 1280, height: 720, bytes: Number(m.bytes || 0), mimeType: mime }
+        : { dataUrl: fullUrl, width: 1024, height: 1024, bytes: Number(m.bytes || 0), mimeType: mime }
+    };
+  };
+  return new Promise(resolve => {
+    function write(db){
+      if (!db.objectStoreNames.contains('app_state')) { db.close(); resolve(0); return; }
+      let added = 0;
+      try {
+        const tx = db.transaction(['app_state'], 'readwrite');
+        const st = tx.objectStore('app_state');
+        const key = 'infinite-canvas:asset_store';
+        const req = st.get(key);
+        req.onsuccess = () => {
+          let doc = { state: { assets: [] }, version: 0 };
+          try {
+            if (typeof req.result === 'string' && req.result) doc = JSON.parse(req.result);
+            else if (req.result && typeof req.result === 'object') doc = req.result;
+          } catch (_) {}
+          if (!doc || typeof doc !== 'object') doc = { state: { assets: [] }, version: 0 };
+          if (!doc.state || typeof doc.state !== 'object') doc.state = { assets: [] };
+          const list = Array.isArray(doc.state.assets) ? doc.state.assets.slice() : [];
+          for (const m of items) {
+            const rec = buildAsset(m);
+            const idx = list.findIndex(x => x && x.id === rec.id);
+            if (idx >= 0) list[idx] = rec; else list.unshift(rec);
+            added++;
+          }
+          doc.state.assets = list;
+          doc.version = 0;
+          st.put(JSON.stringify(doc), key);
+        };
+        tx.oncomplete = () => { db.close(); resolve(added); };
+        tx.onerror = () => { db.close(); resolve(0); };
+      } catch (_) { db.close(); resolve(0); }
+    }
+    const openReq = indexedDB.open('infinite-canvas-v1');
+    openReq.onupgradeneeded = () => ensureStores(openReq.result);
+    openReq.onsuccess = () => {
+      const db = openReq.result;
+      if (!db.objectStoreNames.contains('app_state')) {
+        const nextVer = db.version + 1;
+        db.close();
+        const r2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        r2.onupgradeneeded = () => ensureStores(r2.result);
+        r2.onsuccess = () => write(r2.result);
+        r2.onerror = () => resolve(0);
+        return;
+      }
+      write(db);
+    };
+    openReq.onerror = () => resolve(0);
+  });
+}
+
+async function sendMediaToCanvas(name){
+  const item = (typeof _allMedia !== 'undefined' && Array.isArray(_allMedia))
+    ? _allMedia.find(m => m.name === name) : null;
+  if (!item) return toast('未找到该媒体文件', 'warn');
+  const n = await pushMediaAssetsToCanvasIdb([item]);
+  if (n > 0) {
+    toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
+    goTab('canvas');
+    openCanvasRoute('/assets');
+  } else {
+    toast('推送到画布素材库失败', 'bad');
+  }
+}
+
+async function batchSendMediaToCanvas(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  const items = _allMedia.filter(m => names.includes(m.name));
+  const n = await pushMediaAssetsToCanvasIdb(items);
+  if (n > 0) {
+    toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
+    goTab('canvas');
+    openCanvasRoute('/assets');
+  } else {
+    toast('推送到画布素材库失败', 'bad');
+  }
 }

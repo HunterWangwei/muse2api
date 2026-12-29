@@ -35,6 +35,48 @@ async function loadTemplates(){
       items.map(t => `<option value="${esc(t.id)}">${t.builtin ? '[内置] ' : ''}${esc(t.name)}</option>`).join('');
     if (prev && items.some(t => t.id === prev)) sel.value = prev;
   }
+  renderTemplatesTable();
+}
+
+function renderTemplatesTable(){
+  const body = $('tplTableBody');
+  if ($('tplCount')) $('tplCount').textContent = _playTemplates.length;
+  if (!body) return;
+  if (!_playTemplates.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">暂无模板</td></tr>';
+    return;
+  }
+  body.innerHTML = _playTemplates.map(t => {
+    const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
+    const act = t.builtin
+      ? '<span class="badge mute">内置</span>'
+      : `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+    return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
+      `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
+  }).join('');
+}
+
+async function createTemplatePrompt(){
+  const name = (prompt('请输入模板名称：', '') || '').trim();
+  if (!name) return;
+  const kind = (prompt('模板类型（chat / image / video）：', 'image') || '').trim().toLowerCase();
+  if (!['chat', 'image', 'video'].includes(kind)) return toast('类型仅支持 chat / image / video', 'warn');
+  const text = (prompt('请输入模板提示词内容：', '') || '').trim();
+  if (!text) return;
+  try{
+    await api('/admin/templates', {method: 'POST', body: JSON.stringify({name, kind, prompt: text})});
+    toast('✓ 模板已创建', 'ok');
+    loadTemplates();
+  }catch(e){ toast('创建失败：' + e.message, 'bad'); }
+}
+
+async function deleteTemplateItem(tid){
+  if (!confirm('确定删除该自定义模板？')) return;
+  try{
+    await api('/admin/templates/' + encodeURIComponent(tid), {method: 'DELETE'});
+    toast('已删除模板', 'ok');
+    loadTemplates();
+  }catch(e){ toast('删除失败：' + e.message, 'bad'); }
 }
 
 function applyTemplate(kind){

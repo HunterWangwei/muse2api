@@ -204,6 +204,13 @@ const I18N_EN = {
   "外接模式": "External",
   "未挂载": "Not mounted",
   "无限画布尚未挂载": "Infinite Canvas not mounted",
+  "发到画布": "Send to Canvas",
+  "尝试恢复异常": "Recover errors",
+  "批量生成": "Batch create",
+  "批量生成子 API Key": "Batch Create Sub-API Keys",
+  "提示词模板库管理": "Prompt Templates Manager",
+  "+ 新建模板": "+ New template",
+  "内置": "Built-in",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",

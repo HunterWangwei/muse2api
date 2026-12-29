@@ -79,6 +79,12 @@ function openMediaPreview(name){
   useRefBtn.textContent = '作参考图';
   useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
   actionsDiv.appendChild(useRefBtn);
+  const toCanvasBtn = document.createElement('button');
+  toCanvasBtn.type = 'button';
+  toCanvasBtn.className = 'ghost mini';
+  toCanvasBtn.textContent = '发到画布';
+  toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
+  actionsDiv.appendChild(toCanvasBtn);
   if (media.kind === 'video') {
     const f1 = document.createElement('button');
     f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
@@ -219,6 +225,7 @@ function updateMediaSelectionUI(){
   const btnZip = $('btnDownloadZipMedia');
   const btnFav = $('btnBatchFavMedia');
   const btnTag = $('btnBatchTagMedia');
+  const btnCanvas = $('btnBatchCanvasMedia');
   const countEl = $('selMediaCount');
   const zipCountEl = $('zipMediaCount');
 
@@ -227,6 +234,7 @@ function updateMediaSelectionUI(){
   if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnFav) btnFav.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnTag) btnTag.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnCanvas) btnCanvas.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;

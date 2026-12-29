@@ -95,7 +95,8 @@
               多 API Key 与权限管理 <span class="tag" id="apiKeyCount">0</span>
             </h3>
           </div>
-          <div class="card-bar-right">
+          <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
             <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
         </div>
@@ -283,6 +284,21 @@
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
           <tbody id="nodesBody"><tr><td colspan="5" class="empty">暂无远端节点</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="templatesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px">
+            <button type="button" class="ghost mini" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">管理内置与自定义提示词模板（可在测试页一键载入，亦支持 <code>GET /v1/templates</code> 对外提供）。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>类型</th><th>模型 / 画幅</th><th>提示词预览</th><th>操作</th></tr></thead>
+          <tbody id="tplTableBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
         </table></div>
       </div>
 

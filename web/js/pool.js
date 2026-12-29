@@ -145,9 +145,14 @@ async function loadPool(){
     }
     const errorCount = accounts.filter(a => a.enabled && a.ok === false).length;
     const disErrBtn = $('btnDisableErrorAccs');
+    const recErrBtn = $('btnRecoverErrorAccs');
     if (disErrBtn) {
       disErrBtn.style.display = errorCount > 0 ? '' : 'none';
       disErrBtn.textContent = (LANG === 'en' ? `Disable errors (${errorCount})` : `禁用异常 (${errorCount})`);
+    }
+    if (recErrBtn) {
+      recErrBtn.style.display = errorCount > 0 ? '' : 'none';
+      recErrBtn.textContent = (LANG === 'en' ? `Recover errors (${errorCount})` : `尝试恢复异常 (${errorCount})`);
     }
     const circuitCount = accounts.filter(a => a.enabled && a.circuit_open_left > 0).length;
     const clearCircBtn = $('btnClearAllCircuits');
@@ -393,6 +398,20 @@ async function enableAllAccounts(){
     toast(LANG === 'en' ? `Enabled ${r.enabled || 0} account(s)` : `已启用 ${r.enabled || 0} 个账号`, 'ok');
     loadPool();
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function recoverErrorAccounts(){
+  const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
+  if (!errCnt) return toast('当前没有异常账号', 'warn');
+  if (!confirm(`确定逐个探测并尝试恢复当前 ${errCnt} 个异常账号？`)) return;
+  const btn = $('btnRecoverErrorAccs');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/accounts/recover-errors', {method:'POST'});
+    toast(`已探测 ${r.tested || 0} 个：恢复 ${r.recovered || 0} 个，仍异常 ${r.still_failed || 0} 个`, r.recovered > 0 ? 'ok' : 'warn');
+    loadPool();
+  }catch(e){ toast('恢复探测失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
 }
 
 async function disableErrorAccounts(){
