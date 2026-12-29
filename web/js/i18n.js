@@ -219,6 +219,9 @@ const I18N_EN = {
   "目标域名": "Target host",
   "请求 ID": "Request ID",
   "暂无投递记录": "No webhook deliveries yet",
+  "一键全站体检": "Run self-check",
+  "补传存量媒体": "Backfill media to S3",
+  "批量分组": "Batch group",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",

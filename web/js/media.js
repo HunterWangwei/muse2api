@@ -100,7 +100,12 @@ function openMediaPreview(name){
     cpBtn.className = 'ghost mini';
     cpBtn.textContent = '复制提示词';
     cpBtn.onclick = () => copyText(media.prompt);
-    actionsDiv.appendChild(cpBtn);
+    const tplBtn = document.createElement('button');
+    tplBtn.type = 'button';
+    tplBtn.className = 'ghost mini';
+    tplBtn.textContent = '存为模板';
+    tplBtn.onclick = () => saveMediaAsTemplate(media);
+    actionsDiv.append(cpBtn, tplBtn);
   }
   info.appendChild(actionsDiv);
   $('mediaPlayer').appendChild(info);
@@ -187,6 +192,25 @@ async function batchTagMedia(){
     toast(`已为 ${r.updated || 0} 个文件添加标签`, 'ok');
     loadMedia();
   }catch(e){ toast('打标失败：' + e.message, 'bad'); }
+}
+
+async function saveMediaAsTemplate(media){
+  if (!media || !media.prompt) return;
+  const name = (prompt('请输入模板名称：', String(media.prompt).slice(0, 16)) || '').trim();
+  if (!name) return;
+  try{
+    await api('/admin/templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        kind: media.kind === 'video' ? 'video' : 'image',
+        prompt: String(media.prompt),
+        model: String(media.model || ''),
+      }),
+    });
+    toast('✓ 已保存为提示词模板', 'ok');
+    if (typeof loadTemplates === 'function') loadTemplates();
+  }catch(e){ toast('保存模板失败：' + e.message, 'bad'); }
 }
 
 async function extractMediaFrame(name, mode){

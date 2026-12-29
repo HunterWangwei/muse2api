@@ -83,8 +83,10 @@
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
           <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
+          <button type="button" class="ghost mini" onclick="runSelfCheck()">一键全站体检</button>
           <button type="button" class="ghost mini" onclick="copyText((location.origin || '') + '/metrics')">复制 /metrics 地址</button>
         </div>
+        <div id="selfCheckBox" style="display:none;margin-top:10px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--bg2);font-size:12px"></div>
         <div class="hint">默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。</div>
       </div>
 
@@ -183,6 +185,7 @@
               <option value="7" selected>近 7 天</option>
               <option value="30">近 30 天</option>
             </select>
+            <button type="button" class="ghost mini" onclick="exportAnalyticsCsv()">导出 CSV</button>
             <button type="button" class="ghost mini" onclick="loadAnalytics()">刷新</button>
           </div>
         </div>
@@ -272,6 +275,7 @@
           <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
           <button type="button" onclick="saveS3Config()">保存对象存储设置</button>
           <button type="button" class="ghost mini" onclick="testS3Config()">测试写入</button>
+          <button type="button" class="ghost mini" onclick="syncAllMediaToS3()">补传存量媒体</button>
         </div>
       </div>
 

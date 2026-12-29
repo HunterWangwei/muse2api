@@ -24,6 +24,7 @@ function setAuth(ok){
   $('keyBox').classList.toggle('ok', ok);
   $('keyBox').classList.toggle('miss', !ok);
   $('keyLbl').textContent = ok ? '✓ 已登录' : KEY ? 'API Key 无效' : 'API Key 必填';
+  if (!ok && typeof stopAdminEventStream === 'function') stopAdminEventStream();
 }
 
 let keyAttempt = 0;
@@ -42,6 +43,7 @@ async function saveKey(remember = true){
     KEY = '';
     localStorage.removeItem(KEY_STORE);
     authOK = null;
+    if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
     setAuth(false);
     toast('已清除 API Key', 'warn');
     return;
@@ -61,6 +63,7 @@ async function saveKey(remember = true){
   }
   if (attempt !== keyAttempt) return;
   KEY = candidate;
+  if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
   setAuth(true);
   if (remember){
     try {
@@ -299,6 +302,8 @@ async function rotateKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+    if (typeof startAdminEventStream === 'function') startAdminEventStream();
     if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast(saved ? '已生成新 Key 并立即生效，本页已自动更新' : '已生成新 Key 并立即生效（浏览器本地存储不可用，请手动复制保存）', saved ? 'ok' : 'warn');
   }catch(e){ toast('生成失败：' + e.message, 'bad'); }
@@ -319,6 +324,8 @@ async function setCustomMasterKey(){
     keyShown = true; renderKey();
     fillExtFields($('inBase').value);
     $('cmdText').textContent = buildCmd($('inBase').value);
+    if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+    if (typeof startAdminEventStream === 'function') startAdminEventStream();
     if (typeof syncMuse2apiToCanvasIdb === 'function' && typeof _selectedCanvasCreds === 'function' && !$('canvasApiKey')?.value) syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
     toast('主 API Key 已更新并立即生效', 'ok');
   }catch(e){ toast('设置失败：' + e.message, 'bad'); }

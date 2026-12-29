@@ -1,15 +1,15 @@
 {
-  "version": "1.11.0",
+  "version": "1.12.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.11.0 关键修复与运维增强版本：修复内置无限画布 iframe 被 X-Frame-Options: DENY 拦截的严重问题（画布 SPA 路由改为 SAMEORIGIN + frame-ancestors 'self'），补齐 X-Request-Id 全链路追踪、真实客户端 IP 解析与 Anthropic /v1/messages 缓存/联邦溢出。",
-    "实时与可观测升级：管理台正式接入 GET /admin/events 实时 SSE（状态徽章自动切换「实时连接」并推送任务/账号/审计变更）；新增 Webhook 投递历史环形记录（GET /admin/webhook/deliveries，脱敏目标域名与耗时）；诊断快照支持 ?download=1 下载且包含画布状态与近期 Webhook 失败计数；普通媒体响应新增 7 天浏览器强缓存。",
-    "成本预检与管理效率：新增免配额预检接口 POST /v1/estimate（返回积分费用、余额可用性、可用账号数与预估超时）；新增脱敏子密钥报表导出 GET /admin/apikeys/export?format=csv|json；提示词模板管理表支持「试用」直达测试页与「编辑」弹窗更新。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.12.0 版本：修复备份合并丢失路由权重与积分上限、/v1/images/edits 参数/溢出缺失、任务重试丢失回调地址、超期媒体清理残留元数据、门户跳转画布竞态及 SSE 密钥切换重连等 6 项缺陷，并新增 MCP v2（8 工具 + GET /mcp 发现）、一键全站体检、S3 存量媒体补传、账号批量分组与分析报表导出。",
+    "MCP 与图像编辑升级：新增 GET /mcp 能力发现端点，POST /mcp 扩展至 8 个工具（新增 muse_enhance_prompt、muse_list_templates、muse_estimate、muse_list_tasks，润色工具强制配额校验）；/v1/images/edits 补齐 enhance_prompt、callback_url 与无本地账号时的联邦节点溢出转发；门户跳转无限画布改为等待 IndexedDB 事务完成后再跳转。",
+    "运维与效率增强：新增 GET /admin/self-check 八维实时全站体检与管理台评分面板；新增 POST /admin/storage/s3/sync-all 存量媒体补传与按钮；新增 POST /admin/accounts/groups-batch 账号批量分组；新增 GET /admin/analytics/export?format=csv|json；媒体预览新增「存为模板」；SSE 新增 stopAdminEventStream() 在切换/清除/轮换密钥时安全重启。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.11.0 critical fix & ops release: fixes built-in Infinite Canvas iframe being blocked by X-Frame-Options: DENY (Canvas SPA paths now return SAMEORIGIN + frame-ancestors 'self'), adds X-Request-Id tracing with trusted-proxy client IP in Request Inspector, and brings opt-in LRU cache + peer overflow to POST /v1/messages.",
-    "Realtime & observability: connects the admin console live to GET /admin/events SSE (Live SSE indicator + instant task/account/audit refreshes); adds redacted Webhook delivery history (GET /admin/webhook/deliveries); adds GET /admin/diagnostics?download=1 including canvas mode and recent webhook failures; adds 7-day Cache-Control on normal /v1/media/{name} files.",
-    "Preflight & ops UX: adds quota-free POST /v1/estimate dry-run cost/capacity check; adds redacted GET /admin/apikeys/export?format=csv|json report export; adds Try and Edit actions to the Prompt Templates Manager table. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.12.0 release: fixes 6 audit bugs (backup merge dropping priority/preferred_kinds/credit_limit, /v1/images/edits missing enhance/callback/overflow, retry dropping callback_url, cleanup leaving stale media_meta, Portal-to-Canvas IndexedDB race, and SSE key-change reconnect) and adds MCP v2 (8 tools + GET /mcp discovery), live self-check, S3 backfill, batch account grouping, and analytics export.",
+    "MCP & edits upgrades: adds GET /mcp discovery and expands POST /mcp to 8 tools (adding muse_enhance_prompt, muse_list_templates, muse_estimate, muse_list_tasks); adds enhance_prompt, callback_url, and peer overflow to POST /v1/images/edits; Portal waits for IndexedDB channel commit before navigating to /canvas.",
+    "Ops & UX: adds 8-point GET /admin/self-check with Settings scorecard; adds POST /admin/storage/s3/sync-all backfill; adds POST /admin/accounts/groups-batch; adds GET /admin/analytics/export?format=csv|json; adds Save-as-Template inside media preview; adds stopAdminEventStream() for clean SSE restart on key changes. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

@@ -454,6 +454,33 @@ async function exportAccountsCsv(){
   }catch(e){ toast('导出失败：' + e.message, 'bad'); }
 }
 
+async function batchGroupFilteredAccounts(){
+  const q = ($('poolSearch')?.value || '').trim().toLowerCase();
+  const stFilter = $('poolFilter')?.value || '';
+  const grpFilter = $('poolGroupFilter')?.value || '';
+  const targets = accounts.filter(a => {
+    if (stFilter === 'healthy' && !(a.enabled && a.ok === true)) return false;
+    if (stFilter === 'error' && !(a.enabled && a.ok === false)) return false;
+    if (stFilter === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
+    if (stFilter === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
+    if (stFilter === 'disabled' && a.enabled) return false;
+    if (grpFilter && !(Array.isArray(a.groups) && a.groups.includes(grpFilter))) return false;
+    if (q && !`${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (!targets.length) return toast('当前筛选结果没有账号', 'warn');
+  const groups = (prompt(`将为当前筛选出的 ${targets.length} 个账号批量追加分组（逗号分隔）：`, '') || '').trim();
+  if (!groups) return;
+  try{
+    const r = await api('/admin/accounts/groups-batch', {
+      method: 'POST',
+      body: JSON.stringify({account_ids: targets.map(a => a.id), groups, mode: 'add'}),
+    });
+    toast(`已为 ${r.updated || 0} 个账号追加分组`, 'ok');
+    loadPool();
+  }catch(e){ toast('批量分组失败：' + e.message, 'bad'); }
+}
+
 async function clearCircuit(aid){
   try{
     await api(`/admin/accounts/${encodeURIComponent(aid)}/clear-circuit`, {method:'POST'});

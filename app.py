@@ -68,6 +68,7 @@ from store import (
     Store,
     clean_auth_cookies,
     needs_one_tap_renewal,
+    normalize_groups,
 )
 from generation_timing import QueuePolicy, QueueSettings, TaskTiming
 from proxy import normalize_server, request_proxy_context, split_proxy_url
@@ -177,9 +178,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.11.0")
+            return str(json.load(handle).get("version") or "1.12.0")
     except Exception:
-        return "1.11.0"
+        return "1.12.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3660,6 +3661,8 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     timeout = None
     ref_image_data: list[str] = []
     async_mode = False
+    enhance_prompt_val = False
+    callback_url_val: str | None = None
 
     if "multipart/form-data" in content_type:
         try:
@@ -3670,6 +3673,10 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
         except Exception as exc:
             raise HTTPException(400, f"multipart 表单解析失败: {type(exc).__name__}") from None
         async_mode = str(form.get("async", False)).strip().lower() in ("1", "true", "yes", "on")
+        enhance_prompt_val = str(form.get("enhance_prompt", False)).strip().lower() in ("1", "true", "yes", "on")
+        raw_cb = form.get("callback_url")
+        if raw_cb and not hasattr(raw_cb, "read"):
+            callback_url_val = str(raw_cb).strip() or None
         prompt = form.get("prompt") or ""
         if hasattr(prompt, "read"):
             raise HTTPException(400, "prompt 必须是文本字段")
@@ -3733,6 +3740,8 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
         if not isinstance(body, dict):
             raise HTTPException(400, "JSON 请求体必须是对象")
         async_mode = body.get("async", False)
+        enhance_prompt_val = bool(body.get("enhance_prompt", False))
+        callback_url_val = str(body.get("callback_url") or "").strip() or None
         prompt = body.get("prompt") or ""
         model = body.get("model") or "muse-image"
         size = body.get("size")
@@ -3763,6 +3772,8 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
             response_format=response_format if isinstance(response_format, str) else "url",
             timeout=timeout,
             images=ref_image_data,
+            enhance_prompt=enhance_prompt_val,
+            callback_url=callback_url_val,
             **{"async": async_mode}
         )
     except ValidationError as exc:
@@ -3772,6 +3783,8 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     _enforce_model_access(principal, req_obj.model, resolved_model)
     _charge_credits(principal, "image")
     allowed_ids = _principal_allowed_accounts(principal)
+    if req_obj.enhance_prompt:
+        req_obj.prompt = await asyncio.to_thread(_enhance_prompt_sync, req_obj.prompt, "image", allowed_ids)
     ref_image_data = await asyncio.to_thread(
         _prepare_reference_images, ref_image_data)
     full_prompt = build_image_prompt(req_obj, _reference_kinds(ref_image_data))
@@ -3781,6 +3794,13 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
         return _queue_image(req_obj, full_prompt, ref_image_data,
                             allowed_ids=allowed_ids,
                             api_key_id=principal.get("id") if isinstance(principal, dict) else None)
+    if not any(a.get("enabled", True) and a.get("cookies") and (allowed_ids is None or a["id"] in allowed_ids) for a in store.accounts):
+        peer_res = await asyncio.to_thread(
+            _forward_to_peer_sync, "/images/edits",
+            req_obj.model_dump(by_alias=True, exclude_none=True), gen_timeout,
+        )
+        if peer_res is not None:
+            return peer_res
     t0 = time.monotonic()
     try:
         with _apikey_slot(principal):
@@ -4969,10 +4989,10 @@ def admin_status(role: str = Depends(auth_readonly)):
 _AUDIT_CATEGORIES = {
     "security": {"master_key_rotated", "master_key_updated", "subkey_created", "subkey_batch_created", "subkey_updated",
                  "subkey_deleted", "subkey_rotated", "subkey_reset_usage", "auth_rate_limited", "ip_blocked"},
-    "account": {"account_added", "account_deleted", "account_cookies_updated",
+    "account": {"account_added", "account_deleted", "account_cookies_updated", "account_groups_batch",
                 "account_disable_error", "account_disable_expired", "account_recover_errors", "account_enable_all", "circuit_cleared", "proxy_assigned"},
     "system": {"tasks_cleared", "task_cancelled", "storage_cleanup", "online_upgrade", "backup_exported", "backup_imported",
-               "maintenance_updated", "webhook_updated", "s3_updated", "templates_updated", "cache_cleared",
+               "maintenance_updated", "webhook_updated", "s3_updated", "s3_backfill", "templates_updated", "cache_cleared",
                "media_tagged", "media_favorite_batch"},
 }
 
@@ -5334,6 +5354,119 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
 @app.get("/admin/analytics")
 def admin_analytics(days: int = 7, _=Depends(auth_readonly)):
     return store.get_analytics(days=days)
+
+
+@app.get("/admin/analytics/export")
+def export_analytics(days: int = 7, format: str = "csv", _=Depends(auth_readonly)):
+    data = store.get_analytics(days=days)
+    fmt = str(format or "csv").strip().lower()
+    if fmt == "json":
+        return data
+    import csv
+    buf = io.StringIO()
+    cols = ["date", "calls", "ok", "fail", "avg_latency_ms"]
+    writer = csv.DictWriter(buf, fieldnames=cols)
+    writer.writeheader()
+    for row in data.get("daily_series") or []:
+        writer.writerow({c: row.get(c, 0) for c in cols})
+    return PlainTextResponse(
+        "\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="muse2api-analytics.csv"'},
+    )
+
+
+@app.get("/admin/self-check")
+def admin_self_check(_=Depends(auth_readonly)):
+    checks = []
+
+    def _add(cid: str, label: str, status: str, detail: str):
+        checks.append({"id": cid, "label": label, "status": status, "detail": detail})
+
+    key_len = len(str(getattr(CFG, "api_key", "") or ""))
+    if key_len >= 16:
+        _add("api_key", "管理员密钥", "ok", f"已配置（长度 {key_len}）")
+    elif key_len > 0:
+        _add("api_key", "管理员密钥", "warn", f"长度较短（{key_len} < 16）")
+    else:
+        _add("api_key", "管理员密钥", "fail", "未配置主 API Key")
+
+    st = store.stats()
+    accs = store.list_accounts()
+    cooling = sum(1 for a in accs if a.get("enabled", True) and (a.get("video_cooldown_left") or 0) > 0)
+    circuit = sum(1 for a in accs if a.get("enabled", True) and (a.get("circuit_open_left") or 0) > 0)
+    if st.get("healthy", 0) > 0 and not st.get("expired", 0) and not circuit:
+        _add("accounts", "账号池健康", "ok", f"健康 {st['healthy']} / 启用 {st['enabled']}（冷却 {cooling}）")
+    elif st.get("enabled", 0) > 0:
+        _add("accounts", "账号池健康", "warn", f"健康 {st['healthy']} / 异常 {st['error']} / 过期 {st['expired']} / 熔断 {circuit} / 冷却 {cooling}")
+    else:
+        _add("accounts", "账号池健康", "fail", "没有已启用的账号")
+
+    chrom = str(getattr(CFG, "chromium", "") or "")
+    if chrom and (os.path.isfile(chrom) or shutil.which(chrom)):
+        _add("chromium", "浏览器内核", "ok", chrom)
+    else:
+        _add("chromium", "浏览器内核", "fail", f"未找到 Chromium: {chrom or '未设置'}")
+
+    ff = shutil.which("ffmpeg")
+    if ff:
+        _add("ffmpeg", "FFmpeg 抽帧/缩略图", "ok", ff)
+    else:
+        _add("ffmpeg", "FFmpeg 抽帧/缩略图", "warn", "未安装 ffmpeg（视频缩略图与抽帧不可用）")
+
+    if _canvas_available():
+        _add("canvas", "内置无限画布", "ok", f"已挂载 ({_canvas_root()})")
+    elif _safe_canvas_url(getattr(CFG, "canvas_url", "")):
+        _add("canvas", "内置无限画布", "ok", "已配置外部画布地址")
+    else:
+        _add("canvas", "内置无限画布", "warn", "未检测到静态画布产物（Docker 镜像默认内置）")
+
+    try:
+        os.makedirs(CFG.media_dir, exist_ok=True)
+        du = shutil.disk_usage(CFG.data_dir)
+        free_gb = du.free / (1024 ** 3)
+        writable = os.access(CFG.data_dir, os.W_OK) and os.access(CFG.media_dir, os.W_OK)
+        if writable and free_gb >= 1.0:
+            _add("storage", "数据目录与磁盘", "ok", f"可写，剩余 {free_gb:.1f} GiB")
+        elif writable:
+            _add("storage", "数据目录与磁盘", "warn", f"可写，但磁盘剩余偏低 ({free_gb:.2f} GiB)")
+        else:
+            _add("storage", "数据目录与磁盘", "fail", "数据或媒体目录不可写")
+    except OSError as exc:
+        _add("storage", "数据目录与磁盘", "fail", f"检测失败: {type(exc).__name__}")
+
+    wh_cfg = store.get_webhook() if hasattr(store, "get_webhook") else {}
+    s3_cfg = store.get_s3() if hasattr(store, "get_s3") else {}
+    int_issues = []
+    if wh_cfg.get("enabled") and not wh_cfg.get("url"):
+        int_issues.append("Webhook 已启用但缺少 URL")
+    if s3_cfg.get("enabled") and not s3_cfg.get("bucket"):
+        int_issues.append("S3 已启用但缺少 Bucket")
+    if int_issues:
+        _add("integrations", "外部集成配置", "warn", "；".join(int_issues))
+    else:
+        _add("integrations", "外部集成配置", "ok", f"Webhook={'开' if wh_cfg.get('enabled') else '关'} · S3={'开' if s3_cfg.get('enabled') else '关'}")
+
+    sec_warns = []
+    if int(getattr(CFG, "auth_fail_limit", 30) or 0) <= 0:
+        sec_warns.append("防爆破限流已关闭")
+    if getattr(CFG, "ref_image_local_files", False):
+        sec_warns.append("允许本地文件参考图")
+    if getattr(CFG, "ref_image_private_fetch", False):
+        sec_warns.append("允许私网 URL 抓取")
+    if sec_warns:
+        _add("security", "安全基线", "warn", "；".join(sec_warns))
+    else:
+        _add("security", "安全基线", "ok", "防爆破与 SSRF 默认防护已开启")
+
+    pts = sum(100 if c["status"] == "ok" else (60 if c["status"] == "warn" else 0) for c in checks)
+    score = int(round(pts / max(1, len(checks))))
+    return {
+        "ok": all(c["status"] != "fail" for c in checks),
+        "score": score,
+        "checked_at": int(time.time()),
+        "checks": checks,
+    }
 
 
 @app.post("/admin/cache/clear")
@@ -5777,6 +5910,37 @@ def disable_expired_accounts(_=Depends(auth)):
     _record_audit("account_disable_expired", f"disabled={res['disabled']},skipped_busy={res['skipped_busy']}")
     _publish_admin_event("account_updated", {"action": "disable_expired", "disabled": res["disabled"]})
     return {"ok": True, **res}
+
+
+@app.post("/admin/accounts/groups-batch")
+def batch_group_accounts(payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    raw_ids = payload.get("account_ids") or []
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(400, "请提供至少一个账号 ID")
+    mode = str(payload.get("mode") or "add").strip().lower()
+    if mode not in ("set", "add", "remove"):
+        raise HTTPException(400, "mode 仅支持 set / add / remove")
+    norm = normalize_groups(payload.get("groups"))
+    updated = 0
+    for aid in [str(x).strip() for x in raw_ids if str(x).strip()]:
+        acc = store.get_account(aid)
+        if not acc:
+            continue
+        cur = normalize_groups(acc.get("groups"))
+        if mode == "set":
+            new_groups = list(norm)
+        elif mode == "add":
+            new_groups = normalize_groups(cur + norm)
+        else:
+            drop = set(norm)
+            new_groups = [g for g in cur if g not in drop]
+        store.update_account(aid, groups=new_groups)
+        updated += 1
+    _record_audit("account_groups_batch", f"mode={mode},updated={updated}")
+    _publish_admin_event("account_updated", {"action": "groups_batch", "updated": updated})
+    return {"ok": True, "updated": updated}
 
 
 @app.get("/admin/accounts/export")
@@ -6693,6 +6857,7 @@ async def retry_admin_task(tid: str, _=Depends(auth)):
             duration=task.get("duration"),
             size=task.get("size"),
             video_mode=task.get("video_mode"),
+            callback_url=task.get("callback_url"),
         )
         res = await create_video(vreq, principal=_master_principal())
         return {"ok": True, "old_task_id": tid, "new_task_id": res["id"], "status": res.get("status", "queued")}
@@ -6701,6 +6866,7 @@ async def retry_admin_task(tid: str, _=Depends(auth)):
         model=str(task.get("model") or "muse-image"),
         size=task.get("size"),
         response_format=str(task.get("response_format") or "url"),
+        callback_url=task.get("callback_url"),
     )
     resp = _queue_image(ireq, build_image_prompt(ireq), [])
     data = json.loads(resp.body.decode("utf-8"))
@@ -6784,6 +6950,45 @@ async def test_s3_config(_=Depends(auth)):
         return {"ok": True, "url": url}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"S3 写入测试失败: {exc}") from None
+
+
+@app.post("/admin/storage/s3/sync-all")
+async def sync_all_media_to_s3(payload: Any = Body(default=None), _=Depends(auth)):
+    cfg_obj = store.get_s3()
+    if not cfg_obj.get("enabled") or not cfg_obj.get("bucket"):
+        raise HTTPException(400, "请先启用并保存 S3/R2 配置")
+    body = payload if isinstance(payload, dict) else {}
+    try:
+        limit = max(1, min(200, int(body.get("limit") or 50)))
+    except (TypeError, ValueError):
+        limit = 50
+    force = bool(body.get("force", False))
+    entries, failures = _storage_entries(CFG.media_dir)
+    if failures:
+        raise HTTPException(503, "暂时无法完整读取媒体库")
+    synced = 0
+    skipped = 0
+    failed = 0
+    errors: list[str] = []
+    for path, info in entries:
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        name = os.path.basename(path)
+        meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
+        if not force and meta.get("external_url"):
+            skipped += 1
+            continue
+        if synced + failed >= limit:
+            break
+        ext_url = await asyncio.to_thread(_maybe_sync_media_to_s3, name, path)
+        if ext_url:
+            synced += 1
+        else:
+            failed += 1
+            if len(errors) < 10:
+                errors.append(name)
+    _record_audit("s3_backfill", f"synced={synced},skipped={skipped},failed={failed}")
+    return {"ok": failed == 0, "synced": synced, "skipped": skipped, "failed": failed, "errors": errors}
 
 
 @app.get("/admin/nodes")
@@ -7244,8 +7449,41 @@ async function q(){
 }
 function openCanvasWithKey(){
   if(!_lastBridge)return;
-  try{localStorage.setItem('muse2api_canvas_bridge',JSON.stringify(_lastBridge));localStorage.removeItem('muse2api_canvas_synced_fp');}catch(_){}
-  location.href='/canvas';
+  var b=_lastBridge;
+  try{localStorage.setItem('muse2api_canvas_bridge',JSON.stringify(b));localStorage.removeItem('muse2api_canvas_synced_fp');}catch(_){}
+  if(!window.indexedDB){location.href='/canvas';return;}
+  var STORES=['app_state','projects_v1','works','device_preferences','image_files','image_previews','media_files','image_generation_logs','video_generation_logs','audio_generation_logs','create_agent_records','agent_chat','prompt_cache','workspace_config','channels','plugin_video_tasks','local-forage-detect-blob-support'];
+  var go=function(){location.href='/canvas';};
+  var ensure=function(db){for(var i=0;i<STORES.length;i++){if(!db.objectStoreNames.contains(STORES[i]))db.createObjectStore(STORES[i]);}};
+  var write=function(db){
+    if(!db.objectStoreNames.contains('channels')){db.close();go();return;}
+    try{
+      var tx=db.transaction(['channels'],'readwrite'),st=tx.objectStore('channels'),g=st.get('channels');
+      g.onsuccess=function(){
+        var list=Array.isArray(g.result)?g.result.slice():[];
+        var ch={id:'muse2api',name:'muse2api',baseUrl:b.baseUrl,groups:[{id:'muse2api-default',name:b.keyName||'muse2api',apiKey:b.apiKey,hasApiKey:true,models:(b.models||[]).map(function(id){return{name:id,capability:id.includes('video')?'video':id.includes('image')?'image':'text',scriptId:scriptFor(id)};})}]};
+        var idx=list.findIndex(function(x){return x&&x.id==='muse2api';});
+        if(idx>=0)list[idx]=ch;else list.unshift(ch);
+        st.put(list,'channels');
+      };
+      tx.oncomplete=function(){db.close();go();};
+      tx.onerror=function(){db.close();go();};
+    }catch(_){db.close();go();}
+  };
+  var req=indexedDB.open('infinite-canvas-v1');
+  req.onupgradeneeded=function(){ensure(req.result);};
+  req.onsuccess=function(){
+    var db=req.result;
+    if(!db.objectStoreNames.contains('channels')){
+      var nv=db.version+1;db.close();
+      var r2=indexedDB.open('infinite-canvas-v1',nv);
+      r2.onupgradeneeded=function(){ensure(r2.result);};
+      r2.onsuccess=function(){write(r2.result);};r2.onerror=go;
+      return;
+    }
+    write(db);
+  };
+  req.onerror=go;
 }
 function cp(id){navigator.clipboard?.writeText($(id).textContent);}
 $('k').addEventListener('keydown',e=>{if(e.key==='Enter')q();});
@@ -7306,7 +7544,64 @@ _MCP_TOOLS = [
             "required": ["task_id"],
         },
     },
+    {
+        "name": "muse_enhance_prompt",
+        "description": "Enhance a short image or video prompt with muse-spark.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "kind": {"type": "string", "default": "image"},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "muse_list_templates",
+        "description": "List built-in and custom prompt templates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"kind": {"type": "string", "default": ""}},
+        },
+    },
+    {
+        "name": "muse_estimate",
+        "description": "Dry-run credit cost, affordability, capacity, and timeout estimate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "default": "muse-spark"},
+                "n": {"type": "integer", "default": 1},
+                "duration": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "muse_list_tasks",
+        "description": "List caller-scoped recent image or video tasks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "default": "video"},
+                "limit": {"type": "integer", "default": 10},
+                "status": {"type": "string", "default": ""},
+            },
+        },
+    },
 ]
+
+
+@app.get("/mcp")
+def mcp_discovery():
+    return {
+        "protocol": "mcp",
+        "protocolVersion": "2024-11-05",
+        "server": "muse2api",
+        "version": _runtime_app_version(),
+        "endpoint": "/mcp",
+        "auth": "Bearer <API Key>",
+        "tools": [t["name"] for t in _MCP_TOOLS],
+    }
 
 
 @app.post("/mcp")
@@ -7365,6 +7660,30 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                 txt = json.dumps(res, ensure_ascii=False)
             elif name == "muse_get_video_status":
                 res = get_video(str(args.get("task_id") or ""), principal=principal)
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_enhance_prompt":
+                _enforce_subkey_quota(principal)
+                res = await enhance_prompt_endpoint(
+                    PromptEnhanceRequest(prompt=str(args.get("prompt") or ""), kind=str(args.get("kind") or "image")),
+                    principal=principal,
+                )
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_list_templates":
+                res = {"templates": store.list_templates(kind=str(args.get("kind") or "") or None)}
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_estimate":
+                res = estimate_request(
+                    EstimateRequest(model=str(args.get("model") or "muse-spark"),
+                                    n=int(args.get("n") or 1),
+                                    duration=args.get("duration")),
+                    principal=principal,
+                )
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_list_tasks":
+                t_kind = "image" if str(args.get("kind") or "video").strip().lower() == "image" else "video"
+                res = {"data": _filter_tasks_for_principal(
+                    t_kind, principal, limit=int(args.get("limit") or 10), status=str(args.get("status") or ""),
+                )}
                 txt = json.dumps(res, ensure_ascii=False)
             else:
                 return _err(-32601, f"Unknown tool: {name}")
@@ -7941,6 +8260,8 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
                     removed[key] += 1
                     if key == "media":
                         _clear_media_thumbnail(os.path.basename(path))
+                        if hasattr(store, "remove_media_meta"):
+                            store.remove_media_meta(os.path.basename(path))
                 except FileNotFoundError:
                     continue
                 except OSError:

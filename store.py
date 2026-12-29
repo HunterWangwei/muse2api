@@ -1914,6 +1914,16 @@ class Store:
                             for k in ("label", "enabled", "note"):
                                 if k in a:
                                     target[k] = a[k]
+                            if "priority" in a:
+                                try:
+                                    target["priority"] = max(-10, min(100, int(a["priority"])))
+                                except (TypeError, ValueError):
+                                    pass
+                            if "preferred_kinds" in a and isinstance(a["preferred_kinds"], list):
+                                target["preferred_kinds"] = list(dict.fromkeys(
+                                    str(x).strip().lower() for x in a["preferred_kinds"]
+                                    if str(x).strip().lower() in ("chat", "image", "video")
+                                ))
                             if "groups" in a:
                                 target["groups"] = normalize_groups(a.get("groups"))
                             if a.get("cookies"):
@@ -1954,7 +1964,7 @@ class Store:
                             target = by_id[kid]
                             for fld in ("name", "enabled", "allowed_accounts", "allowed_groups", "allowed_models",
                                         "allowed_endpoints", "allowed_ips", "rpm_limit", "daily_limit",
-                                        "monthly_limit", "total_limit", "max_concurrency", "expires_at", "note"):
+                                        "monthly_limit", "total_limit", "credit_limit", "max_concurrency", "expires_at", "note"):
                                 if fld in k:
                                     target[fld] = k[fld]
                             if k.get("key"):

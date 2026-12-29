@@ -609,6 +609,52 @@ async function testS3Config(){
   }catch(e){ toast('测试失败：' + e.message, 'bad'); }
 }
 
+async function syncAllMediaToS3(){
+  if (!confirm('将本地尚未同步的媒体文件补传至已启用的 S3/R2（单次最多 50 个）？')) return;
+  try{
+    const r = await api('/admin/storage/s3/sync-all', {method:'POST', body: JSON.stringify({limit: 50, force: false})});
+    toast(`补传完成：成功 ${r.synced || 0}，跳过 ${r.skipped || 0}，失败 ${r.failed || 0}`, r.failed ? 'warn' : 'ok');
+    if (typeof loadMedia === 'function') loadMedia();
+  }catch(e){ toast('补传失败：' + e.message, 'bad'); }
+}
+
+async function runSelfCheck(){
+  const box = $('selfCheckBox');
+  if (box) { box.style.display = 'block'; box.textContent = '正在执行全站体检…'; }
+  try{
+    const d = await api('/admin/self-check');
+    if (!box) return;
+    const scoreCls = d.score >= 85 ? 'ok' : d.score >= 60 ? 'warn' : 'bad';
+    const rows = (d.checks || []).map(c => {
+      const cls = c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : 'bad';
+      return `<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)">` +
+        `<span class="badge ${cls} mono">${esc(c.status.toUpperCase())}</span>` +
+        `<b>${esc(c.label)}</b><span style="color:var(--muted);flex:1">${esc(c.detail)}</span></div>`;
+    }).join('');
+    box.innerHTML = `<div style="margin-bottom:6px"><b>体检评分：</b><span class="badge ${scoreCls} mono">${d.score}/100</span></div>${rows}`;
+  }catch(e){
+    if (box) box.textContent = '体检失败：' + e.message;
+  }
+}
+
+async function exportAnalyticsCsv(){
+  try{
+    const days = Number($('analyticsDays')?.value || 7);
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/analytics/export?format=csv&days=' + encodeURIComponent(days), {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-analytics-${days}d.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('统计报表 CSV 已导出', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
+
 async function loadNodes(){
   const body = $('nodesBody');
   if (!body) return;
@@ -691,10 +737,18 @@ async function loadRequests(){
 }
 
 let _adminEventAbort = null;
+let _adminEventTimer = null;
 let _adminEventRetryMs = 5000;
+function stopAdminEventStream(){
+  if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
+  if (_adminEventAbort) { _adminEventAbort.abort(); _adminEventAbort = null; }
+  const liveEl = $('live');
+  if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
+}
 function startAdminEventStream(){
   if (!KEY || authOK === false) return;
   if (_adminEventAbort) return;
+  if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
   const ctrl = new AbortController();
   _adminEventAbort = ctrl;
   const liveEl = $('live');
@@ -723,11 +777,12 @@ function startAdminEventStream(){
       throw new Error('SSE closed');
     })
     .catch(() => {
+      if (ctrl.signal.aborted) return;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
       const wait = _adminEventRetryMs;
       _adminEventRetryMs = Math.min(30000, _adminEventRetryMs * 1.5);
       _adminEventAbort = null;
-      if (!document.hidden && authOK !== false) setTimeout(startAdminEventStream, wait);
+      if (!document.hidden && authOK !== false) _adminEventTimer = setTimeout(startAdminEventStream, wait);
     });
 }
 

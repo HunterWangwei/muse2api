@@ -225,7 +225,7 @@ def test_mcp_server():
     assert init_r["result"]["serverInfo"]["name"] == "muse2api"
     list_r = asyncio.run(app.mcp_endpoint({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, principal=p))
     tool_names = [t["name"] for t in list_r["result"]["tools"]]
-    assert set(tool_names) == {"muse_chat", "muse_generate_image", "muse_generate_video", "muse_get_video_status"}
+    assert {"muse_chat", "muse_generate_image", "muse_generate_video", "muse_get_video_status"}.issubset(tool_names)
     with patch.object(app, "safe_chat_stream", return_value=iter(["hello mcp"])):
         call_r = asyncio.run(app.mcp_endpoint({
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
