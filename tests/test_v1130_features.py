@@ -213,6 +213,8 @@ def test_bug6_retry_preserves_n_enhance_and_apikey():
         captured["cb"] = req.callback_url
         captured["ak"] = api_key_id
         t = app.store.create_task("image", req.prompt)
+        if api_key_id:
+            app.store.update_task(t["id"], api_key_id=api_key_id)
         return app.JSONResponse(status_code=202, content={"id": t["id"], "status": "queued"})
 
     with patch.object(app, "_queue_image", side_effect=fake_queue):

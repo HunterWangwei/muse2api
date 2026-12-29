@@ -31,8 +31,8 @@
               <input type="text" id="inKey" readonly>
               <button class="ghost mini" onclick="toggleKey()" id="keyEye">显示</button>
               <button class="ghost mini" onclick="copyKey()">复制</button>
-              <button class="ghost mini" onclick="setCustomMasterKey()">自定义</button>
-              <button class="danger mini" onclick="rotateKey()">重新生成</button>
+              <button class="ghost mini admin-only" onclick="setCustomMasterKey()">自定义</button>
+              <button class="danger mini admin-only" onclick="rotateKey()">重新生成</button>
             </div>
           </div>
         </div>
@@ -59,7 +59,7 @@
             </div>
             <div class="hint" id="generationQueueSummary" style="margin:0"></div>
             <div>
-              <button id="generationQueueSave" type="submit">保存排队设置</button>
+              <button id="generationQueueSave" class="admin-only" type="submit">保存排队设置</button>
             </div>
           </div>
         </form>
@@ -79,7 +79,7 @@
           <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">媒体占用</div><div id="rtMediaBytes" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
+          <button type="button" class="ghost mini admin-only" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
           <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
@@ -100,17 +100,17 @@
           </div>
           <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="ghost mini" onclick="exportApiKeysCsv()" style="font-size:12px;padding:6px 12px">导出报表</button>
-            <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
-            <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
+            <button class="ghost mini admin-only" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
+            <button class="secondary admin-only" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
         </div>
         <div class="hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
         <div id="akBatchBar" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)">
           <span style="font-size:12px;color:var(--muted)">已选 <b id="akSelectedCount">0</b> 个子密钥：</span>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('enable')">批量启用</button>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('disable')">批量禁用</button>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
-          <button type="button" class="danger mini" onclick="batchApiKeyAction('delete')">批量删除</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('enable')">批量启用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('disable')">批量禁用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
+          <button type="button" class="danger mini admin-only" onclick="batchApiKeyAction('delete')">批量删除</button>
         </div>
         <div class="tblwrap"><table>
           <thead><tr>
@@ -179,10 +179,10 @@
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
-          <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+          <button type="button" class="admin-only" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
+          <button type="button" class="ghost mini admin-only" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
           <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
-          <button type="button" class="ghost mini" onclick="clearWebhookDeliveries()">清空投递历史</button>
+          <button type="button" class="ghost mini admin-only" onclick="clearWebhookDeliveries()">清空投递历史</button>
         </div>
         <div class="tblwrap" style="margin-top:10px"><table>
           <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
@@ -251,9 +251,9 @@
             <div><label for="mtWtVideo">视频积分权重</label><input id="mtWtVideo" type="number" min="0" max="10000" value="20"></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" onclick="saveMaintenance()">保存维护设置</button>
-            <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
-            <button type="button" class="ghost mini" onclick="clearChatCache()">清空对话缓存</button>
+            <button type="button" class="admin-only" onclick="saveMaintenance()">保存维护设置</button>
+            <button type="button" class="ghost mini admin-only" onclick="sendDigestNow()">立即推送一次日报</button>
+            <button type="button" class="ghost mini admin-only" onclick="clearChatCache()">清空对话缓存</button>
           </div>
           <div id="mtLastDigest" class="hint" style="margin:0"></div>
         </div>
@@ -296,9 +296,9 @@
         <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="s3DeleteLocal"> 上传成功后删除本地原件</label>
           <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
-          <button type="button" onclick="saveS3Config()">保存对象存储设置</button>
-          <button type="button" class="ghost mini" onclick="testS3Config()">测试写入</button>
-          <button type="button" class="ghost mini" onclick="syncAllMediaToS3()">补传存量媒体</button>
+          <button type="button" class="admin-only" onclick="saveS3Config()">保存对象存储设置</button>
+          <button type="button" class="ghost mini admin-only" onclick="testS3Config()">测试写入</button>
+          <button type="button" class="ghost mini admin-only" onclick="syncAllMediaToS3()">补传存量媒体</button>
         </div>
       </div>
 
@@ -306,7 +306,7 @@
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
           <div class="card-bar-right" style="display:flex;gap:8px">
-            <button type="button" class="ghost mini" onclick="testAllNodes()">全部测速</button>
+            <button type="button" class="ghost mini admin-only" onclick="testAllNodes()">全部测速</button>
             <button type="button" class="ghost mini" onclick="loadNodes()">刷新</button>
           </div>
         </div>
@@ -316,7 +316,7 @@
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
           <div><label for="ndWeight">权重</label><input id="ndWeight" type="number" min="1" max="100" value="1"></div>
-          <div><button type="button" onclick="addNode()">添加节点</button></div>
+          <div><button type="button" class="admin-only" onclick="addNode()">添加节点</button></div>
         </div>
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
@@ -328,7 +328,7 @@
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
           <div class="card-bar-right" style="display:flex;gap:8px">
-            <button type="button" class="ghost mini" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini admin-only" onclick="createTemplatePrompt()">+ 新建模板</button>
             <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
           </div>
         </div>

@@ -469,14 +469,17 @@ async function runImage(){
     box.className = 'result show';
     box.innerHTML = `<span class="spin"></span>正在并发提交 ${prompts.length} 条生图请求…`;
     const t0 = Date.now();
+    const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
     try{
       const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const settled = await Promise.allSettled(prompts.map(p => {
         const body = {model: imgModel, prompt: p, size: imgSize, timeout: 600};
         if (refImgs.length) body.images = refImgs;
         _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt: p, ts: Date.now()});
         return _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(body)}).then(r => ({prompt: p, data: r.data || []}));
       }));
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const cards = settled.map((res, idx) => {
         if (res.status === 'fulfilled' && res.value.data[0]) {
           const it = res.value.data[0];
@@ -488,8 +491,13 @@ async function runImage(){
       box.innerHTML = `<b style="color:var(--ok)">✓ 批量完成</b> <span class="mono" style="color:var(--muted);margin-left:8px">${((Date.now()-t0)/1000).toFixed(1)}s</span><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:10px">${cards}</div>`;
       loadMedia();
     }catch(e){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       box.innerHTML = `<b style="color:var(--bad)">✗ 批量失败</b><pre class="out">${esc(e.message)}</pre>`;
-    }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
+    }finally{
+      if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+        btn.disabled = false; btn.textContent = '开始生成图片';
+      }
+    }
     return;
   }
 
@@ -551,7 +559,11 @@ async function runImage(){
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
-  }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
+  }finally{
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false; btn.textContent = '开始生成图片';
+    }
+  }
 }
 
 async function estimatePlay(kind){

@@ -219,10 +219,10 @@ async function clearCooldown(aid){
     toast('解除冷却失败：' + e.message, 'bad');
   }
 }
-function closeRowMenus(){
+function closeRowMenus(keepDeferred){
   document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open'));
   document.querySelectorAll('.more-trigger[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
-  if (_poolRenderDeferred) {
+  if (!keepDeferred && _poolRenderDeferred) {
     _poolRenderDeferred = false;
     renderPool();
   }
@@ -231,7 +231,7 @@ function toggleRowMenu(ev, btn){
   ev.stopPropagation();
   const menu = btn.nextElementSibling;
   const wasOpen = menu.classList.contains('open');
-  closeRowMenus();
+  closeRowMenus(!wasOpen);
   if (wasOpen) return;
   menu.classList.add('open');
   btn.setAttribute('aria-expanded', 'true');
@@ -245,9 +245,9 @@ function toggleRowMenu(ev, btn){
   menu.style.left = left + 'px';
   menu.style.top = top + 'px';
 }
-document.addEventListener('click', closeRowMenus);
+document.addEventListener('click', () => closeRowMenus());
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenus(); });
-window.addEventListener('scroll', closeRowMenus, true);
+window.addEventListener('scroll', () => closeRowMenus(), true);
 
 async function addAccount(fromManual){
   const labelEl = $(fromManual ? 'mLabel' : 'newLabel');
@@ -550,6 +550,7 @@ function renderPool(){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">没有符合筛选条件的账号</td></tr>';
     return;
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   $('poolBody').innerHTML = filtered.map(a => {
     const safeId = encodeURIComponent(String(a.id));
     const ok = a.ok;
@@ -579,11 +580,15 @@ function renderPool(){
       <td>${badge}${cool}${circ}${miss}${healthLine}</td>
       <td>${expiryBadge(a)}</td>
       <td>${quotaBadge(a)}</td>
-      <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" data-toggle-acc="${safeId}" ${a.enabled ? 'checked' : ''}><span class="slider"></span></label></td>
+      <td>${isViewer
+        ? `<span class="badge ${a.enabled ? 'ok' : 'mute'}">${a.enabled ? '启用' : '禁用'}</span>`
+        : `<label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" data-toggle-acc="${safeId}" ${a.enabled ? 'checked' : ''}><span class="slider"></span></label>`}</td>
       <td class="mono">${a.cookie_count}</td>
       <td class="mono" title="${a.last_used ? fmtTime(a.last_used) : ''}">${ago(a.last_used)}</td>
       <td class="mono ellip" title="${esc(a.note||'')}"><div class="note-ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</div></td>
-      <td><div class="acts">
+      <td><div class="acts">${isViewer
+        ? `<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>`
+        : `
         <button class="ghost mini act-btn" data-pool-act="test" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
         <button class="ghost mini act-btn" data-pool-act="keepalive" data-aid="${safeId}" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
         <button class="ghost mini act-btn" data-pool-act="quota" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
@@ -600,7 +605,7 @@ function renderPool(){
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" class="danger-item" data-pool-act="del" data-aid="${safeId}">删除</button>
           </div>
-        </div>
+        </div>`}
       </div></td>
     </tr>`;
   }).join('');
@@ -755,22 +760,27 @@ async function loadProxies(){
     body.innerHTML = _proxies.map(p => {
       const safeId = esc(encodeURIComponent(String(p.id)));
       const st = p.status || {};
+      const streak = Number(st.fail_streak || 0);
+      const streakBadge = streak > 0 ? ` <span class="badge warn mono" style="font-size:10px;padding:1px 5px">连续失败 ${streak}</span>` : '';
+      const autoDis = p.enabled === false ? ' <span class="badge mute" style="font-size:10px;padding:1px 5px">已禁用</span>' : '';
       const stBadge = !st.checked_at
-        ? '<span class="badge mute">未测试</span>'
+        ? `<span class="badge mute">未测试</span>${autoDis}`
         : st.ok
-          ? `<span class="badge ok">✓ ${esc(st.exit_ip || '连通')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
-          : `<span class="badge bad">✗ 失败</span> <span style="font-size:11px;color:var(--muted)">${esc(st.message || '')}</span>`;
+          ? `<span class="badge ok">✓ ${esc(st.exit_ip || '连通')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${Number(st.latency_ms || 0)}ms</span>${autoDis}`
+          : `<span class="badge bad">✗ 失败</span>${streakBadge}${autoDis} <span style="font-size:11px;color:var(--muted)">${esc(st.message || '')}</span>`;
       const tags = (p.tags || []).map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join(' ');
+      const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      const pxActs = isViewer
+        ? '<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>'
+        : `<button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
+          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
+          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>`;
       return `<tr>
         <td><b>${esc(p.name)}</b></td>
         <td class="mono">${esc(p.proxy?.server || '—')}</td>
         <td>${tags || '—'}</td>
         <td>${stBadge}</td>
-        <td>
-          <button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
-          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
-          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>
-        </td>
+        <td>${pxActs}</td>
       </tr>`;
     }).join('');
   }catch(e){
@@ -809,6 +819,21 @@ async function testProxyEntry(encId){
     toast(r.ok ? `✓ 代理连通：${r.result?.exit_ip || ''} (${r.result?.latency_ms || 0}ms)` : `✗ 代理失败：${r.result?.message || ''}`, r.ok ? 'ok' : 'bad');
     loadProxies();
   }catch(e){ toast('检测失败：' + e.message, 'bad'); }
+}
+
+async function failoverDeadProxies(){
+  try{
+    const preview = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (!preview.migrated) {
+      toast(preview.healthy_proxies ? '没有绑定失效代理的账号需要迁移' : '代理池暂无健康可用代理', 'warn');
+      return;
+    }
+    if (!confirm(`检测到 ${preview.migrated} 个账号绑定了失效/禁用代理（跳过繁忙 ${preview.skipped_busy} 个），将轮询迁移至 ${preview.healthy_proxies} 个健康代理。确认执行？`)) return;
+    const res = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: false})});
+    toast(`✓ 已故障转移 ${res.migrated} 个账号`, 'ok');
+    loadPool();
+    loadProxies();
+  }catch(e){ toast('故障转移失败：' + e.message, 'bad'); }
 }
 
 async function testAllProxies(){

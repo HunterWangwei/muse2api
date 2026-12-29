@@ -425,6 +425,7 @@ async function loadStatus(){
       if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
     }
     if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
+    document.body.classList.toggle('role-viewer', nextRole === 'viewer');
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
     if ($('rtVersion')) $('rtVersion').textContent = d.version ? ('v' + d.version) : '—';

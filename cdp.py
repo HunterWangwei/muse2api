@@ -24,7 +24,7 @@ class CDP:
         self.timeout = timeout
         self.closed = False
         self._id = 0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     @staticmethod
     def _decode_frame(raw) -> dict | None:

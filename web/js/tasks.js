@@ -118,13 +118,15 @@ function renderTasks(){
     const akBadge = item.api_key_id
       ? ` <span class="badge mute" title="API Key">${esc(akObj ? akObj.name : item.api_key_id)}</span>` : '';
     let out = '—';
+    const resBytes = item.result ? (item.result.bytes ?? item.result.size) : null;
     if (item.result && item.result.url){
       const rawUrl = String(item.result.url);
       const safeHref = ((rawUrl.startsWith('/') && !rawUrl.startsWith('//')) || /^https?:\/\//i.test(rawUrl)) ? rawUrl : '#';
-      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}`;
+      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${resBytes ? ` <span class="mono">${fmtBytes(resBytes)}</span>` : ''}`;
     } else if (item.error){
       out = `<span style="color:var(--bad)">${esc(String(item.error).slice(0,120))}</span>`;
     }
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
     const kindBadge = item.kind === 'video'
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
@@ -139,8 +141,8 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        ${(norm === 'failed' || norm === 'cancelled') ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
-        ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
+        ${(!isViewer && (norm === 'failed' || norm === 'cancelled')) ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
+        ${isViewer ? '' : (active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`)}
       </td>
     </tr>`;
   }).join('');
@@ -172,7 +174,7 @@ function openTaskDetail(tid){
         <button type="button" class="ghost mini" onclick="copyText($( '${copyId}' ).textContent)">复制</button>
       </div>
       ${item.error ? `<div style="color:var(--muted)">错误信息</div><pre class="out" style="white-space:pre-wrap;margin:0;color:var(--bad)">${esc(item.error)}</pre>` : ''}
-      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}</div>` : ''}
+      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${(item.result.bytes ?? item.result.size) ? ` <span class="mono">${fmtBytes(item.result.bytes ?? item.result.size)}</span>` : ''}</div>` : ''}
     </div>`;
   if (!dlg.open) dlg.showModal();
 }

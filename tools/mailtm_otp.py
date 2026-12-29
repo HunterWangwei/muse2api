@@ -105,6 +105,8 @@ def main():
     ap.add_argument("--addr"); ap.add_argument("--pass", dest="pwd")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
+    if bool(a.addr) != bool(a.pwd):
+        ap.error("--addr and --pass must be provided together")
     if a.addr and a.pwd:
         addr, pwd, token = a.addr, a.pwd, login(a.addr, a.pwd)
         print(f"[*] 复用已有地址：{addr}")

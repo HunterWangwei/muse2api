@@ -86,7 +86,7 @@ def collect_referenced_digests(image_repo: str, root_digests: set[str], bearer: 
                     queue.append(child)
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
-                print(f"  WARN: could not read manifest {digest[:19]}: HTTP {exc.code}", file=sys.stderr)
+                raise
     return protected
 
 

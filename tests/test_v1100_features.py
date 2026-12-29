@@ -91,7 +91,7 @@ def test_responses_cache_and_peer_overflow():
     # Peer overflow when pool empty
     _reset()
     app.store.add_node("n1", "https://peer.example.com/v1", "m2a_peer")
-    expected = {"id": "resp_peer", "object": "response", "status": "completed"}
+    expected = {"id": "resp_peer", "object": "response", "status": "completed", "output": []}
     with patch.object(app, "_forward_to_peer_sync", return_value=expected) as mock_fwd:
         out = asyncio.run(app.responses_api(app.ResponsesRequest(model="muse-spark", input="overflow", stream=False), principal=app._master_principal()))
     assert out == expected and mock_fwd.called

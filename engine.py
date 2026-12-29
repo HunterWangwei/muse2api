@@ -531,7 +531,9 @@ class MuseEngine:
                     pass
                 self.browser = None
 
-            # 清理残留锁
+            self._reap_proc()
+
+            # 清理残留锁（须在终止残留进程之后执行）
             for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
                 lp = os.path.join(self.cfg.profile_dir, lock_name)
                 if os.path.exists(lp) or os.path.islink(lp):
@@ -539,9 +541,6 @@ class MuseEngine:
                         os.unlink(lp)
                     except Exception:
                         pass
-
-            if self.proc is not None or getattr(self, "_log", None) is not None:
-                self._reap_proc()
 
             os.makedirs(self.cfg.data_dir, exist_ok=True)
             self._log = open(os.path.join(self.cfg.data_dir, "chromium.log"), "ab", buffering=0)
@@ -2809,8 +2808,13 @@ class MuseEngine:
                 info = json.loads(raw) if isinstance(raw, str) else raw
             except Exception:  # noqa: BLE001
                 info = {"ok": False, "err": f"解析失败 {str(raw)[:150]}"}
+            if not isinstance(info, dict):
+                info = {"ok": False, "err": f"解析失败 {str(raw)[:150]}"}
             if info.get("ok"):
-                return base64.b64decode(info["b64"]), info.get("mime", ""), info.get("url", "")
+                try:
+                    return base64.b64decode(info["b64"]), info.get("mime", ""), info.get("url", "")
+                except (KeyError, TypeError, binascii.Error, ValueError) as exc:
+                    info = {"ok": False, "err": f"base64 解码失败: {type(exc).__name__}"}
             last = info.get("err", "未知")
             if deadline is not None and time.monotonic() + 2.0 >= deadline:
                 break

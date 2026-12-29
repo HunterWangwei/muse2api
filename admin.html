@@ -589,6 +589,7 @@
   pre.code .cp:hover{color:var(--text);border-color:var(--accent);background:var(--pill-hover)}
   .k{color:var(--purple)}.s{color:#7ee2a8}.c{color:#64718a}
   .spin{display:inline-block;width:13px;height:13px;border:2px solid currentColor;border-top-color:transparent;opacity:.75;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+  body.role-viewer .admin-only{display:none!important}
   @keyframes sp{to{transform:rotate(360deg)}}
   .live{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
   .live .led{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:bl 1.6s infinite}
@@ -862,7 +863,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card admin-only">
       <h3>
         <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
         添加账号 <span class="tag">支持批量</span>
@@ -912,19 +913,19 @@
           <select id="poolGroupFilter" onchange="renderPool()" style="padding:6px 8px;font-size:12px">
             <option value="">全部分组</option>
           </select>
-          <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
-          <button class="ghost" id="btnRecoverErrorAccs" onclick="recoverErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">尝试恢复异常</button>
-          <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
-          <button class="ghost" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
-          <button class="ghost" id="btnDeleteDisabledAccs" onclick="deleteDisabledAccounts()" style="font-size:12px;padding:6px 12px">清理已禁用</button>
-          <button class="ghost" id="btnDeduplicateAccs" onclick="deduplicateAccounts()" style="font-size:12px;padding:6px 12px">重复会话去重</button>
+          <button class="ghost admin-only" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
+          <button class="ghost admin-only" id="btnRecoverErrorAccs" onclick="recoverErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">尝试恢复异常</button>
+          <button class="ghost admin-only" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
+          <button class="ghost admin-only" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
+          <button class="ghost admin-only" id="btnDeleteDisabledAccs" onclick="deleteDisabledAccounts()" style="font-size:12px;padding:6px 12px">清理已禁用</button>
+          <button class="ghost admin-only" id="btnDeduplicateAccs" onclick="deduplicateAccounts()" style="font-size:12px;padding:6px 12px">重复会话去重</button>
           <button class="ghost" id="btnExportAccountsCsv" onclick="exportAccountsCsv()" style="font-size:12px;padding:6px 12px">导出 CSV</button>
-          <button class="ghost" id="btnBatchGroupAccs" onclick="batchGroupFilteredAccounts()" style="font-size:12px;padding:6px 12px">批量分组</button>
-          <button class="ghost" id="btnClearAllCircuits" onclick="clearAllCircuits()" style="display:none;font-size:12px;padding:6px 12px">解除全部熔断</button>
-          <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
-          <button class="ghost" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
-          <button class="ghost" id="btnQuotaAll" onclick="queryAllQuotas()" style="font-size:12px;padding:6px 12px">批量查额度</button>
-          <button class="secondary" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
+          <button class="ghost admin-only" id="btnBatchGroupAccs" onclick="batchGroupFilteredAccounts()" style="font-size:12px;padding:6px 12px">批量分组</button>
+          <button class="ghost admin-only" id="btnClearAllCircuits" onclick="clearAllCircuits()" style="display:none;font-size:12px;padding:6px 12px">解除全部熔断</button>
+          <button class="ghost admin-only" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
+          <button class="ghost admin-only" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
+          <button class="ghost admin-only" id="btnQuotaAll" onclick="queryAllQuotas()" style="font-size:12px;padding:6px 12px">批量查额度</button>
+          <button class="secondary admin-only" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
@@ -946,13 +947,14 @@
           </h3>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="ghost mini" id="btnTestAllProxies" onclick="testAllProxies()">批量测试代理</button>
-          <button type="button" class="ghost mini" onclick="openAssignProxy('', 'round_robin')">轮询分配到账号</button>
+          <button type="button" class="ghost mini admin-only" id="btnTestAllProxies" onclick="testAllProxies()">批量测试代理</button>
+          <button type="button" class="ghost mini admin-only" onclick="failoverDeadProxies()">故障转移</button>
+          <button type="button" class="ghost mini admin-only" onclick="openAssignProxy('', 'round_robin')">轮询分配到账号</button>
           <button type="button" class="ghost mini" onclick="loadProxies()">刷新</button>
         </div>
       </div>
       <div class="hint">集中管理 HTTP / SOCKS5 / SOCKS5h 代理，支持批量导入、出口 IP 与延迟检测，并一键分配到指定账号或分组。</div>
-      <div class="proxy-add-grid">
+      <div class="proxy-add-grid admin-only">
         <div>
           <label for="pxNewBatch">添加代理（单条 URL 或批量每行 <code>名称 | 代理链接</code>）</label>
           <textarea id="pxNewBatch" rows="2" placeholder="us-01 | socks5h://user:pass@host:1080&#10;jp-01 | http://host:8080"></textarea>
@@ -1274,9 +1276,9 @@
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
           <button class="ghost mini" id="btnExportTasksCsv" onclick="exportTasksCsv()">导出 CSV</button>
           <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
-          <button type="button" class="ghost mini" onclick="retryFailedTasks()">重试失败任务</button>
-          <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
-          <button class="danger mini" onclick="clearTasks()">清理已结束记录</button>
+          <button type="button" class="ghost mini admin-only" onclick="retryFailedTasks()">重试失败任务</button>
+          <button class="ghost mini admin-only" onclick="clearFailedTasks()">清理失败记录</button>
+          <button class="danger mini admin-only" onclick="clearTasks()">清理已结束记录</button>
         </div>
       </div>
       <div class="hint">生视频是异步任务，状态会从 queued → processing → succeeded / failed。</div>
@@ -1366,17 +1368,18 @@
           </div>
         </div>
         <div class="card-bar-right">
+          <button class="ghost mini admin-only" id="btnScanDuplicates" onclick="scanMediaDuplicates()" title="查重清理" aria-label="查重清理">查重清理</button>
           <button class="ghost mini icon-btn" onclick="loadMedia()" title="刷新" aria-label="刷新">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
           <button class="ghost mini icon-btn" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </button>
-          <button class="ghost mini" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
-          <button class="ghost mini" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
-          <button class="ghost mini" id="btnBatchCanvasMedia" onclick="batchSendMediaToCanvas()" style="display:none">发到画布</button>
+          <button class="ghost mini admin-only" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
+          <button class="ghost mini admin-only" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
+          <button class="ghost mini admin-only" id="btnBatchCanvasMedia" onclick="batchSendMediaToCanvas()" style="display:none">发到画布</button>
           <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
-          <button class="danger mini icon-btn sel-del-btn" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
+          <button class="danger mini icon-btn sel-del-btn admin-only" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             <span id="selMediaCount">0</span>
           </button>
@@ -1693,6 +1696,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET</td><td class="mono">/v1/videos/{id}/events</td><td>SSE 实时订阅视频任务进度直到完成/失败/取消</td></tr>
           <tr><td class="mono">GET</td><td class="mono">/v1/images/tasks/{id}/events</td><td>SSE 实时订阅异步生图任务进度直到终态</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/v1/templates/{id}/render</td><td>渲染含 <code>{{var}}</code> / <code>{{var|default}}</code> 的提示词模板</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/v1/videos/{id}/contact-sheet</td><td>为视频任务生成 2×2–4×4 分镜拼图 PNG</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/media/share/{token}</td><td>访问通过 <code>POST /admin/media/{name}/share</code> 生成的临时签名分享链接</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/proxies/failover</td><td>将绑定失效/禁用代理的非繁忙账号轮询迁移至健康代理</td></tr>
+          <tr><td class="mono">GET/POST</td><td class="mono">/admin/media/duplicates(/clean)</td><td>按 SHA-256 扫描重复媒体并安全清理（保护收藏与保留副本）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/media/favorite</td><td>收藏/取消收藏媒体文件（防自动清理误删）</td></tr>
         </tbody>
       </table></div>
@@ -1809,8 +1816,8 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
               <input type="text" id="inKey" readonly>
               <button class="ghost mini" onclick="toggleKey()" id="keyEye">显示</button>
               <button class="ghost mini" onclick="copyKey()">复制</button>
-              <button class="ghost mini" onclick="setCustomMasterKey()">自定义</button>
-              <button class="danger mini" onclick="rotateKey()">重新生成</button>
+              <button class="ghost mini admin-only" onclick="setCustomMasterKey()">自定义</button>
+              <button class="danger mini admin-only" onclick="rotateKey()">重新生成</button>
             </div>
           </div>
         </div>
@@ -1837,7 +1844,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             </div>
             <div class="hint" id="generationQueueSummary" style="margin:0"></div>
             <div>
-              <button id="generationQueueSave" type="submit">保存排队设置</button>
+              <button id="generationQueueSave" class="admin-only" type="submit">保存排队设置</button>
             </div>
           </div>
         </form>
@@ -1857,7 +1864,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">媒体占用</div><div id="rtMediaBytes" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
+          <button type="button" class="ghost mini admin-only" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
           <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
@@ -1878,17 +1885,17 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           </div>
           <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="ghost mini" onclick="exportApiKeysCsv()" style="font-size:12px;padding:6px 12px">导出报表</button>
-            <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
-            <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
+            <button class="ghost mini admin-only" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
+            <button class="secondary admin-only" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
         </div>
         <div class="hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
         <div id="akBatchBar" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)">
           <span style="font-size:12px;color:var(--muted)">已选 <b id="akSelectedCount">0</b> 个子密钥：</span>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('enable')">批量启用</button>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('disable')">批量禁用</button>
-          <button type="button" class="ghost mini" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
-          <button type="button" class="danger mini" onclick="batchApiKeyAction('delete')">批量删除</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('enable')">批量启用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('disable')">批量禁用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
+          <button type="button" class="danger mini admin-only" onclick="batchApiKeyAction('delete')">批量删除</button>
         </div>
         <div class="tblwrap"><table>
           <thead><tr>
@@ -1957,10 +1964,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
-          <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+          <button type="button" class="admin-only" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
+          <button type="button" class="ghost mini admin-only" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
           <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
-          <button type="button" class="ghost mini" onclick="clearWebhookDeliveries()">清空投递历史</button>
+          <button type="button" class="ghost mini admin-only" onclick="clearWebhookDeliveries()">清空投递历史</button>
         </div>
         <div class="tblwrap" style="margin-top:10px"><table>
           <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
@@ -2029,9 +2036,9 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <div><label for="mtWtVideo">视频积分权重</label><input id="mtWtVideo" type="number" min="0" max="10000" value="20"></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" onclick="saveMaintenance()">保存维护设置</button>
-            <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
-            <button type="button" class="ghost mini" onclick="clearChatCache()">清空对话缓存</button>
+            <button type="button" class="admin-only" onclick="saveMaintenance()">保存维护设置</button>
+            <button type="button" class="ghost mini admin-only" onclick="sendDigestNow()">立即推送一次日报</button>
+            <button type="button" class="ghost mini admin-only" onclick="clearChatCache()">清空对话缓存</button>
           </div>
           <div id="mtLastDigest" class="hint" style="margin:0"></div>
         </div>
@@ -2074,9 +2081,9 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="s3DeleteLocal"> 上传成功后删除本地原件</label>
           <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
-          <button type="button" onclick="saveS3Config()">保存对象存储设置</button>
-          <button type="button" class="ghost mini" onclick="testS3Config()">测试写入</button>
-          <button type="button" class="ghost mini" onclick="syncAllMediaToS3()">补传存量媒体</button>
+          <button type="button" class="admin-only" onclick="saveS3Config()">保存对象存储设置</button>
+          <button type="button" class="ghost mini admin-only" onclick="testS3Config()">测试写入</button>
+          <button type="button" class="ghost mini admin-only" onclick="syncAllMediaToS3()">补传存量媒体</button>
         </div>
       </div>
 
@@ -2084,7 +2091,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
           <div class="card-bar-right" style="display:flex;gap:8px">
-            <button type="button" class="ghost mini" onclick="testAllNodes()">全部测速</button>
+            <button type="button" class="ghost mini admin-only" onclick="testAllNodes()">全部测速</button>
             <button type="button" class="ghost mini" onclick="loadNodes()">刷新</button>
           </div>
         </div>
@@ -2094,7 +2101,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
           <div><label for="ndWeight">权重</label><input id="ndWeight" type="number" min="1" max="100" value="1"></div>
-          <div><button type="button" onclick="addNode()">添加节点</button></div>
+          <div><button type="button" class="admin-only" onclick="addNode()">添加节点</button></div>
         </div>
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
@@ -2106,7 +2113,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
           <div class="card-bar-right" style="display:flex;gap:8px">
-            <button type="button" class="ghost mini" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini admin-only" onclick="createTemplatePrompt()">+ 新建模板</button>
             <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
           </div>
         </div>
@@ -2880,6 +2887,13 @@ const I18N_EN = {
   "# 生视频（走原生接口，因为是异步任务）": "# Video generation (uses the native endpoint because it is asynchronous)",
   "\"小猫走动\"": "\"A kitten walking\"",
   "6. 管理接口": "6. Admin API",
+  "为视频任务生成 2×2–4×4 分镜拼图 PNG": "Generate a 2×2–4×4 storyboard contact sheet PNG for a video task",
+  "访问通过 POST /admin/media/{name}/share 生成的临时签名分享链接": "Access a temporary signed share link created via POST /admin/media/{name}/share",
+  "将绑定失效/禁用代理的非繁忙账号轮询迁移至健康代理": "Round-robin migrate non-busy accounts off dead/disabled proxies onto healthy proxies",
+  "按 SHA-256 扫描重复媒体并安全清理（保护收藏与保留副本）": "Scan duplicate media by SHA-256 and safely clean (preserves favorites and kept copy)",
+  "只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布": "Read-only viewer mode cannot call /v1/* APIs; sign in with the admin master key to use Infinite Canvas",
+  "✓ 已复制 24h 临时分享链接": "✓ Copied 24h temporary share link",
+  "未返回分享地址": "No share URL returned",
   "方法": "Method",
   "路径": "Path",
   "说明": "Description",
@@ -3163,6 +3177,23 @@ const I18N_EN = {
   "草地小猫": "Grassland Kitten",
   "海边日落": "Beach Sunset",
   "赛博街景": "Cyber Street",
+  "★ 取消收藏": "★ Unfavorite",
+  "☆ 收藏保护": "☆ Favorite",
+  "标签（可选）": "Tags (optional)",
+  "已配置外接无限画布": "External Infinite Canvas Configured",
+  "Base URL（末尾带 /v1）": "Base URL (ending with /v1)",
+  "故障转移": "Failover",
+  "查重清理": "Find Duplicates",
+  "分享链接": "Share Link",
+  "生成分镜拼图": "Contact Sheet",
+  "正在读取视频规格…": "Probing video specs…",
+  "正在生成 3×2 分镜拼图…": "Generating 3×2 storyboard sheet…",
+  "正在扫描重复媒体文件…": "Scanning for duplicate media…",
+  "未发现可清理的重复文件": "No duplicate files found",
+  "没有绑定失效代理的账号需要迁移": "No accounts bound to dead proxies",
+  "代理池暂无健康可用代理": "No healthy proxies available in pool",
+  "已禁用": "Disabled",
+  "只读": "Read-only",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3305,6 +3336,14 @@ const I18N_EN_PATTERNS = ([
   ["未能取回生成结果: (.*)", "Could not retrieve the generation result: $1"],
   ["期望生成视频，但提取成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the extracted result is an image ($1); refusing to deliver an image as a video"],
   ["期望生成视频，但下载成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the downloaded result is an image ($1); refusing to deliver an image as a video"],
+  ["✓ 已生成分镜拼图：(.*)", "✓ Generated contact sheet: $1"],
+  ["生成分镜拼图失败：(.*)", "Failed to generate contact sheet: $1"],
+  ["生成分享链接失败：(.*)", "Failed to generate share link: $1"],
+  ["✓ 已清理 (\\d+) 个重复文件，释放 (.*)", "✓ Cleaned $1 duplicate file(s), freed $2"],
+  ["查重清理失败：(.*)", "Duplicate cleanup failed: $1"],
+  ["连续失败 (\\d+)", "Fail streak $1"],
+  ["✓ 已故障转移 (\\d+) 个账号", "✓ Failed over $1 account(s)"],
+  ["故障转移失败：(.*)", "Failover failed: $1"],
   ["CDP (\\S+) 超时", "CDP $1 timed out"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;
@@ -3380,6 +3419,7 @@ function _lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null;
 function _lsSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
 function _lsRemove(k){ try{ localStorage.removeItem(k); return true; }catch(e){ return false; } }
 let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
+document.body.classList.toggle('role-viewer', currentRole === 'viewer');
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
 let KEY = _lsGet(KEY_STORE) || _urlKey || '';
@@ -3453,6 +3493,7 @@ function resetSessionState(){
   if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
+  document.body.classList.remove('role-viewer');
   if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
   if ($('chatRes')) { $('chatRes').innerHTML = ''; $('chatRes').className = 'result'; }
   if ($('imgRes')) { $('imgRes').innerHTML = ''; $('imgRes').className = 'result'; }
@@ -3526,6 +3567,7 @@ async function saveKey(remember = true){
   if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
   resetSessionState();
   currentRole = nextRole;
+  document.body.classList.toggle('role-viewer', currentRole === 'viewer');
   _lsSet('muse2api_role', currentRole);
   setAuth(true);
   if (remember){
@@ -4711,10 +4753,10 @@ async function clearCooldown(aid){
     toast('解除冷却失败：' + e.message, 'bad');
   }
 }
-function closeRowMenus(){
+function closeRowMenus(keepDeferred){
   document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open'));
   document.querySelectorAll('.more-trigger[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
-  if (_poolRenderDeferred) {
+  if (!keepDeferred && _poolRenderDeferred) {
     _poolRenderDeferred = false;
     renderPool();
   }
@@ -4723,7 +4765,7 @@ function toggleRowMenu(ev, btn){
   ev.stopPropagation();
   const menu = btn.nextElementSibling;
   const wasOpen = menu.classList.contains('open');
-  closeRowMenus();
+  closeRowMenus(!wasOpen);
   if (wasOpen) return;
   menu.classList.add('open');
   btn.setAttribute('aria-expanded', 'true');
@@ -4737,9 +4779,9 @@ function toggleRowMenu(ev, btn){
   menu.style.left = left + 'px';
   menu.style.top = top + 'px';
 }
-document.addEventListener('click', closeRowMenus);
+document.addEventListener('click', () => closeRowMenus());
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenus(); });
-window.addEventListener('scroll', closeRowMenus, true);
+window.addEventListener('scroll', () => closeRowMenus(), true);
 
 async function addAccount(fromManual){
   const labelEl = $(fromManual ? 'mLabel' : 'newLabel');
@@ -5042,6 +5084,7 @@ function renderPool(){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">没有符合筛选条件的账号</td></tr>';
     return;
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   $('poolBody').innerHTML = filtered.map(a => {
     const safeId = encodeURIComponent(String(a.id));
     const ok = a.ok;
@@ -5071,11 +5114,15 @@ function renderPool(){
       <td>${badge}${cool}${circ}${miss}${healthLine}</td>
       <td>${expiryBadge(a)}</td>
       <td>${quotaBadge(a)}</td>
-      <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" data-toggle-acc="${safeId}" ${a.enabled ? 'checked' : ''}><span class="slider"></span></label></td>
+      <td>${isViewer
+        ? `<span class="badge ${a.enabled ? 'ok' : 'mute'}">${a.enabled ? '启用' : '禁用'}</span>`
+        : `<label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" data-toggle-acc="${safeId}" ${a.enabled ? 'checked' : ''}><span class="slider"></span></label>`}</td>
       <td class="mono">${a.cookie_count}</td>
       <td class="mono" title="${a.last_used ? fmtTime(a.last_used) : ''}">${ago(a.last_used)}</td>
       <td class="mono ellip" title="${esc(a.note||'')}"><div class="note-ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</div></td>
-      <td><div class="acts">
+      <td><div class="acts">${isViewer
+        ? `<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>`
+        : `
         <button class="ghost mini act-btn" data-pool-act="test" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
         <button class="ghost mini act-btn" data-pool-act="keepalive" data-aid="${safeId}" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
         <button class="ghost mini act-btn" data-pool-act="quota" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
@@ -5092,7 +5139,7 @@ function renderPool(){
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" class="danger-item" data-pool-act="del" data-aid="${safeId}">删除</button>
           </div>
-        </div>
+        </div>`}
       </div></td>
     </tr>`;
   }).join('');
@@ -5247,22 +5294,27 @@ async function loadProxies(){
     body.innerHTML = _proxies.map(p => {
       const safeId = esc(encodeURIComponent(String(p.id)));
       const st = p.status || {};
+      const streak = Number(st.fail_streak || 0);
+      const streakBadge = streak > 0 ? ` <span class="badge warn mono" style="font-size:10px;padding:1px 5px">连续失败 ${streak}</span>` : '';
+      const autoDis = p.enabled === false ? ' <span class="badge mute" style="font-size:10px;padding:1px 5px">已禁用</span>' : '';
       const stBadge = !st.checked_at
-        ? '<span class="badge mute">未测试</span>'
+        ? `<span class="badge mute">未测试</span>${autoDis}`
         : st.ok
-          ? `<span class="badge ok">✓ ${esc(st.exit_ip || '连通')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
-          : `<span class="badge bad">✗ 失败</span> <span style="font-size:11px;color:var(--muted)">${esc(st.message || '')}</span>`;
+          ? `<span class="badge ok">✓ ${esc(st.exit_ip || '连通')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${Number(st.latency_ms || 0)}ms</span>${autoDis}`
+          : `<span class="badge bad">✗ 失败</span>${streakBadge}${autoDis} <span style="font-size:11px;color:var(--muted)">${esc(st.message || '')}</span>`;
       const tags = (p.tags || []).map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join(' ');
+      const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      const pxActs = isViewer
+        ? '<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>'
+        : `<button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
+          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
+          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>`;
       return `<tr>
         <td><b>${esc(p.name)}</b></td>
         <td class="mono">${esc(p.proxy?.server || '—')}</td>
         <td>${tags || '—'}</td>
         <td>${stBadge}</td>
-        <td>
-          <button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
-          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
-          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>
-        </td>
+        <td>${pxActs}</td>
       </tr>`;
     }).join('');
   }catch(e){
@@ -5301,6 +5353,21 @@ async function testProxyEntry(encId){
     toast(r.ok ? `✓ 代理连通：${r.result?.exit_ip || ''} (${r.result?.latency_ms || 0}ms)` : `✗ 代理失败：${r.result?.message || ''}`, r.ok ? 'ok' : 'bad');
     loadProxies();
   }catch(e){ toast('检测失败：' + e.message, 'bad'); }
+}
+
+async function failoverDeadProxies(){
+  try{
+    const preview = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (!preview.migrated) {
+      toast(preview.healthy_proxies ? '没有绑定失效代理的账号需要迁移' : '代理池暂无健康可用代理', 'warn');
+      return;
+    }
+    if (!confirm(`检测到 ${preview.migrated} 个账号绑定了失效/禁用代理（跳过繁忙 ${preview.skipped_busy} 个），将轮询迁移至 ${preview.healthy_proxies} 个健康代理。确认执行？`)) return;
+    const res = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: false})});
+    toast(`✓ 已故障转移 ${res.migrated} 个账号`, 'ok');
+    loadPool();
+    loadProxies();
+  }catch(e){ toast('故障转移失败：' + e.message, 'bad'); }
 }
 
 async function testAllProxies(){
@@ -5521,13 +5588,15 @@ function renderTasks(){
     const akBadge = item.api_key_id
       ? ` <span class="badge mute" title="API Key">${esc(akObj ? akObj.name : item.api_key_id)}</span>` : '';
     let out = '—';
+    const resBytes = item.result ? (item.result.bytes ?? item.result.size) : null;
     if (item.result && item.result.url){
       const rawUrl = String(item.result.url);
       const safeHref = ((rawUrl.startsWith('/') && !rawUrl.startsWith('//')) || /^https?:\/\//i.test(rawUrl)) ? rawUrl : '#';
-      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}`;
+      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${resBytes ? ` <span class="mono">${fmtBytes(resBytes)}</span>` : ''}`;
     } else if (item.error){
       out = `<span style="color:var(--bad)">${esc(String(item.error).slice(0,120))}</span>`;
     }
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
     const kindBadge = item.kind === 'video'
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
@@ -5542,8 +5611,8 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        ${(norm === 'failed' || norm === 'cancelled') ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
-        ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
+        ${(!isViewer && (norm === 'failed' || norm === 'cancelled')) ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
+        ${isViewer ? '' : (active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`)}
       </td>
     </tr>`;
   }).join('');
@@ -5575,7 +5644,7 @@ function openTaskDetail(tid){
         <button type="button" class="ghost mini" onclick="copyText($( '${copyId}' ).textContent)">复制</button>
       </div>
       ${item.error ? `<div style="color:var(--muted)">错误信息</div><pre class="out" style="white-space:pre-wrap;margin:0;color:var(--bad)">${esc(item.error)}</pre>` : ''}
-      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}</div>` : ''}
+      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${(item.result.bytes ?? item.result.size) ? ` <span class="mono">${fmtBytes(item.result.bytes ?? item.result.size)}</span>` : ''}</div>` : ''}
     </div>`;
   if (!dlg.open) dlg.showModal();
 }
@@ -5828,41 +5897,76 @@ function openMediaPreview(name){
     pDiv.textContent = media.prompt;
     info.appendChild(pDiv);
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   const actionsDiv = document.createElement('div');
   actionsDiv.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
-  const favBtn = document.createElement('button');
-  favBtn.type = 'button';
-  favBtn.className = 'ghost mini';
-  favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
-  favBtn.onclick = async () => {
-    const nextFav = !media.favorite;
-    const ok = await toggleMediaFavorite(media.name, nextFav);
-    if (ok) {
-      media.favorite = nextFav;
-      favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
-    }
-  };
-  actionsDiv.appendChild(favBtn);
+  if (!isViewer) {
+    const favBtn = document.createElement('button');
+    favBtn.type = 'button';
+    favBtn.className = 'ghost mini';
+    favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
+    favBtn.onclick = async () => {
+      const nextFav = !media.favorite;
+      const ok = await toggleMediaFavorite(media.name, nextFav);
+      if (ok) {
+        media.favorite = nextFav;
+        favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
+      }
+    };
+    actionsDiv.appendChild(favBtn);
+  }
   const useRefBtn = document.createElement('button');
   useRefBtn.type = 'button';
   useRefBtn.className = 'ghost mini';
   useRefBtn.textContent = '作参考图';
   useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
   actionsDiv.appendChild(useRefBtn);
-  const toCanvasBtn = document.createElement('button');
-  toCanvasBtn.type = 'button';
-  toCanvasBtn.className = 'ghost mini';
-  toCanvasBtn.textContent = '发到画布';
-  toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
-  actionsDiv.appendChild(toCanvasBtn);
+  if (!isViewer) {
+    const toCanvasBtn = document.createElement('button');
+    toCanvasBtn.type = 'button';
+    toCanvasBtn.className = 'ghost mini';
+    toCanvasBtn.textContent = '发到画布';
+    toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
+    actionsDiv.appendChild(toCanvasBtn);
+    const shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className = 'ghost mini';
+    shareBtn.textContent = '分享链接';
+    shareBtn.onclick = () => shareMediaLink(media.name, shareBtn);
+    actionsDiv.appendChild(shareBtn);
+  }
   if (media.kind === 'video' && media.storage !== 's3') {
-    const f1 = document.createElement('button');
-    f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
-    f1.onclick = () => extractMediaFrame(media.name, 'first');
-    const f2 = document.createElement('button');
-    f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
-    f2.onclick = () => extractMediaFrame(media.name, 'last');
-    actionsDiv.append(f1, f2);
+    const probeDiv = document.createElement('div');
+    probeDiv.className = 'mono';
+    probeDiv.style.cssText = 'color:var(--muted);font-size:11px';
+    probeDiv.textContent = '正在读取视频规格…';
+    info.appendChild(probeDiv);
+    api('/admin/media/' + encodeURIComponent(media.name) + '/probe').then(pr => {
+      if (_previewingMediaName !== media.name || !probeDiv.isConnected) return;
+      const parts = [
+        pr.width && pr.height ? `${pr.width}×${pr.height}` : '',
+        pr.fps ? `${pr.fps}fps` : '',
+        pr.duration ? `${pr.duration}s` : '',
+        pr.codec ? String(pr.codec).toUpperCase() : '',
+        pr.audio_codec ? String(pr.audio_codec).toUpperCase() : '',
+      ].filter(Boolean);
+      probeDiv.textContent = parts.length ? parts.join(' · ') : '';
+    }).catch(() => {
+      if (_previewingMediaName !== media.name || !probeDiv.isConnected) return;
+      probeDiv.textContent = '';
+    });
+    if (!isViewer) {
+      const f1 = document.createElement('button');
+      f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
+      f1.onclick = () => extractMediaFrame(media.name, 'first');
+      const f2 = document.createElement('button');
+      f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
+      f2.onclick = () => extractMediaFrame(media.name, 'last');
+      const sheetBtn = document.createElement('button');
+      sheetBtn.type = 'button'; sheetBtn.className = 'ghost mini'; sheetBtn.textContent = '生成分镜拼图';
+      sheetBtn.onclick = () => generateMediaContactSheet(media.name, sheetBtn);
+      actionsDiv.append(f1, f2, sheetBtn);
+    }
   }
   if (media.prompt) {
     const cpBtn = document.createElement('button');
@@ -5870,15 +5974,73 @@ function openMediaPreview(name){
     cpBtn.className = 'ghost mini';
     cpBtn.textContent = '复制提示词';
     cpBtn.onclick = () => copyText(media.prompt);
-    const tplBtn = document.createElement('button');
-    tplBtn.type = 'button';
-    tplBtn.className = 'ghost mini';
-    tplBtn.textContent = '存为模板';
-    tplBtn.onclick = () => saveMediaAsTemplate(media);
-    actionsDiv.append(cpBtn, tplBtn);
+    actionsDiv.append(cpBtn);
+    if (!isViewer) {
+      const tplBtn = document.createElement('button');
+      tplBtn.type = 'button';
+      tplBtn.className = 'ghost mini';
+      tplBtn.textContent = '存为模板';
+      tplBtn.onclick = () => saveMediaAsTemplate(media);
+      actionsDiv.append(tplBtn);
+    }
   }
   info.appendChild(actionsDiv);
   $('mediaPlayer').appendChild(info);
+}
+
+async function generateMediaContactSheet(name, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  toast('正在生成 3×2 分镜拼图…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/contact-sheet', {method:'POST', body: JSON.stringify({cols: 3, rows: 2})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已生成分镜拼图：${r.filename}`, 'ok');
+    loadMedia();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('生成分镜拼图失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
+}
+
+async function shareMediaLink(name, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/share', {method:'POST', body: JSON.stringify({ttl_sec: 86400})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const raw = r.path || r.url || '';
+    if (!raw) throw new Error('未返回分享地址');
+    const fullUrl = /^https?:\/\//i.test(r.url || '') ? r.url : (location.origin + raw);
+    await copyText(fullUrl);
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('生成分享链接失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
+}
+
+async function scanMediaDuplicates(){
+  const btn = $('btnScanDuplicates');
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  toast('正在扫描重复媒体文件…');
+  try{
+    const scan = await api('/admin/media/duplicates');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    if (!scan.duplicate_files) {
+      toast('未发现可清理的重复文件', 'ok');
+      return;
+    }
+    const mb = (Number(scan.reclaimable_bytes || 0) / (1024 * 1024)).toFixed(2);
+    if (!confirm(`发现 ${scan.groups.length} 组重复文件（可安全清理 ${scan.duplicate_files} 个，释放约 ${mb} MB，保留收藏与最新副本）。确认清理？`)) return;
+    const res = await api('/admin/media/duplicates/clean', {method:'POST', body: JSON.stringify({keep: 'newest'})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已清理 ${res.removed} 个重复文件，释放 ${fmtBytes(res.freed_bytes || 0)}`, 'ok');
+    loadMedia();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('查重清理失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
 }
 
 $('mediaGrid').addEventListener('click', e => {
@@ -6132,15 +6294,16 @@ function renderMedia(){
     return;
   }
 
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   $('mediaGrid').innerHTML = slice.map(m => {
     const isSel = _selectedMedia.has(m.name);
     const kindLabel = m.kind === 'video' ? '视频' : '图片';
     const openTip = m.kind === 'video' ? '播放视频' : '打开';
     return `
     <div class="tile ${isSel ? 'selected' : ''}" data-name="${esc(m.name)}">
-      <label class="check-tag" title="勾选以批量操作" onclick="event.stopPropagation()">
+      ${isViewer ? '' : `<label class="check-tag" title="勾选以批量操作" onclick="event.stopPropagation()">
         <input type="checkbox" class="tile-check" data-select-media="${esc(m.name)}" ${isSel ? 'checked' : ''}>
-      </label>
+      </label>`}
       <span class="tile-kind ${m.kind === 'video' ? 'is-vid' : 'is-img'}">${kindLabel}</span>
       ${m.kind === 'video'
         ? `<button type="button" class="thumb" data-play-video aria-label="播放视频" title="播放视频">
@@ -6153,7 +6316,7 @@ function renderMedia(){
         ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
         <div style="margin-top:3px">${m.storage === 's3' ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">S3</span>` : ''}${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${m.storage === 's3' ? '云端外链' : fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
-          <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
+          ${isViewer ? '' : `<button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>`}
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
@@ -6163,9 +6326,9 @@ function renderMedia(){
           <button type="button" class="tile-ic-btn" data-copy-media="${esc(safeUrl(m.url))}" title="复制链接" aria-label="复制链接">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           </button>
-          <button type="button" class="tile-ic-btn danger" data-del-media="${esc(m.name)}" title="删除" aria-label="删除">
+          ${isViewer ? '' : `<button type="button" class="tile-ic-btn danger" data-del-media="${esc(m.name)}" title="删除" aria-label="删除">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          </button>
+          </button>`}
         </div>
       </div>
     </div>`;
@@ -6678,6 +6841,10 @@ function pushMediaAssetsToCanvasIdb(items){
 }
 
 async function sendMediaToCanvas(name){
+  if (_selectedCanvasCreds().viewerBlocked) {
+    toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+    return;
+  }
   if (!_canvasInfo) await loadCanvasInfo(false);
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
@@ -6697,6 +6864,10 @@ async function sendMediaToCanvas(name){
 }
 
 async function batchSendMediaToCanvas(){
+  if (_selectedCanvasCreds().viewerBlocked) {
+    toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+    return;
+  }
   if (!_canvasInfo) await loadCanvasInfo(false);
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
@@ -7186,14 +7357,17 @@ async function runImage(){
     box.className = 'result show';
     box.innerHTML = `<span class="spin"></span>正在并发提交 ${prompts.length} 条生图请求…`;
     const t0 = Date.now();
+    const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
     try{
       const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const settled = await Promise.allSettled(prompts.map(p => {
         const body = {model: imgModel, prompt: p, size: imgSize, timeout: 600};
         if (refImgs.length) body.images = refImgs;
         _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt: p, ts: Date.now()});
         return _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(body)}).then(r => ({prompt: p, data: r.data || []}));
       }));
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const cards = settled.map((res, idx) => {
         if (res.status === 'fulfilled' && res.value.data[0]) {
           const it = res.value.data[0];
@@ -7205,8 +7379,13 @@ async function runImage(){
       box.innerHTML = `<b style="color:var(--ok)">✓ 批量完成</b> <span class="mono" style="color:var(--muted);margin-left:8px">${((Date.now()-t0)/1000).toFixed(1)}s</span><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:10px">${cards}</div>`;
       loadMedia();
     }catch(e){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       box.innerHTML = `<b style="color:var(--bad)">✗ 批量失败</b><pre class="out">${esc(e.message)}</pre>`;
-    }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
+    }finally{
+      if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+        btn.disabled = false; btn.textContent = '开始生成图片';
+      }
+    }
     return;
   }
 
@@ -7268,7 +7447,11 @@ async function runImage(){
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
-  }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
+  }finally{
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false; btn.textContent = '开始生成图片';
+    }
+  }
 }
 
 async function estimatePlay(kind){
@@ -7917,6 +8100,7 @@ async function loadStatus(){
       if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
     }
     if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
+    document.body.classList.toggle('role-viewer', nextRole === 'viewer');
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
     if ($('rtVersion')) $('rtVersion').textContent = d.version ? ('v' + d.version) : '—';

@@ -65,41 +65,76 @@ function openMediaPreview(name){
     pDiv.textContent = media.prompt;
     info.appendChild(pDiv);
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   const actionsDiv = document.createElement('div');
   actionsDiv.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
-  const favBtn = document.createElement('button');
-  favBtn.type = 'button';
-  favBtn.className = 'ghost mini';
-  favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
-  favBtn.onclick = async () => {
-    const nextFav = !media.favorite;
-    const ok = await toggleMediaFavorite(media.name, nextFav);
-    if (ok) {
-      media.favorite = nextFav;
-      favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
-    }
-  };
-  actionsDiv.appendChild(favBtn);
+  if (!isViewer) {
+    const favBtn = document.createElement('button');
+    favBtn.type = 'button';
+    favBtn.className = 'ghost mini';
+    favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
+    favBtn.onclick = async () => {
+      const nextFav = !media.favorite;
+      const ok = await toggleMediaFavorite(media.name, nextFav);
+      if (ok) {
+        media.favorite = nextFav;
+        favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
+      }
+    };
+    actionsDiv.appendChild(favBtn);
+  }
   const useRefBtn = document.createElement('button');
   useRefBtn.type = 'button';
   useRefBtn.className = 'ghost mini';
   useRefBtn.textContent = '作参考图';
   useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
   actionsDiv.appendChild(useRefBtn);
-  const toCanvasBtn = document.createElement('button');
-  toCanvasBtn.type = 'button';
-  toCanvasBtn.className = 'ghost mini';
-  toCanvasBtn.textContent = '发到画布';
-  toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
-  actionsDiv.appendChild(toCanvasBtn);
+  if (!isViewer) {
+    const toCanvasBtn = document.createElement('button');
+    toCanvasBtn.type = 'button';
+    toCanvasBtn.className = 'ghost mini';
+    toCanvasBtn.textContent = '发到画布';
+    toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
+    actionsDiv.appendChild(toCanvasBtn);
+    const shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className = 'ghost mini';
+    shareBtn.textContent = '分享链接';
+    shareBtn.onclick = () => shareMediaLink(media.name, shareBtn);
+    actionsDiv.appendChild(shareBtn);
+  }
   if (media.kind === 'video' && media.storage !== 's3') {
-    const f1 = document.createElement('button');
-    f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
-    f1.onclick = () => extractMediaFrame(media.name, 'first');
-    const f2 = document.createElement('button');
-    f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
-    f2.onclick = () => extractMediaFrame(media.name, 'last');
-    actionsDiv.append(f1, f2);
+    const probeDiv = document.createElement('div');
+    probeDiv.className = 'mono';
+    probeDiv.style.cssText = 'color:var(--muted);font-size:11px';
+    probeDiv.textContent = '正在读取视频规格…';
+    info.appendChild(probeDiv);
+    api('/admin/media/' + encodeURIComponent(media.name) + '/probe').then(pr => {
+      if (_previewingMediaName !== media.name || !probeDiv.isConnected) return;
+      const parts = [
+        pr.width && pr.height ? `${pr.width}×${pr.height}` : '',
+        pr.fps ? `${pr.fps}fps` : '',
+        pr.duration ? `${pr.duration}s` : '',
+        pr.codec ? String(pr.codec).toUpperCase() : '',
+        pr.audio_codec ? String(pr.audio_codec).toUpperCase() : '',
+      ].filter(Boolean);
+      probeDiv.textContent = parts.length ? parts.join(' · ') : '';
+    }).catch(() => {
+      if (_previewingMediaName !== media.name || !probeDiv.isConnected) return;
+      probeDiv.textContent = '';
+    });
+    if (!isViewer) {
+      const f1 = document.createElement('button');
+      f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
+      f1.onclick = () => extractMediaFrame(media.name, 'first');
+      const f2 = document.createElement('button');
+      f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
+      f2.onclick = () => extractMediaFrame(media.name, 'last');
+      const sheetBtn = document.createElement('button');
+      sheetBtn.type = 'button'; sheetBtn.className = 'ghost mini'; sheetBtn.textContent = '生成分镜拼图';
+      sheetBtn.onclick = () => generateMediaContactSheet(media.name, sheetBtn);
+      actionsDiv.append(f1, f2, sheetBtn);
+    }
   }
   if (media.prompt) {
     const cpBtn = document.createElement('button');
@@ -107,15 +142,73 @@ function openMediaPreview(name){
     cpBtn.className = 'ghost mini';
     cpBtn.textContent = '复制提示词';
     cpBtn.onclick = () => copyText(media.prompt);
-    const tplBtn = document.createElement('button');
-    tplBtn.type = 'button';
-    tplBtn.className = 'ghost mini';
-    tplBtn.textContent = '存为模板';
-    tplBtn.onclick = () => saveMediaAsTemplate(media);
-    actionsDiv.append(cpBtn, tplBtn);
+    actionsDiv.append(cpBtn);
+    if (!isViewer) {
+      const tplBtn = document.createElement('button');
+      tplBtn.type = 'button';
+      tplBtn.className = 'ghost mini';
+      tplBtn.textContent = '存为模板';
+      tplBtn.onclick = () => saveMediaAsTemplate(media);
+      actionsDiv.append(tplBtn);
+    }
   }
   info.appendChild(actionsDiv);
   $('mediaPlayer').appendChild(info);
+}
+
+async function generateMediaContactSheet(name, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  toast('正在生成 3×2 分镜拼图…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/contact-sheet', {method:'POST', body: JSON.stringify({cols: 3, rows: 2})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已生成分镜拼图：${r.filename}`, 'ok');
+    loadMedia();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('生成分镜拼图失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
+}
+
+async function shareMediaLink(name, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/share', {method:'POST', body: JSON.stringify({ttl_sec: 86400})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const raw = r.path || r.url || '';
+    if (!raw) throw new Error('未返回分享地址');
+    const fullUrl = /^https?:\/\//i.test(r.url || '') ? r.url : (location.origin + raw);
+    await copyText(fullUrl);
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('生成分享链接失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
+}
+
+async function scanMediaDuplicates(){
+  const btn = $('btnScanDuplicates');
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  toast('正在扫描重复媒体文件…');
+  try{
+    const scan = await api('/admin/media/duplicates');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    if (!scan.duplicate_files) {
+      toast('未发现可清理的重复文件', 'ok');
+      return;
+    }
+    const mb = (Number(scan.reclaimable_bytes || 0) / (1024 * 1024)).toFixed(2);
+    if (!confirm(`发现 ${scan.groups.length} 组重复文件（可安全清理 ${scan.duplicate_files} 个，释放约 ${mb} MB，保留收藏与最新副本）。确认清理？`)) return;
+    const res = await api('/admin/media/duplicates/clean', {method:'POST', body: JSON.stringify({keep: 'newest'})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已清理 ${res.removed} 个重复文件，释放 ${fmtBytes(res.freed_bytes || 0)}`, 'ok');
+    loadMedia();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('查重清理失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
 }
 
 $('mediaGrid').addEventListener('click', e => {
@@ -369,15 +462,16 @@ function renderMedia(){
     return;
   }
 
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   $('mediaGrid').innerHTML = slice.map(m => {
     const isSel = _selectedMedia.has(m.name);
     const kindLabel = m.kind === 'video' ? '视频' : '图片';
     const openTip = m.kind === 'video' ? '播放视频' : '打开';
     return `
     <div class="tile ${isSel ? 'selected' : ''}" data-name="${esc(m.name)}">
-      <label class="check-tag" title="勾选以批量操作" onclick="event.stopPropagation()">
+      ${isViewer ? '' : `<label class="check-tag" title="勾选以批量操作" onclick="event.stopPropagation()">
         <input type="checkbox" class="tile-check" data-select-media="${esc(m.name)}" ${isSel ? 'checked' : ''}>
-      </label>
+      </label>`}
       <span class="tile-kind ${m.kind === 'video' ? 'is-vid' : 'is-img'}">${kindLabel}</span>
       ${m.kind === 'video'
         ? `<button type="button" class="thumb" data-play-video aria-label="播放视频" title="播放视频">
@@ -390,7 +484,7 @@ function renderMedia(){
         ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
         <div style="margin-top:3px">${m.storage === 's3' ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">S3</span>` : ''}${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${m.storage === 's3' ? '云端外链' : fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
-          <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
+          ${isViewer ? '' : `<button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>`}
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
@@ -400,9 +494,9 @@ function renderMedia(){
           <button type="button" class="tile-ic-btn" data-copy-media="${esc(safeUrl(m.url))}" title="复制链接" aria-label="复制链接">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           </button>
-          <button type="button" class="tile-ic-btn danger" data-del-media="${esc(m.name)}" title="删除" aria-label="删除">
+          ${isViewer ? '' : `<button type="button" class="tile-ic-btn danger" data-del-media="${esc(m.name)}" title="删除" aria-label="删除">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          </button>
+          </button>`}
         </div>
       </div>
     </div>`;

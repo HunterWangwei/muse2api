@@ -398,6 +398,10 @@ function pushMediaAssetsToCanvasIdb(items){
 }
 
 async function sendMediaToCanvas(name){
+  if (_selectedCanvasCreds().viewerBlocked) {
+    toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+    return;
+  }
   if (!_canvasInfo) await loadCanvasInfo(false);
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
@@ -417,6 +421,10 @@ async function sendMediaToCanvas(name){
 }
 
 async function batchSendMediaToCanvas(){
+  if (_selectedCanvasCreds().viewerBlocked) {
+    toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+    return;
+  }
   if (!_canvasInfo) await loadCanvasInfo(false);
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');

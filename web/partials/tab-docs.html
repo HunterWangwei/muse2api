@@ -111,6 +111,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET</td><td class="mono">/v1/videos/{id}/events</td><td>SSE 实时订阅视频任务进度直到完成/失败/取消</td></tr>
           <tr><td class="mono">GET</td><td class="mono">/v1/images/tasks/{id}/events</td><td>SSE 实时订阅异步生图任务进度直到终态</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/v1/templates/{id}/render</td><td>渲染含 <code>{{var}}</code> / <code>{{var|default}}</code> 的提示词模板</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/v1/videos/{id}/contact-sheet</td><td>为视频任务生成 2×2–4×4 分镜拼图 PNG</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/media/share/{token}</td><td>访问通过 <code>POST /admin/media/{name}/share</code> 生成的临时签名分享链接</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/admin/proxies/failover</td><td>将绑定失效/禁用代理的非繁忙账号轮询迁移至健康代理</td></tr>
+          <tr><td class="mono">GET/POST</td><td class="mono">/admin/media/duplicates(/clean)</td><td>按 SHA-256 扫描重复媒体并安全清理（保护收藏与保留副本）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/media/favorite</td><td>收藏/取消收藏媒体文件（防自动清理误删）</td></tr>
         </tbody>
       </table></div>

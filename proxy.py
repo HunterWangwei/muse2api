@@ -48,7 +48,7 @@ def split_proxy_url(value: dict) -> dict:
 
 
 def public_proxy(proxy: dict | None) -> dict | None:
-    if not proxy:
+    if not isinstance(proxy, dict) or not proxy.get("server"):
         return None
     return {"server": proxy["server"], "username": proxy.get("username", ""),
             "has_password": bool(proxy.get("password"))}

@@ -4,6 +4,7 @@ function _lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null;
 function _lsSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
 function _lsRemove(k){ try{ localStorage.removeItem(k); return true; }catch(e){ return false; } }
 let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
+document.body.classList.toggle('role-viewer', currentRole === 'viewer');
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
 let KEY = _lsGet(KEY_STORE) || _urlKey || '';
@@ -77,6 +78,7 @@ function resetSessionState(){
   if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
+  document.body.classList.remove('role-viewer');
   if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
   if ($('chatRes')) { $('chatRes').innerHTML = ''; $('chatRes').className = 'result'; }
   if ($('imgRes')) { $('imgRes').innerHTML = ''; $('imgRes').className = 'result'; }
@@ -150,6 +152,7 @@ async function saveKey(remember = true){
   if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
   resetSessionState();
   currentRole = nextRole;
+  document.body.classList.toggle('role-viewer', currentRole === 'viewer');
   _lsSet('muse2api_role', currentRole);
   setAuth(true);
   if (remember){

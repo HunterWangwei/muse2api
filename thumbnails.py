@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 from pathlib import Path
 import subprocess
 import tempfile
@@ -107,6 +109,15 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
     if fmt is None:
         raise ValueError("Unsupported video format")
     stem = source.stem[:48]
+    sec = 0.0
+    if mode_norm == "at":
+        try:
+            sec = float(0.0 if at_sec is None else at_sec)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("at_sec must be a finite number") from exc
+        if not math.isfinite(sec):
+            raise ValueError("at_sec must be a finite number")
+        sec = max(0.0, min(sec, 3600.0))
     out_name = f"{stem}_frame_{mode_norm}_{secrets.token_hex(3)}.png"
     target = media_root / out_name
     temporary = None
@@ -117,7 +128,6 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
             if mode_norm == "first":
                 cmd_opts = ["-f", fmt, "-i", str(source), "-map", "0:v:0", "-frames:v", "1"]
             elif mode_norm == "at":
-                sec = max(0.0, min(float(at_sec or 0.0), 3600.0))
                 cmd_opts = ["-ss", f"{sec:.2f}", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-frames:v", "1"]
             else:
                 cmd_opts = ["-sseof", "-0.5", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-update", "1"]
@@ -141,6 +151,140 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
             return target
     except (OSError, subprocess.SubprocessError) as exc:
         raise ThumbnailUnavailable("Video frame extraction unavailable") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def probe_video(media_dir: str, name: str) -> dict:
+    """Inspect video metadata using ffprobe with strict local path validation."""
+    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
+        raise ValueError("Invalid media name")
+    media_root = Path(media_dir).resolve()
+    source = (media_root / name).resolve()
+    if source.parent != media_root:
+        raise ValueError("Invalid media name")
+    if (media_root / name).is_symlink() or not source.is_file():
+        raise FileNotFoundError(name)
+    fmt = VIDEO_FORMATS.get(source.suffix.lower())
+    if fmt is None:
+        raise ValueError("Unsupported video format")
+    try:
+        with _workers:
+            proc = subprocess.run([
+                "ffprobe", "-v", "error",
+                "-protocol_whitelist", "file",
+                "-print_format", "json",
+                "-show_format", "-show_streams",
+                str(source),
+            ], capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0:
+            raise ThumbnailUnavailable("Video probe failed")
+        data = json.loads(proc.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ThumbnailUnavailable("Video probe unavailable") from exc
+    streams = data.get("streams") or []
+    fmt_info = data.get("format") or {}
+    v_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"), {})
+    a_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "audio"), None)
+    fps = 0.0
+    raw_fps = str(v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "").strip()
+    if "/" in raw_fps:
+        try:
+            num, den = raw_fps.split("/", 1)
+            f_num, f_den = float(num), float(den)
+            if math.isfinite(f_num) and math.isfinite(f_den) and f_den > 0:
+                val = f_num / f_den
+                fps = round(val, 2) if math.isfinite(val) else 0.0
+        except (TypeError, ValueError):
+            fps = 0.0
+    try:
+        raw_dur = float(fmt_info.get("duration") or v_stream.get("duration") or 0.0)
+        duration = round(raw_dur, 2) if math.isfinite(raw_dur) and raw_dur >= 0 else 0.0
+    except (TypeError, ValueError):
+        duration = 0.0
+    try:
+        bitrate = int(fmt_info.get("bit_rate") or 0)
+    except (TypeError, ValueError):
+        bitrate = 0
+    return {
+        "name": name,
+        "width": int(v_stream.get("width") or 0),
+        "height": int(v_stream.get("height") or 0),
+        "codec": str(v_stream.get("codec_name") or ""),
+        "audio_codec": str(a_stream.get("codec_name") or "") if isinstance(a_stream, dict) else "",
+        "fps": fps,
+        "duration": duration,
+        "bitrate": bitrate,
+        "size_bytes": source.stat().st_size,
+    }
+
+
+def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int = 2) -> Path:
+    """Generate a tiled storyboard contact sheet PNG for a local video."""
+    import secrets
+    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
+        raise ValueError("Invalid media name")
+    c = max(2, min(4, int(cols or 3)))
+    r = max(2, min(4, int(rows or 2)))
+    total_frames = c * r
+    media_root = Path(media_dir).resolve()
+    source = (media_root / name).resolve()
+    if source.parent != media_root:
+        raise ValueError("Invalid media name")
+    if (media_root / name).is_symlink() or not source.is_file():
+        raise FileNotFoundError(name)
+    fmt = VIDEO_FORMATS.get(source.suffix.lower())
+    if fmt is None:
+        raise ValueError("Unsupported video format")
+    duration = 0.0
+    try:
+        info = probe_video(media_dir, name)
+        duration = float(info.get("duration") or 0.0)
+    except ThumbnailUnavailable:
+        duration = 0.0
+    stem = source.stem[:42]
+    out_name = f"{stem}_sheet_{c}x{r}_{secrets.token_hex(3)}.png"
+    target = media_root / out_name
+    temporary = None
+    if duration > 0.2:
+        fps_expr = max(0.05, total_frames / duration)
+        vf = f"fps={fps_expr:.4f},scale=w=320:h=-2:force_original_aspect_ratio=decrease,tile={c}x{r}:padding=4:margin=4"
+    else:
+        vf = f"thumbnail,scale=w=320:h=-2:force_original_aspect_ratio=decrease,tile={c}x{r}:padding=4:margin=4"
+    try:
+        with _workers:
+            with tempfile.NamedTemporaryFile(dir=media_root, suffix=".png", delete=False) as f:
+                temporary = Path(f.name)
+            if duration > 180.0:
+                step = duration / (total_frames + 1)
+                cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                       "-protocol_whitelist", "file", "-threads", "1"]
+                for idx in range(total_frames):
+                    ts = max(0.0, round(step * (idx + 1), 3))
+                    cmd.extend(["-ss", f"{ts:.3f}", "-f", fmt, "-i", str(source)])
+                scales = "".join(
+                    f"[{i}:v:0]scale=w=320:h=-2:force_original_aspect_ratio=decrease[v{i}];"
+                    for i in range(total_frames)
+                )
+                concat_in = "".join(f"[v{i}]" for i in range(total_frames))
+                fc = f"{scales}{concat_in}concat=n={total_frames}:v=1:a=0,tile={c}x{r}:padding=4:margin=4[out]"
+                cmd.extend(["-filter_complex", fc, "-map", "[out]", "-an", "-sn", "-frames:v", "1", str(temporary)])
+            else:
+                cmd = [
+                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    "-protocol_whitelist", "file", "-f", fmt, "-threads", "1",
+                    "-i", str(source), "-map", "0:v:0", "-an", "-sn",
+                    "-vf", vf, "-frames:v", "1", str(temporary),
+                ]
+            proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45)
+            if proc.returncode != 0 or not temporary.is_file() or not temporary.stat().st_size:
+                raise ThumbnailUnavailable("Could not generate contact sheet")
+            temporary.replace(target)
+            temporary = None
+            return target
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ThumbnailUnavailable("Contact sheet generation unavailable") from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

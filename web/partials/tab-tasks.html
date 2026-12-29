@@ -59,9 +59,9 @@
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
           <button class="ghost mini" id="btnExportTasksCsv" onclick="exportTasksCsv()">导出 CSV</button>
           <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
-          <button type="button" class="ghost mini" onclick="retryFailedTasks()">重试失败任务</button>
-          <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
-          <button class="danger mini" onclick="clearTasks()">清理已结束记录</button>
+          <button type="button" class="ghost mini admin-only" onclick="retryFailedTasks()">重试失败任务</button>
+          <button class="ghost mini admin-only" onclick="clearFailedTasks()">清理失败记录</button>
+          <button class="danger mini admin-only" onclick="clearTasks()">清理已结束记录</button>
         </div>
       </div>
       <div class="hint">生视频是异步任务，状态会从 queued → processing → succeeded / failed。</div>

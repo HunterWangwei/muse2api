@@ -817,6 +817,9 @@ class Store:
                     is_hi_timeout = ("等待生成超时" in err_txt and len(merged) >= self.VIDEO_TIMEOUT_HIGH_USAGE)
                     if is_weekly and now - fts <= self.VIDEO_WEEKLY_COOLDOWN_SEC and fts > cleared_at:
                         until = fts + self.VIDEO_WEEKLY_COOLDOWN_SEC
+                        reset_ts = self._weekly_reset_ts(a)
+                        if reset_ts and reset_ts > now:
+                            until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN, min(reset_ts, until))
                         if until > now and cur_until < until - 60:
                             a["video_cooldown_until"] = int(until)
                             a["video_cooldown_reason"] = err_txt[:200]
@@ -850,6 +853,9 @@ class Store:
                     newest_ok = max(merged) if merged else 0
                     if newest_ok <= checked_at:
                         until = checked_at + self.VIDEO_WEEKLY_COOLDOWN_SEC
+                        reset_ts = self._weekly_reset_ts(a)
+                        if reset_ts and reset_ts > now:
+                            until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN, min(reset_ts, until))
                         if until > now and cur_until < until - 60:
                             a["video_cooldown_until"] = int(until)
                             a["video_quota_streak"] = max(1, int(a.get("video_quota_streak") or 0))
@@ -1556,6 +1562,18 @@ class Store:
         with _LOCK:
             return [self.public_proxy_item(p) for p in self.proxies]
 
+    def list_raw_proxies(self) -> list[dict]:
+        """Thread-safe snapshot of proxy pool entries including raw proxy config."""
+        with _LOCK:
+            return [
+                {
+                    **p,
+                    "proxy": dict(p.get("proxy") or {}) if isinstance(p.get("proxy"), dict) else {},
+                    "status": dict(p.get("status") or {}) if isinstance(p.get("status"), dict) else {},
+                }
+                for p in self.proxies
+            ]
+
     def get_proxy(self, pid: str) -> dict | None:
         with _LOCK:
             for p in self.proxies:
@@ -1587,14 +1605,27 @@ class Store:
             for p in self.proxies:
                 if p.get("id") != pid:
                     continue
+                prev_enabled = bool(p.get("enabled", True))
+                proxy_changed = False
                 if "name" in kw and kw["name"] is not None:
                     p["name"] = str(kw["name"]).strip()[:80] or p.get("name", pid)
                 if "proxy" in kw and kw["proxy"] is not None:
-                    p["proxy"] = dict(kw["proxy"])
+                    new_px = dict(kw["proxy"])
+                    if new_px != (p.get("proxy") or {}):
+                        proxy_changed = True
+                    p["proxy"] = new_px
                 if "tags" in kw and kw["tags"] is not None:
                     p["tags"] = normalize_groups(kw["tags"])
                 if "enabled" in kw and kw["enabled"] is not None:
                     p["enabled"] = bool(kw["enabled"])
+                if proxy_changed:
+                    p["status"] = {}
+                elif kw.get("enabled") is True and not prev_enabled:
+                    st = dict(p.get("status") or {}) if isinstance(p.get("status"), dict) else {}
+                    st["fail_streak"] = 0
+                    st.pop("auto_disabled", None)
+                    st["ok"] = None
+                    p["status"] = st
                 p["updated_at"] = int(time.time())
                 _write(self._proxies_file, self.proxies)
                 return self.public_proxy_item(p)
@@ -1602,10 +1633,22 @@ class Store:
 
     def update_proxy_test(self, pid: str, result: dict) -> dict | None:
         with _LOCK:
+            mt = self.get_maintenance()
+            threshold = int(mt.get("proxy_auto_disable_threshold") or 0)
             for p in self.proxies:
                 if p.get("id") != pid:
                     continue
-                p["status"] = dict(result or {})
+                res = dict(result or {})
+                if res.get("ok") is True:
+                    res["fail_streak"] = 0
+                elif res.get("ok") is False:
+                    prev_streak = int((p.get("status") or {}).get("fail_streak") or 0)
+                    streak = prev_streak + 1
+                    res["fail_streak"] = streak
+                    if threshold > 0 and streak >= threshold and p.get("enabled", True):
+                        p["enabled"] = False
+                        res["auto_disabled"] = True
+                p["status"] = res
                 p["updated_at"] = int(time.time())
                 _write(self._proxies_file, self.proxies)
                 return self.public_proxy_item(p)
@@ -1841,6 +1884,7 @@ class Store:
             "daily_digest_hour": 9,
             "daily_quota_refresh": False,
             "auto_disable_expired": False,
+            "proxy_auto_disable_threshold": 0,
             "chat_cache_ttl": 0,
             "last_digest_date": "",
             "last_quota_refresh_date": "",
@@ -1854,6 +1898,10 @@ class Store:
                 merged["chat_cache_ttl"] = max(0, min(86400, int(merged.get("chat_cache_ttl") or 0)))
             except (TypeError, ValueError):
                 merged["chat_cache_ttl"] = 0
+            try:
+                merged["proxy_auto_disable_threshold"] = max(0, min(100, int(merged.get("proxy_auto_disable_threshold") or 0)))
+            except (TypeError, ValueError):
+                merged["proxy_auto_disable_threshold"] = 0
             merged["auto_disable_expired"] = bool(merged.get("auto_disable_expired", False))
             cw = dict(defaults["credit_weights"])
             if isinstance(merged.get("credit_weights"), dict):
@@ -1885,6 +1933,11 @@ class Store:
                 cur["daily_quota_refresh"] = bool(cfg_dict["daily_quota_refresh"])
             if "auto_disable_expired" in cfg_dict:
                 cur["auto_disable_expired"] = bool(cfg_dict["auto_disable_expired"])
+            if "proxy_auto_disable_threshold" in cfg_dict:
+                try:
+                    cur["proxy_auto_disable_threshold"] = max(0, min(100, int(cfg_dict["proxy_auto_disable_threshold"])))
+                except (TypeError, ValueError):
+                    pass
             if "chat_cache_ttl" in cfg_dict:
                 try:
                     cur["chat_cache_ttl"] = max(0, min(86400, int(cfg_dict["chat_cache_ttl"])))
@@ -2276,6 +2329,8 @@ class Store:
                 s3_in.pop("has_secret_key", None)
                 if mode == "merge" and not s3_in.get("secret_key") and self.s3.get("secret_key"):
                     s3_in["secret_key"] = self.s3["secret_key"]
+                elif mode == "replace" and not str(s3_in.get("secret_key") or "").strip():
+                    s3_in["clear_secret"] = True
                 self.save_s3(s3_in)
                 counts["s3"] = 1
 
