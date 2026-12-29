@@ -13,6 +13,14 @@
     --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --purple:#a78bfa;
     --radius:12px; --shadow:0 8px 28px rgba(0,0,0,.26);
   }
+  [data-theme="light"]{
+    color-scheme:light;
+    --bg:#f4f6fb; --bg2:#eef2f8; --panel:#ffffff; --panel2:#f8faff;
+    --line:#d8e0ef; --line2:#c1cde3; --text:#131b2e; --muted:#566580;
+    --accent:#2563eb; --accent2:#1d4ed8; --acc:var(--accent);
+    --ok:#059669; --bad:#dc2626; --warn:#b45309; --purple:#7c3aed;
+    --shadow:0 8px 24px rgba(15,23,42,.08);
+  }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
   *::-webkit-scrollbar-track{background:transparent}
@@ -658,6 +666,9 @@
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
+      <a href="/portal" target="_blank" rel="noopener noreferrer" class="pill" style="text-decoration:none;color:var(--text)" title="子密钥自助查询门户">门户</a>
+      <button type="button" class="ghost mini" id="cmdPaletteBtn" onclick="openCmdPalette()" title="快捷键 Ctrl+K">⌘K</button>
+      <button type="button" class="ghost mini" id="themeToggleBtn" onclick="toggleTheme()" title="切换亮色/暗色主题">🌙</button>
     </div>
   </div>
 </header>
@@ -1382,11 +1393,13 @@
       <div id="imgBatchWrap" style="display:none;margin-top:8px">
         <textarea id="imgBatchPrompts" rows="4" placeholder="每行一条提示词（最多 4 条同时提交）：&#10;一只戴宇航头盔的柴犬&#10;极简北欧风咖啡品牌海报"></textarea>
       </div>
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',0)">赛博柴犬</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',1)">极简海报</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',2)">国风山水</button>
+        <button type="button" class="ghost mini" id="btnEnhanceImg" onclick="enhancePlayPrompt('image')">✨ AI 润色</button>
       </div>
+      <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="imgRefs">参考图（可选，最多 10 张，支持图生图/编辑）</label>
         <input type="file" id="imgRefs" accept="image/*" multiple onchange="onPlayRefChange('imgRefs','imgRefsInfo')" style="font-size:12px;max-width:240px">
@@ -1412,10 +1425,11 @@
         <div style="max-width:150px"><label for="vidMode">视频模式</label>
           <select id="vidMode"><option value="">文/图生视频（默认）</option><option value="edit">编辑参考视频 (edit)</option><option value="extend">续拍参考视频 (extend)</option></select></div>
       </div>
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',0)">草地小猫</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',1)">海边日落</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',2)">赛博街景</button>
+        <button type="button" class="ghost mini" id="btnEnhanceVid" onclick="enhancePlayPrompt('video')">✨ AI 润色</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考素材（可选，图片/视频/音频，最多 10 个）</label>
@@ -1764,6 +1778,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_completed" checked> 任务完成</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_expiring"> 账号临期预警</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
@@ -1821,6 +1836,11 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+            <div><label for="mtWtChat">对话积分权重</label><input id="mtWtChat" type="number" min="0" max="10000" value="1"></div>
+            <div><label for="mtWtImage">生图积分权重</label><input id="mtWtImage" type="number" min="0" max="10000" value="5"></div>
+            <div><label for="mtWtVideo">视频积分权重</label><input id="mtWtVideo" type="number" min="0" max="10000" value="20"></div>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
@@ -1846,6 +1866,69 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <label class="btnlike ghostlike" style="cursor:pointer;padding:6px 12px;font-size:12px;margin:0">选择文件恢复<input type="file" id="bkFileInput" accept="application/json,.json" style="display:none" onchange="importBackupFile(this)"></label>
           </div>
         </div>
+      </div>
+
+      <div class="card" id="s3Panel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">对象存储（S3 / Cloudflare R2 / MinIO）</h3></div>
+          <div class="card-bar-right"><label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="s3Enabled"> 启用自动同步</label></div>
+        </div>
+        <div class="hint">生图/生视频后自动使用 SigV4 上传至对象存储并返回加速外链（无限画布跨区加载更快，可选上传后删除本地原件省磁盘）。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+          <div><label for="s3Endpoint">Endpoint URL（R2/MinIO 必填）</label><input id="s3Endpoint" type="url" placeholder="https://xxx.r2.cloudflarestorage.com"></div>
+          <div><label for="s3Region">Region</label><input id="s3Region" type="text" value="auto"></div>
+          <div><label for="s3Bucket">Bucket</label><input id="s3Bucket" type="text" placeholder="my-muse-media"></div>
+          <div><label for="s3Prefix">路径前缀</label><input id="s3Prefix" type="text" value="muse2api/"></div>
+          <div><label for="s3AccessKey">Access Key</label><input id="s3AccessKey" type="text" autocomplete="off"></div>
+          <div><label for="s3SecretKey">Secret Key（留空保留）</label><input id="s3SecretKey" type="password" autocomplete="new-password"></div>
+          <div><label for="s3PublicBase">公开 CDN URL 前缀</label><input id="s3PublicBase" type="url" placeholder="https://cdn.example.com"></div>
+        </div>
+        <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="s3DeleteLocal"> 上传成功后删除本地原件</label>
+          <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
+          <button type="button" onclick="saveS3Config()">保存对象存储设置</button>
+          <button type="button" class="ghost mini" onclick="testS3Config()">测试写入</button>
+        </div>
+      </div>
+
+      <div class="card" id="nodesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
+          <div class="card-bar-right"><button type="button" class="ghost mini" onclick="loadNodes()">刷新</button></div>
+        </div>
+        <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
+        <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">
+          <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
+          <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
+          <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
+          <div><label for="ndWeight">权重</label><input id="ndWeight" type="number" min="1" max="100" value="1"></div>
+          <div><button type="button" onclick="addNode()">添加节点</button></div>
+        </div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="nodesBody"><tr><td colspan="5" class="empty">暂无远端节点</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="reqInspectorPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">API 请求链路追踪（Request Inspector） <span class="tag" id="reqCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="reqStatusFilter" onchange="loadRequests()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部状态码</option>
+              <option value="2xx">2xx 成功</option>
+              <option value="4xx">4xx 客户端错误</option>
+              <option value="5xx">5xx 服务端错误</option>
+            </select>
+            <input type="search" id="reqSearch" placeholder="搜索路径 / IP…" oninput="loadRequests()" style="width:150px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="loadRequests()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">仅内存保留最近 100 条 <code>/v1/*</code> 接口调用（脱敏密钥前缀与耗时），便于排查无限画布或第三方客户端接入问题。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th></tr></thead>
+          <tbody id="reqBody"><tr><td colspan="7" class="empty">暂无请求记录</td></tr></tbody>
+        </table></div>
       </div>
 
       <div class="card" id="auditLogPanel" style="grid-column:1 / -1">
@@ -1977,6 +2060,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
       <div><label for="akTotal">总量上限（0=不限）</label><input id="akTotal" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akMaxConc">并发上限（0=不限）</label><input id="akMaxConc" type="number" min="0" max="1000" value="0"></div>
     </div>
+    <div style="margin-bottom:8px">
+      <label for="akCreditLimit">积分上限（0=不限，按权重扣减）</label>
+      <input id="akCreditLimit" type="number" min="0" max="100000000" value="0">
+    </div>
     <label>允许端点类型（不勾选 = 全部端点）</label>
     <div id="akEndpointsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px">
       <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="chat"><span>chat (对话)</span></label>
@@ -2004,6 +2091,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
     <button type="button" class="seg-btn" data-snip="node" onclick="selectSnippetTab('node')">OpenAI Node</button>
     <button type="button" class="seg-btn" data-snip="claude" onclick="selectSnippetTab('claude')">Claude Code</button>
     <button type="button" class="seg-btn" data-snip="lobechat" onclick="selectSnippetTab('lobechat')">LobeChat / New-API</button>
+    <button type="button" class="seg-btn" data-snip="mcp" onclick="selectSnippetTab('mcp')">MCP (Cursor / Claude)</button>
     <button type="button" class="seg-btn" data-snip="curl" onclick="selectSnippetTab('curl')">cURL &amp; 用量查询</button>
   </div>
   <div id="snippetNote" class="hint" style="margin:0 0 8px"></div>
@@ -2032,6 +2120,42 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
       <button type="submit" id="apSubmitBtn">开始分配</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="accHealthDialog" class="proxy-dialog" aria-labelledby="accHealthTitle">
+  <form id="accHealthForm" onsubmit="event.preventDefault();saveAccRouting()">
+    <h2 id="accHealthTitle">账号健康详情与路由权重</h2>
+    <input type="hidden" id="ahAccountId">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label for="ahPriority">调度优先级（-10 至 100，越大越优先）</label>
+        <input id="ahPriority" type="number" min="-10" max="100" value="0">
+      </div>
+      <div>
+        <label>偏好任务类型（不勾 = 全部类型）</label>
+        <div id="ahKindsBox" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="chat">chat</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="image">image</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="video">video</label>
+        </div>
+      </div>
+    </div>
+    <label>最近 10 次调用明细</label>
+    <div id="ahEventsList" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;background:var(--bg2);margin-bottom:10px"></div>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="$('accHealthDialog').close()">关闭</button>
+      <button type="submit">保存路由设置</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cmdPaletteDialog" class="proxy-dialog" aria-labelledby="cmdPaletteTitle" style="max-width:520px;width:90vw">
+  <h2 id="cmdPaletteTitle" style="margin-top:0">快捷命令面板 (Ctrl+K)</h2>
+  <input id="cmdPaletteInput" type="search" placeholder="输入页面或操作关键字…" oninput="renderCmdPalette()" autocomplete="off" style="margin-bottom:10px">
+  <div id="cmdPaletteList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto"></div>
+  <div class="proxy-actions" style="margin-top:10px">
+    <button type="button" class="ghost" onclick="$('cmdPaletteDialog').close()">关闭</button>
+  </div>
 </dialog>
 
 <script>
@@ -2184,6 +2308,36 @@ const I18N_EN = {
   "并发上限（0=不限）": "Max concurrency (0=unlimited)",
   "允许端点类型（不勾选 = 全部端点）": "Allowed endpoints (unchecked = all)",
   "IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）": "IP allowlist (optional, comma-separated IP/CIDR)",
+  "门户": "Portal",
+  "积分上限（0=不限，按权重扣减）": "Credit limit (0=unlimited)",
+  "账号健康详情与路由权重": "Account Health & Routing Priority",
+  "调度优先级（-10 至 100，越大越优先）": "Priority (-10 to 100, higher first)",
+  "偏好任务类型（不勾 = 全部类型）": "Preferred task types (unchecked = all)",
+  "最近 10 次调用明细": "Recent 10 calls",
+  "保存路由设置": "Save routing",
+  "快捷命令面板 (Ctrl+K)": "Command Palette (Ctrl+K)",
+  "账号临期预警": "Account expiring soon",
+  "对话积分权重": "Chat credit cost",
+  "生图积分权重": "Image credit cost",
+  "视频积分权重": "Video credit cost",
+  "对象存储（S3 / Cloudflare R2 / MinIO）": "Object Storage (S3 / R2 / MinIO)",
+  "启用自动同步": "Auto-sync uploads",
+  "上传成功后删除本地原件": "Delete local file after upload",
+  "保存对象存储设置": "Save S3 config",
+  "测试写入": "Test write",
+  "多节点集群联邦": "Multi-Node Federation",
+  "添加节点": "Add node",
+  "API 请求链路追踪（Request Inspector）": "API Request Inspector",
+  "全部状态码": "All statuses",
+  "2xx 成功": "2xx OK",
+  "4xx 客户端错误": "4xx Client error",
+  "5xx 服务端错误": "5xx Server error",
+  "重试": "Retry",
+  "重试任务": "Retry task",
+  "作参考图": "Use as ref",
+  "截首帧": "First frame",
+  "截尾帧": "Last frame",
+  "✨ AI 润色": "✨ Enhance",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -3088,7 +3242,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); }
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
     if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
@@ -3262,6 +3416,7 @@ function renderApiKeys(){
     if (k.daily_limit > 0) limits.push(`今日 ${k.daily_count || 0}/${k.daily_limit}`);
     if (k.monthly_limit > 0) limits.push(`本月 ${k.monthly_count || 0}/${k.monthly_limit}`);
     if (k.total_limit > 0) limits.push(`总量 ${k.use_count || 0}/${k.total_limit}`);
+    if (k.credit_limit > 0) limits.push(`积分 ${k.credits_used || 0}/${k.credit_limit}`);
     if (k.allowed_endpoints && k.allowed_endpoints.length) limits.push(`端点:${k.allowed_endpoints.join('/')}`);
     if (k.allowed_ips && k.allowed_ips.length) limits.push(`IP:${k.allowed_ips.length}条`);
     if (k.expires_at) {
@@ -3281,7 +3436,7 @@ function renderApiKeys(){
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
-        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
+        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.credit_limit > 0 || k.credits_used > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
         <button type="button" class="danger mini" data-ak-act="del" data-ak-id="${safeId}">删除</button>
       </td>
@@ -3334,6 +3489,7 @@ function openApiKeyDialog(kid){
   if ($('akDaily')) $('akDaily').value = item ? String(item.daily_limit || 0) : '0';
   if ($('akMonthly')) $('akMonthly').value = item ? String(item.monthly_limit || 0) : '0';
   if ($('akTotal')) $('akTotal').value = item ? String(item.total_limit || 0) : '0';
+  if ($('akCreditLimit')) $('akCreditLimit').value = item ? String(item.credit_limit || 0) : '0';
   if ($('akMaxConc')) $('akMaxConc').value = item ? String(item.max_concurrency || 0) : '0';
   if ($('akAllowedIps')) $('akAllowedIps').value = (item && Array.isArray(item.allowed_ips)) ? item.allowed_ips.join(', ') : '';
   const selEps = new Set((item && item.allowed_endpoints) || []);
@@ -3416,6 +3572,7 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
     daily_limit: Number($('akDaily')?.value || 0) || 0,
     monthly_limit: Number($('akMonthly')?.value || 0) || 0,
     total_limit: Number($('akTotal')?.value || 0) || 0,
+    credit_limit: Number($('akCreditLimit')?.value || 0) || 0,
     max_concurrency: Number($('akMaxConc')?.value || 0) || 0,
     allowed_endpoints: Array.from(document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]:checked')).map(x => x.value),
     allowed_ips: ($('akAllowedIps')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean),
@@ -3491,16 +3648,17 @@ async function rotateApiKey(kid){
 async function resetApiKeyUsage(kid){
   const hit = _apiKeys.find(x => x.id === kid);
   const hasMonthly = !!(hit && (hit.monthly_limit > 0 || hit.monthly_count > 0));
-  const msg = hasMonthly
-    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日、本月配额与限流计数？`
+  const hasCredits = !!(hit && (hit.credit_limit > 0 || hit.credits_used > 0));
+  const msg = (hasMonthly || hasCredits)
+    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日/本月/积分/限流计数？`
     : `确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`;
   if (!confirm(msg)) return;
   try{
     await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {
       method:'POST',
-      body: JSON.stringify({reset_monthly: hasMonthly}),
+      body: JSON.stringify({reset_monthly: hasMonthly, reset_credits: hasCredits}),
     });
-    toast(hasMonthly ? '已重置今日/本月配额与 RPM 计数' : '已重置今日配额与 RPM 计数', 'ok');
+    toast('已重置配额与限流计数', 'ok');
     loadApiKeys();
   }catch(e){ toast('重置失败：' + e.message, 'bad'); }
 }
@@ -3641,6 +3799,18 @@ export ANTHROPIC_MODEL="muse-spark"
 $env:ANTHROPIC_BASE_URL="${root}"
 $env:ANTHROPIC_AUTH_TOKEN="${key}"
 $env:ANTHROPIC_MODEL="muse-spark"`;
+  } else if (tab === 'mcp') {
+    noteEl.textContent = '原生 MCP Server（Streamable HTTP JSON-RPC 2.0）：可直接接入 Cursor、Claude Desktop 或 Antigravity。';
+    codeEl.textContent = JSON.stringify({
+      mcpServers: {
+        muse2api: {
+          url: `${root}/mcp`,
+          headers: {
+            Authorization: `Bearer ${key}`
+          }
+        }
+      }
+    }, null, 2);
   } else if (tab === 'lobechat') {
     noteEl.textContent = '通用第三方平台（LobeChat / New-API / One-API / Cherry Studio）。';
     codeEl.textContent = `渠道类型: OpenAI 兼容
@@ -3662,6 +3832,64 @@ curl -X POST "${base}/videos" \\
   -d '{"model":"muse-video-2.0","prompt":"海边日落，镜头缓慢推进","duration":6,"size":"16:9"}'`;
   }
 }
+
+/* ================= 主题切换 & Ctrl+K 快捷命令面板 ================= */
+function initTheme(){
+  const saved = _lsGet('muse2api_theme') || 'dark';
+  document.documentElement.dataset.theme = saved === 'light' ? 'light' : 'dark';
+  if ($('themeToggleBtn')) $('themeToggleBtn').textContent = saved === 'light' ? '☀️' : '🌙';
+}
+function toggleTheme(){
+  const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  _lsSet('muse2api_theme', next);
+  if ($('themeToggleBtn')) $('themeToggleBtn').textContent = next === 'light' ? '☀️' : '🌙';
+}
+initTheme();
+
+const _CMD_ITEMS = [
+  {label: '跳转到：账号池', key: 'pool', run: () => goTab('pool')},
+  {label: '跳转到：获取 Cookie', key: 'cookie', run: () => goTab('cookie')},
+  {label: '跳转到：任务记录', key: 'tasks', run: () => goTab('tasks')},
+  {label: '跳转到：媒体库', key: 'media', run: () => goTab('media')},
+  {label: '跳转到：接口测试', key: 'play', run: () => goTab('play')},
+  {label: '跳转到：接入文档', key: 'docs', run: () => goTab('docs')},
+  {label: '跳转到：系统设置', key: 'settings', run: () => goTab('settings')},
+  {label: '打开：客户端配置（无限画布 / MCP）', key: 'canvas mcp config', run: () => openClientSnippets(realKey, '主密钥')},
+  {label: '打开：子密钥自助门户 (/portal)', key: 'portal usage', run: () => window.open('/portal', '_blank', 'noopener')},
+  {label: '操作：切换亮色 / 暗色主题', key: 'theme dark light', run: () => toggleTheme()},
+  {label: '操作：立即刷新全部数据', key: 'refresh reload', run: () => refreshAll()},
+];
+function openCmdPalette(){
+  const dlg = $('cmdPaletteDialog');
+  if (!dlg) return;
+  if ($('cmdPaletteInput')) $('cmdPaletteInput').value = '';
+  renderCmdPalette();
+  if (!dlg.open) dlg.showModal();
+  $('cmdPaletteInput')?.focus();
+}
+function renderCmdPalette(){
+  const listEl = $('cmdPaletteList');
+  if (!listEl) return;
+  const q = ($('cmdPaletteInput')?.value || '').trim().toLowerCase();
+  const hits = _CMD_ITEMS.filter(it => !q || it.label.toLowerCase().includes(q) || it.key.includes(q));
+  listEl.innerHTML = hits.length
+    ? hits.map((it, idx) => `<button type="button" class="ghost" style="text-align:left;justify-content:flex-start" onclick="runCmdItem(${_CMD_ITEMS.indexOf(it)})">${esc(it.label)}</button>`).join('')
+    : '<span style="color:var(--muted);font-size:12px">无匹配命令</span>';
+}
+function runCmdItem(idx){
+  const dlg = $('cmdPaletteDialog');
+  if (dlg?.open) dlg.close();
+  const it = _CMD_ITEMS[idx];
+  if (it) it.run();
+}
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openCmdPalette();
+  }
+});
 
 /* ================= 额度显示 ================= */
 function fmtCooldownLeft(sec){
@@ -4140,7 +4368,9 @@ function renderPool(){
     const hScore = (a.health_score != null) ? Number(a.health_score) : 100;
     const hCls = hScore >= 80 ? 'color:var(--ok)' : hScore >= 50 ? 'color:var(--warn)' : 'color:var(--bad)';
     const latStr = (a.avg_latency_ms > 0) ? ` · ${(a.avg_latency_ms / 1000).toFixed(1)}s` : '';
-    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;${hCls}" title="近10次调用健康分">健康分 ${hScore}${latStr}</div>`;
+    const prioStr = (a.priority && Number(a.priority) !== 0) ? ` · P${Number(a.priority)}` : '';
+    const prefStr = (Array.isArray(a.preferred_kinds) && a.preferred_kinds.length) ? ` [${a.preferred_kinds.join('/')}]` : '';
+    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" onclick="openAccHealth('${safeId}')">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
     const grpBadges = (Array.isArray(a.groups) && a.groups.length)
       ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
@@ -4432,6 +4662,46 @@ async function submitAssignProxy(){
   finally{ if (btn) btn.disabled = false; }
 }
 
+/* ================= 账号健康明细与路由权重 ================= */
+function openAccHealth(encId){
+  const aid = decodeURIComponent(encId || '');
+  const acc = accounts.find(a => a.id === aid);
+  const dlg = $('accHealthDialog');
+  if (!acc || !dlg) return;
+  if ($('accHealthTitle')) $('accHealthTitle').textContent = `健康明细 · ${acc.label}`;
+  if ($('ahAccountId')) $('ahAccountId').value = aid;
+  if ($('ahPriority')) $('ahPriority').value = String(acc.priority || 0);
+  const pref = new Set(Array.isArray(acc.preferred_kinds) ? acc.preferred_kinds : []);
+  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); });
+  const evBox = $('ahEventsList');
+  if (evBox) {
+    const evs = Array.isArray(acc.health_events) ? acc.health_events.slice().reverse() : [];
+    evBox.innerHTML = evs.length
+      ? evs.map(ev => `<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)">` +
+          `<span class="badge ${ev.ok ? 'ok' : 'bad'}">${ev.ok ? '成功' : '失败'}</span>` +
+          `<span class="mono" style="color:var(--muted)">${fmtTime(ev.ts)}</span>` +
+          `<span class="mono">${ev.latency_ms ? (ev.latency_ms / 1000).toFixed(1) + 's' : '—'}</span>` +
+          `<span class="ellip" style="flex:1">${esc(ev.reason || '')}</span></div>`).join('')
+      : '<span style="color:var(--muted)">暂无近期调用明细</span>';
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function saveAccRouting(){
+  const aid = $('ahAccountId')?.value || '';
+  if (!aid) return;
+  const payload = {
+    priority: Number($('ahPriority')?.value || 0),
+    preferred_kinds: Array.from(document.querySelectorAll('#ahKindsBox input[name="ahKind"]:checked')).map(cb => cb.value),
+  };
+  try{
+    await api('/admin/accounts/' + encodeURIComponent(aid), {method:'PATCH', body: JSON.stringify(payload)});
+    toast('账号路由权重已更新', 'ok');
+    $('accHealthDialog').close();
+    loadPool();
+  }catch(e){ toast('保存失败：' + e.message, 'bad'); }
+}
+
 /* ================= 任务记录 ================= */
 let allTasks = [];
 let taskPage = 1;
@@ -4573,6 +4843,7 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
+        ${(norm === 'failed' || norm === 'cancelled') ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
         ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
       </td>
     </tr>`;
@@ -4651,6 +4922,13 @@ $('taskBody')?.addEventListener('click', (e) => {
     }
     return;
   }
+  const retryBtn = e.target.closest('button[data-retry-task]');
+  if (retryBtn) {
+    let tid = retryBtn.dataset.retryTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    retryTask(tid);
+    return;
+  }
   const cancelBtn = e.target.closest('button[data-cancel-task]');
   if (cancelBtn) {
     let tid = cancelBtn.dataset.cancelTask;
@@ -4716,6 +4994,13 @@ async function loadTasks(limit = taskHistoryLimit){
   }finally{
     if (seq === taskLoadSequence) more.disabled = false;
   }
+}
+async function retryTask(id){
+  try{
+    const r = await api('/admin/tasks/' + encodeURIComponent(id) + '/retry', {method:'POST'});
+    toast(`已重新提交新任务：${r.new_task_id || ''}`, 'ok');
+    loadTasks();
+  }catch(e){ toast('重试失败：' + e.message, 'bad'); }
 }
 async function cancelTask(id){
   if (!confirm(LANG === 'en' ? `Cancel active task ${id}?` : `确定取消正在排队/处理中的任务 ${id}？`)) return;
@@ -4820,6 +5105,21 @@ function openMediaPreview(name){
   favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
   favBtn.onclick = () => toggleMediaFavorite(media.name, !media.favorite).then(() => { if (_previewingMediaName === name) openMediaPreview(name); });
   actionsDiv.appendChild(favBtn);
+  const useRefBtn = document.createElement('button');
+  useRefBtn.type = 'button';
+  useRefBtn.className = 'ghost mini';
+  useRefBtn.textContent = '作参考图';
+  useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
+  actionsDiv.appendChild(useRefBtn);
+  if (media.kind === 'video') {
+    const f1 = document.createElement('button');
+    f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
+    f1.onclick = () => extractMediaFrame(media.name, 'first');
+    const f2 = document.createElement('button');
+    f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
+    f2.onclick = () => extractMediaFrame(media.name, 'last');
+    actionsDiv.append(f1, f2);
+  }
   if (media.prompt) {
     const cpBtn = document.createElement('button');
     cpBtn.type = 'button';
@@ -4877,6 +5177,21 @@ function getFilteredMedia(){
   });
 }
 
+async function extractMediaFrame(name, mode){
+  toast(mode === 'first' ? '正在截取首帧…' : '正在截取尾帧…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/frame', {method:'POST', body: JSON.stringify({mode})});
+    toast(`✓ 已生成帧图片：${r.filename}`, 'ok');
+    loadMedia();
+  }catch(e){ toast('抽帧失败：' + e.message, 'bad'); }
+}
+function useMediaAsRef(name, url, kind){
+  if (typeof stagePlayRef === 'function') {
+    stagePlayRef(name, url, kind);
+    goTab('play');
+    toast(`已将 ${name} 带入测试页参考区`, 'ok');
+  }
+}
 async function toggleMediaFavorite(name, fav){
   try{
     await api('/admin/media/favorite', {method:'POST', body: JSON.stringify({name, favorite: !!fav})});
@@ -5297,6 +5612,56 @@ async function _readFilesAsDataUrls(inputId, maxCount = 10){
   return out;
 }
 
+let _stagedPlayRefs = [];
+function stagePlayRef(name, url, kind){
+  _stagedPlayRefs = [{name, url: safeUrl(url), kind: kind || 'image'}];
+  renderStagedPlayRefs();
+}
+function clearStagedPlayRefs(){
+  _stagedPlayRefs = [];
+  renderStagedPlayRefs();
+}
+function renderStagedPlayRefs(){
+  const bar = $('playStagedRefBar');
+  if (!bar) return;
+  if (!_stagedPlayRefs.length){ bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = 'flex';
+  bar.innerHTML = `<span>已从媒体库带入参考素材：</span>` +
+    _stagedPlayRefs.map(r => `<span class="badge info">${esc(r.name)}</span>`).join(' ') +
+    `<button type="button" class="ghost mini" onclick="clearStagedPlayRefs()">移除</button>`;
+}
+async function _readStagedPlayRefs(){
+  const out = [];
+  for (const r of _stagedPlayRefs) {
+    try{
+      const resp = await fetch(r.url);
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      const du = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = reject;
+        fr.readAsDataURL(blob);
+      });
+      if (du) out.push(du);
+    }catch(_){}
+  }
+  return out;
+}
+async function enhancePlayPrompt(kind){
+  const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
+  const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
+  if (!el) return;
+  const orig = el.value.trim();
+  if (!orig) return toast('请先输入简短提示词', 'warn');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await _playApi('/v1/prompts/enhance', {method:'POST', body: JSON.stringify({prompt: orig, kind})});
+    if (r.enhanced) { el.value = r.enhanced; toast('✨ 已润色提示词', 'ok'); }
+  }catch(e){ toast('润色失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
+}
+
 function toggleImgBatchMode(){
   const on = !!$('imgBatchMode')?.checked;
   if ($('imgBatchWrap')) $('imgBatchWrap').style.display = on ? '' : 'none';
@@ -5348,7 +5713,7 @@ async function runImage(){
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+    const refImgs = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
@@ -5398,7 +5763,7 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const refAll = await _readFilesAsDataUrls('vidRefs', 10);
+    const refAll = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('vidRefs', 10))].slice(0, 10);
     const refImgs = [], refVids = [], refAuds = [];
     for (const u of refAll) {
       if (u.startsWith('data:video/')) refVids.push(u);
@@ -6001,6 +6366,10 @@ async function loadMaintenance(){
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
     if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
+    const cw = d.credit_weights || {};
+    if ($('mtWtChat')) $('mtWtChat').value = String(cw.chat ?? 1);
+    if ($('mtWtImage')) $('mtWtImage').value = String(cw.image ?? 5);
+    if ($('mtWtVideo')) $('mtWtVideo').value = String(cw.video ?? 20);
     if ($('mtLastDigest')) $('mtLastDigest').textContent = d.last_digest_date ? `上次日报发送日期：${d.last_digest_date}` : '尚未推送过日报';
   }catch(_){}
 }
@@ -6011,6 +6380,11 @@ async function saveMaintenance(){
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
     daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
+    credit_weights: {
+      chat: Number($('mtWtChat')?.value ?? 1),
+      image: Number($('mtWtImage')?.value ?? 5),
+      video: Number($('mtWtVideo')?.value ?? 20),
+    },
   };
   try{
     await api('/admin/maintenance', {method:'PUT', body: JSON.stringify(payload)});
@@ -6058,7 +6432,129 @@ async function importBackupFile(input){
   finally{ input.value = ''; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadRepoStatus(false); }
+async function loadS3Config(){
+  if (!$('s3Panel')) return;
+  try{
+    const d = await api('/admin/storage/s3');
+    if ($('s3Enabled')) $('s3Enabled').checked = !!d.enabled;
+    if ($('s3Endpoint')) $('s3Endpoint').value = d.endpoint_url || '';
+    if ($('s3Region')) $('s3Region').value = d.region || 'auto';
+    if ($('s3Bucket')) $('s3Bucket').value = d.bucket || '';
+    if ($('s3Prefix')) $('s3Prefix').value = d.prefix || 'muse2api/';
+    if ($('s3AccessKey')) $('s3AccessKey').value = d.access_key || '';
+    if ($('s3SecretKey')) $('s3SecretKey').value = '';
+    if ($('s3PublicBase')) $('s3PublicBase').value = d.public_url_base || '';
+    if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
+    if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
+  }catch(_){}
+}
+async function saveS3Config(){
+  const payload = {
+    enabled: !!$('s3Enabled')?.checked,
+    endpoint_url: ($('s3Endpoint')?.value || '').trim(),
+    region: ($('s3Region')?.value || 'auto').trim(),
+    bucket: ($('s3Bucket')?.value || '').trim(),
+    prefix: ($('s3Prefix')?.value || 'muse2api/').trim(),
+    access_key: ($('s3AccessKey')?.value || '').trim(),
+    public_url_base: ($('s3PublicBase')?.value || '').trim(),
+    delete_local: !!$('s3DeleteLocal')?.checked,
+  };
+  const sk = ($('s3SecretKey')?.value || '').trim();
+  if (sk) payload.secret_key = sk;
+  try{
+    await api('/admin/storage/s3', {method:'PUT', body: JSON.stringify(payload)});
+    toast('对象存储设置已保存', 'ok');
+    loadS3Config();
+  }catch(e){ toast('保存失败：' + e.message, 'bad'); }
+}
+async function testS3Config(){
+  try{
+    const r = await api('/admin/storage/s3/test', {method:'POST'});
+    toast(`✓ S3 写入测试成功`, 'ok');
+  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+}
+
+async function loadNodes(){
+  const body = $('nodesBody');
+  if (!body) return;
+  try{
+    const d = await api('/admin/nodes');
+    const nodes = d.nodes || [];
+    if ($('nodesCount')) $('nodesCount').textContent = nodes.length;
+    if (!nodes.length){
+      body.innerHTML = '<tr><td colspan="5" class="empty">暂无远端节点</td></tr>';
+      return;
+    }
+    body.innerHTML = nodes.map(n => {
+      const sid = esc(encodeURIComponent(String(n.id)));
+      const st = n.status || {};
+      const badge = !st.checked_at ? '<span class="badge mute">未测试</span>'
+        : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
+        : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
+      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
+        `<td><button type="button" class="ghost mini" onclick="testNode('${sid}')">测试</button> <button type="button" class="danger mini" onclick="delNode('${sid}')">删除</button></td></tr>`;
+    }).join('');
+  }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+}
+async function addNode(){
+  const payload = {
+    name: ($('ndName')?.value || '').trim(),
+    base_url: ($('ndBase')?.value || '').trim(),
+    api_key: ($('ndKey')?.value || '').trim(),
+    weight: Number($('ndWeight')?.value || 1),
+  };
+  if (!payload.base_url || !payload.api_key) return toast('请填写节点 Base URL 与 API Key', 'warn');
+  try{
+    await api('/admin/nodes', {method:'POST', body: JSON.stringify(payload)});
+    if ($('ndName')) $('ndName').value = '';
+    if ($('ndBase')) $('ndBase').value = '';
+    if ($('ndKey')) $('ndKey').value = '';
+    toast('已添加远端节点', 'ok');
+    loadNodes();
+  }catch(e){ toast('添加失败：' + e.message, 'bad'); }
+}
+async function testNode(encId){
+  try{
+    const r = await api('/admin/nodes/' + encodeURIComponent(decodeURIComponent(encId)) + '/test', {method:'POST'});
+    toast(r.ok ? `✓ 节点在线 (${r.status?.latency_ms || 0}ms)` : `✗ 节点异常：${r.status?.message || ''}`, r.ok ? 'ok' : 'bad');
+    loadNodes();
+  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+}
+async function delNode(encId){
+  if (!confirm('确定删除该远端节点？')) return;
+  try{
+    await api('/admin/nodes/' + encodeURIComponent(decodeURIComponent(encId)), {method:'DELETE'});
+    toast('已删除节点', 'ok');
+    loadNodes();
+  }catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+
+async function loadRequests(){
+  const body = $('reqBody');
+  if (!body) return;
+  try{
+    const st = $('reqStatusFilter')?.value || '';
+    const q = ($('reqSearch')?.value || '').trim();
+    const params = new URLSearchParams({limit: '50'});
+    if (st) params.set('status', st);
+    if (q) params.set('q', q);
+    const d = await api('/admin/requests?' + params.toString());
+    const rows = d.requests || [];
+    if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
+    if (!rows.length){
+      body.innerHTML = '<tr><td colspan="7" class="empty">暂无请求记录</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(r => {
+      const cls = r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : 'ok';
+      return `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.method)}</td><td class="mono">${esc(r.path)}</td>` +
+        `<td><span class="badge ${cls} mono">${r.status}</span></td><td class="mono">${r.latency_ms}ms</td>` +
+        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td></tr>`;
+    }).join('');
+  }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+}
+
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

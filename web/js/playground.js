@@ -149,6 +149,56 @@ async function _readFilesAsDataUrls(inputId, maxCount = 10){
   return out;
 }
 
+let _stagedPlayRefs = [];
+function stagePlayRef(name, url, kind){
+  _stagedPlayRefs = [{name, url: safeUrl(url), kind: kind || 'image'}];
+  renderStagedPlayRefs();
+}
+function clearStagedPlayRefs(){
+  _stagedPlayRefs = [];
+  renderStagedPlayRefs();
+}
+function renderStagedPlayRefs(){
+  const bar = $('playStagedRefBar');
+  if (!bar) return;
+  if (!_stagedPlayRefs.length){ bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = 'flex';
+  bar.innerHTML = `<span>已从媒体库带入参考素材：</span>` +
+    _stagedPlayRefs.map(r => `<span class="badge info">${esc(r.name)}</span>`).join(' ') +
+    `<button type="button" class="ghost mini" onclick="clearStagedPlayRefs()">移除</button>`;
+}
+async function _readStagedPlayRefs(){
+  const out = [];
+  for (const r of _stagedPlayRefs) {
+    try{
+      const resp = await fetch(r.url);
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      const du = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = reject;
+        fr.readAsDataURL(blob);
+      });
+      if (du) out.push(du);
+    }catch(_){}
+  }
+  return out;
+}
+async function enhancePlayPrompt(kind){
+  const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
+  const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
+  if (!el) return;
+  const orig = el.value.trim();
+  if (!orig) return toast('请先输入简短提示词', 'warn');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await _playApi('/v1/prompts/enhance', {method:'POST', body: JSON.stringify({prompt: orig, kind})});
+    if (r.enhanced) { el.value = r.enhanced; toast('✨ 已润色提示词', 'ok'); }
+  }catch(e){ toast('润色失败：' + e.message, 'bad'); }
+  finally{ if (btn) btn.disabled = false; }
+}
+
 function toggleImgBatchMode(){
   const on = !!$('imgBatchMode')?.checked;
   if ($('imgBatchWrap')) $('imgBatchWrap').style.display = on ? '' : 'none';
@@ -200,7 +250,7 @@ async function runImage(){
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+    const refImgs = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
@@ -250,7 +300,7 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const refAll = await _readFilesAsDataUrls('vidRefs', 10);
+    const refAll = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('vidRefs', 10))].slice(0, 10);
     const refImgs = [], refVids = [], refAuds = [];
     for (const u of refAll) {
       if (u.startsWith('data:video/')) refVids.push(u);

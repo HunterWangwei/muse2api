@@ -1,17 +1,17 @@
 {
-  "version": "1.6.41",
+  "version": "1.7.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.6.41 全站体检与安全/可靠性加固：支持反向代理可信 IP 提取（MUSE2API_TRUST_PROXY / MUSE2API_TRUSTED_PROXIES，防 X-Forwarded-For 伪造）；备份导入增加 Webhook SSRF、代理与 IP/端点校验，并禁止脱敏备份使用 replace 覆盖模式防止误清账号与密钥。",
-    "新增任务主动取消能力：管理台新增 POST /admin/tasks/{tid}/cancel 与任务列表「取消」按钮，业务端新增 POST /v1/videos/{tid}/cancel（含子密钥归属校验），排队/生成/并行双路均支持 stop_event 协作终止且不计入失败或熔断。",
-    "媒体元数据持久化与参数容错：同步生图（/v1/images/generations、/v1/images/edits）与异步任务均持久化提示词/模型/耗时至 media_meta.json，取消收藏或清理任务记录后仍完整保留；VideoRequest 的 duration/seconds 支持解析 \"5s\" / \"6.0\" 等字符串。",
-    "体验完善与全量英文 i18n：接入每日定时自动刷新额度开关（daily_quota_refresh）、账号池「熔断中」筛选、一键复制「无限画布 Video 2.0 自定义多素材脚本」、月配额一键重置，并补齐 v1.6.40–v1.6.41 全部新增文案的英文翻译。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
+    "1.7.0 里程碑版本（正式切换 SemVer 语义化版本号，MINOR 升级）：全量上线 13 项新功能，涵盖创作流闭环、智能路由、对象存储、多节点联邦、自助门户、加权积分、MCP Server 与全站体验升级。",
+    "创作闭环与生态：新增基于内置 ffmpeg 的视频首帧/尾帧/指定秒抽帧（POST /admin/media/{name}/frame）与媒体库一键带入测试页作参考图；新增 AI 提示词润色（POST /v1/prompts/enhance 与 enhance_prompt）；新增原生轻量 MCP Server（POST /mcp，支持 muse_chat / muse_generate_image / muse_generate_video / muse_get_video_status）及独立子密钥自助查询门户（GET /portal）。",
+    "架构与计费进阶：新增纯标准库 SigV4 对象存储同步（S3 / Cloudflare R2 / MinIO）；新增多节点集群联邦转发（/admin/nodes）；新增加权积分扣减（credit_weights + credit_limit）；新增单任务回调 callback_url（SSRF 安全校验）；新增失败/取消任务一键重试（POST /admin/tasks/{tid}/retry）。",
+    "运维与体验升级：新增账号临期提前预警 Webhook（account_expiring）；新增账号近 10 次健康明细弹窗、调度优先级 priority 与偏好类型 preferred_kinds；新增 API 请求链路追踪面板（GET /admin/requests，脱敏）；新增亮色/暗色主题切换与 Ctrl+K 全局快捷命令面板。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.6.41 full-site audit & hardening: adds trusted reverse-proxy client IP extraction (MUSE2API_TRUST_PROXY / MUSE2API_TRUSTED_PROXIES) immune to header spoofing; validates Webhook SSRF, proxy configs, and key IPs/endpoints during backup import, and blocks redacted backups from destructive replace mode.",
-    "Active task cancellation: adds POST /admin/tasks/{tid}/cancel (with Cancel button in Tasks UI) and POST /v1/videos/{tid}/cancel (with key-ownership enforcement); propagates stop_event across queued, active, and hedged video workers without triggering failure webhooks or circuit breakers.",
-    "Persistent media metadata & input resilience: persists prompt/model/elapsed into media_meta.json for both sync image endpoints and async tasks so metadata survives unfavoriting and task clearing; coerces string durations such as '5s' or '6.0' on VideoRequest.",
-    "UX polish & full English i18n: wires daily_quota_refresh in the maintenance scheduler, adds a Circuit open filter in Account Pool, adds a ready-to-paste Infinite Canvas Video 2.0 custom script tab in Client Snippets, resets monthly quota alongside daily quota, and adds English translations for all v1.6.40–v1.6.41 UI labels. Extension stays 1.0.4 and userscript 1.1.3."
+    "1.7.0 milestone release (adopting Semantic Versioning MINOR bump): delivers 13 major features across creative workflows, smart routing, object storage, multi-node federation, self-service portal, weighted credits, native MCP server, and admin UX.",
+    "Creative workflows & ecosystem: adds ffmpeg-powered video first/last/timestamp frame extraction (POST /admin/media/{name}/frame) and one-click send-to-Playground reference staging; adds AI Prompt Enhancer (POST /v1/prompts/enhance & enhance_prompt); adds native MCP Server (POST /mcp) and standalone sub-key self-service portal (GET /portal).",
+    "Scaling & billing: adds pure-stdlib SigV4 S3 / Cloudflare R2 / MinIO sync, multi-node federation overflow forwarding (/admin/nodes), weighted credits quota accounting (credit_weights + credit_limit), per-task SSRF-guarded callback_url, and one-click failed/cancelled task retry (POST /admin/tasks/{tid}/retry).",
+    "Observability & UX: adds proactive account_expiring webhook alerts, account health-events drawer with priority/preferred_kinds routing, redacted API Request Inspector (GET /admin/requests), light/dark theme toggle, and Ctrl+K command palette. Extension stays 1.0.4 and userscript 1.1.3."
   ]
 }

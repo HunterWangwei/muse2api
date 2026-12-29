@@ -6,6 +6,14 @@
     --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --purple:#a78bfa;
     --radius:12px; --shadow:0 8px 28px rgba(0,0,0,.26);
   }
+  [data-theme="light"]{
+    color-scheme:light;
+    --bg:#f4f6fb; --bg2:#eef2f8; --panel:#ffffff; --panel2:#f8faff;
+    --line:#d8e0ef; --line2:#c1cde3; --text:#131b2e; --muted:#566580;
+    --accent:#2563eb; --accent2:#1d4ed8; --acc:var(--accent);
+    --ok:#059669; --bad:#dc2626; --warn:#b45309; --purple:#7c3aed;
+    --shadow:0 8px 24px rgba(15,23,42,.08);
+  }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
   *::-webkit-scrollbar-track{background:transparent}

@@ -37,6 +37,9 @@
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
+      <a href="/portal" target="_blank" rel="noopener noreferrer" class="pill" style="text-decoration:none;color:var(--text)" title="子密钥自助查询门户">门户</a>
+      <button type="button" class="ghost mini" id="cmdPaletteBtn" onclick="openCmdPalette()" title="快捷键 Ctrl+K">⌘K</button>
+      <button type="button" class="ghost mini" id="themeToggleBtn" onclick="toggleTheme()" title="切换亮色/暗色主题">🌙</button>
     </div>
   </div>
 </header>
@@ -225,6 +228,10 @@
       <div><label for="akTotal">总量上限（0=不限）</label><input id="akTotal" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akMaxConc">并发上限（0=不限）</label><input id="akMaxConc" type="number" min="0" max="1000" value="0"></div>
     </div>
+    <div style="margin-bottom:8px">
+      <label for="akCreditLimit">积分上限（0=不限，按权重扣减）</label>
+      <input id="akCreditLimit" type="number" min="0" max="100000000" value="0">
+    </div>
     <label>允许端点类型（不勾选 = 全部端点）</label>
     <div id="akEndpointsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px">
       <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="chat"><span>chat (对话)</span></label>
@@ -252,6 +259,7 @@
     <button type="button" class="seg-btn" data-snip="node" onclick="selectSnippetTab('node')">OpenAI Node</button>
     <button type="button" class="seg-btn" data-snip="claude" onclick="selectSnippetTab('claude')">Claude Code</button>
     <button type="button" class="seg-btn" data-snip="lobechat" onclick="selectSnippetTab('lobechat')">LobeChat / New-API</button>
+    <button type="button" class="seg-btn" data-snip="mcp" onclick="selectSnippetTab('mcp')">MCP (Cursor / Claude)</button>
     <button type="button" class="seg-btn" data-snip="curl" onclick="selectSnippetTab('curl')">cURL &amp; 用量查询</button>
   </div>
   <div id="snippetNote" class="hint" style="margin:0 0 8px"></div>
@@ -280,6 +288,42 @@
       <button type="submit" id="apSubmitBtn">开始分配</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="accHealthDialog" class="proxy-dialog" aria-labelledby="accHealthTitle">
+  <form id="accHealthForm" onsubmit="event.preventDefault();saveAccRouting()">
+    <h2 id="accHealthTitle">账号健康详情与路由权重</h2>
+    <input type="hidden" id="ahAccountId">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label for="ahPriority">调度优先级（-10 至 100，越大越优先）</label>
+        <input id="ahPriority" type="number" min="-10" max="100" value="0">
+      </div>
+      <div>
+        <label>偏好任务类型（不勾 = 全部类型）</label>
+        <div id="ahKindsBox" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="chat">chat</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="image">image</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="video">video</label>
+        </div>
+      </div>
+    </div>
+    <label>最近 10 次调用明细</label>
+    <div id="ahEventsList" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;background:var(--bg2);margin-bottom:10px"></div>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="$('accHealthDialog').close()">关闭</button>
+      <button type="submit">保存路由设置</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cmdPaletteDialog" class="proxy-dialog" aria-labelledby="cmdPaletteTitle" style="max-width:520px;width:90vw">
+  <h2 id="cmdPaletteTitle" style="margin-top:0">快捷命令面板 (Ctrl+K)</h2>
+  <input id="cmdPaletteInput" type="search" placeholder="输入页面或操作关键字…" oninput="renderCmdPalette()" autocomplete="off" style="margin-bottom:10px">
+  <div id="cmdPaletteList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto"></div>
+  <div class="proxy-actions" style="margin-top:10px">
+    <button type="button" class="ghost" onclick="$('cmdPaletteDialog').close()">关闭</button>
+  </div>
 </dialog>
 
 <!-- @script js/i18n.js -->

@@ -73,6 +73,21 @@ function openMediaPreview(name){
   favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
   favBtn.onclick = () => toggleMediaFavorite(media.name, !media.favorite).then(() => { if (_previewingMediaName === name) openMediaPreview(name); });
   actionsDiv.appendChild(favBtn);
+  const useRefBtn = document.createElement('button');
+  useRefBtn.type = 'button';
+  useRefBtn.className = 'ghost mini';
+  useRefBtn.textContent = '作参考图';
+  useRefBtn.onclick = () => { closeMediaPreview(); useMediaAsRef(media.name, media.url, media.kind); };
+  actionsDiv.appendChild(useRefBtn);
+  if (media.kind === 'video') {
+    const f1 = document.createElement('button');
+    f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
+    f1.onclick = () => extractMediaFrame(media.name, 'first');
+    const f2 = document.createElement('button');
+    f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
+    f2.onclick = () => extractMediaFrame(media.name, 'last');
+    actionsDiv.append(f1, f2);
+  }
   if (media.prompt) {
     const cpBtn = document.createElement('button');
     cpBtn.type = 'button';
@@ -130,6 +145,21 @@ function getFilteredMedia(){
   });
 }
 
+async function extractMediaFrame(name, mode){
+  toast(mode === 'first' ? '正在截取首帧…' : '正在截取尾帧…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(name) + '/frame', {method:'POST', body: JSON.stringify({mode})});
+    toast(`✓ 已生成帧图片：${r.filename}`, 'ok');
+    loadMedia();
+  }catch(e){ toast('抽帧失败：' + e.message, 'bad'); }
+}
+function useMediaAsRef(name, url, kind){
+  if (typeof stagePlayRef === 'function') {
+    stagePlayRef(name, url, kind);
+    goTab('play');
+    toast(`已将 ${name} 带入测试页参考区`, 'ok');
+  }
+}
 async function toggleMediaFavorite(name, fav){
   try{
     await api('/admin/media/favorite', {method:'POST', body: JSON.stringify({name, favorite: !!fav})});

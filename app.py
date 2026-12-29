@@ -71,7 +71,7 @@ from store import (
 from generation_timing import QueuePolicy, QueueSettings, TaskTiming
 from proxy import normalize_server, request_proxy_context, split_proxy_url
 from thumbnails import (VIDEO_FORMATS, ThumbnailUnavailable, clear_thumbnail,
-                        source_version, video_thumbnail)
+                        extract_video_frame, source_version, video_thumbnail)
 
 import sys
 log = logging.getLogger("muse2api")
@@ -176,9 +176,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.41")
+            return str(json.load(handle).get("version") or "1.7.0")
     except Exception:
-        return "1.6.41"
+        return "1.7.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -204,6 +204,34 @@ app.add_middleware(CORSMiddleware,
                    max_age=600)
 
 
+_REQ_TRACE_LOCK = threading.Lock()
+_REQ_TRACE: deque[dict[str, Any]] = deque(maxlen=100)
+
+
+def _scope_header(scope, name: bytes) -> str:
+    for k, v in (scope.get("headers") or ()):
+        if k.lower() == name:
+            try:
+                return v.decode("latin-1")
+            except Exception:
+                return ""
+    return ""
+
+
+def _record_req_trace(method: str, path: str, status: int, latency_ms: int,
+                      client_ip: str, key_hint: str) -> None:
+    with _REQ_TRACE_LOCK:
+        _REQ_TRACE.append({
+            "ts": int(time.time()),
+            "method": method[:10],
+            "path": path[:160],
+            "status": int(status),
+            "latency_ms": max(0, int(latency_ms)),
+            "client_ip": client_ip[:64],
+            "key_hint": key_hint[:24],
+        })
+
+
 class _SecurityHeadersMiddleware:
     """Pure ASGI middleware adding baseline security headers without BaseHTTPMiddleware overhead."""
     def __init__(self, asgi_app):
@@ -214,9 +242,14 @@ class _SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
+        track = path.startswith("/v1/") and not path.startswith("/v1/media/")
+        t0 = time.monotonic() if track else 0.0
+        status_holder = [200]
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
+                if track:
+                    status_holder[0] = int(message.get("status") or 200)
                 headers = list(message.get("headers") or [])
                 existing = {k.lower() for k, _ in headers}
 
@@ -237,7 +270,23 @@ class _SecurityHeadersMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        finally:
+            if track:
+                raw_auth = _scope_header(scope, b"authorization") or _scope_header(scope, b"x-api-key")
+                tok = raw_auth.split(None, 1)[1].strip() if raw_auth.lower().startswith("bearer ") and " " in raw_auth else raw_auth.strip()
+                hint = (tok[:4] + "••" + tok[-3:]) if len(tok) > 8 else ("key" if tok else "anon")
+                client_tup = scope.get("client")
+                cip = str(client_tup[0]) if client_tup else ""
+                _record_req_trace(
+                    str(scope.get("method") or "GET"),
+                    path,
+                    status_holder[0],
+                    int((time.monotonic() - t0) * 1000),
+                    cip,
+                    hint,
+                )
 
 
 app.add_middleware(_SecurityHeadersMiddleware)
@@ -787,6 +836,26 @@ def _record_usage(kind: str, model: str, principal, account_id: str | None,
         pass
 
 
+def _credit_weights() -> dict[str, int]:
+    mt = store.get_maintenance() if hasattr(store, "get_maintenance") else {}
+    cw = mt.get("credit_weights") if isinstance(mt, dict) else None
+    if isinstance(cw, dict):
+        return {k: max(0, int(cw.get(k, d))) for k, d in (("chat", 1), ("image", 5), ("video", 20))}
+    return {"chat": 1, "image": 5, "video": 20}
+
+
+def _charge_credits(principal, kind: str) -> None:
+    if not isinstance(principal, dict) or principal.get("is_master"):
+        return
+    kid = principal.get("id")
+    if not kid or not hasattr(store, "consume_api_key_credits"):
+        return
+    cost = _credit_weights().get(kind, 1)
+    ok, msg = store.consume_api_key_credits(kid, cost)
+    if not ok:
+        raise HTTPException(429, msg)
+
+
 _AUTH_FAIL_LOCK = threading.Lock()
 _AUTH_FAIL_BUCKETS: dict[str, list[float]] = {}
 _AUDIT_LOCK = threading.Lock()
@@ -1148,6 +1217,8 @@ def _public_apikey(item: dict) -> dict:
         "monthly_limit": int(item.get("monthly_limit") or 0),
         "monthly_count": monthly_count,
         "total_limit": int(item.get("total_limit") or 0),
+        "credit_limit": int(item.get("credit_limit") or 0),
+        "credits_used": int(item.get("credits_used") or 0),
         "max_concurrency": int(item.get("max_concurrency") or 0),
         "expires_at": int(exp_ts) if exp_ts else None,
         "expired": bool(exp_ts and now >= int(exp_ts)),
@@ -1394,6 +1465,8 @@ class ImageRequest(BaseModel):
     audios: list | None = None
     files: list | None = None
     reference_image: str | None = None
+    enhance_prompt: bool = False
+    callback_url: str | None = None
     async_: bool = Field(False, alias="async")
 
 
@@ -1420,6 +1493,8 @@ class VideoRequest(BaseModel):
     image_url: Any = None
     input_reference: Any = None
     reference_image: str | None = None
+    enhance_prompt: bool = False
+    callback_url: str | None = None
 
     @field_validator("duration", "seconds", mode="before")
     @classmethod
@@ -1542,6 +1617,8 @@ class AccountPatch(BaseModel):
     enabled: bool | None = None
     note: str | None = None
     groups: list[str] | None = None
+    priority: int | None = None
+    preferred_kinds: list[str] | None = None
     proxy: AccountProxy | None = None
 
 
@@ -2644,10 +2721,11 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
             "unlimited": True,
             "allowed_models": [m["id"] for m in MODELS],
             "allowed_endpoints": list(_VALID_ENDPOINTS),
+            "credit_weights": _credit_weights(),
             "total_usage": 0,
-            "limits": {"rpm": 0, "daily": 0, "monthly": 0, "total": 0, "max_concurrency": 0},
-            "used": {"daily": 0, "monthly": 0, "total": 0, "in_flight": 0},
-            "remaining": {"daily": None, "monthly": None, "total": None},
+            "limits": {"rpm": 0, "daily": 0, "monthly": 0, "total": 0, "credits": 0, "max_concurrency": 0},
+            "used": {"daily": 0, "monthly": 0, "total": 0, "credits": 0, "in_flight": 0},
+            "remaining": {"daily": None, "monthly": None, "total": None, "credits": None},
             "expires_at": None,
         }
     kid = str(principal.get("id") or "")
@@ -2655,9 +2733,11 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
     daily_used = int(rec.get("daily_count") or 0) if rec.get("daily_date") == today else 0
     monthly_used = int(rec.get("monthly_count") or 0) if rec.get("monthly_ym") == ym else 0
     total_used = int(rec.get("use_count") or 0)
+    credits_used = int(rec.get("credits_used") or 0)
     d_lim = int(rec.get("daily_limit") or 0)
     m_lim = int(rec.get("monthly_limit") or 0)
     t_lim = int(rec.get("total_limit") or 0)
+    cr_lim = int(rec.get("credit_limit") or 0)
     c_lim = int(rec.get("max_concurrency") or 0)
     with _API_KEY_CONC_LOCK:
         in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
@@ -2667,37 +2747,245 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
         "key_type": "subkey",
         "id": kid,
         "name": rec.get("name") or kid,
-        "unlimited": not (d_lim or m_lim or t_lim),
+        "unlimited": not (d_lim or m_lim or t_lim or cr_lim),
         "allowed_models": list(rec.get("allowed_models") or [m["id"] for m in MODELS]),
         "allowed_endpoints": list(rec.get("allowed_endpoints") or list(_VALID_ENDPOINTS)),
         "allowed_groups": list(rec.get("allowed_groups") or []),
         "allowed_ips": list(rec.get("allowed_ips") or []),
+        "credit_weights": _credit_weights(),
         "total_usage": total_used,
         "limits": {
             "rpm": int(rec.get("rpm_limit") or 0),
             "daily": d_lim,
             "monthly": m_lim,
             "total": t_lim,
+            "credits": cr_lim,
             "max_concurrency": c_lim,
         },
         "used": {
             "daily": daily_used,
             "monthly": monthly_used,
             "total": total_used,
+            "credits": credits_used,
             "in_flight": in_flight,
         },
         "remaining": {
             "daily": max(0, d_lim - daily_used) if d_lim > 0 else None,
             "monthly": max(0, m_lim - monthly_used) if m_lim > 0 else None,
             "total": max(0, t_lim - total_used) if t_lim > 0 else None,
+            "credits": max(0, cr_lim - credits_used) if cr_lim > 0 else None,
         },
         "expires_at": rec.get("expires_at"),
     }
 
 
+def _fire_task_callback(url: str | None, payload: dict) -> None:
+    if not url:
+        return
+
+    def _post():
+        import requests
+        try:
+            _validate_webhook_url(url)
+            requests.post(url, json=payload, timeout=10, allow_redirects=False,
+                          headers={"Content-Type": "application/json", "User-Agent": "muse2api-callback"})
+        except Exception as exc:  # noqa: BLE001
+            log.warning("任务回调发送失败: %s", type(exc).__name__)
+
+    threading.Thread(target=_post, daemon=True, name="muse-task-cb").start()
+
+
+def _enhance_prompt_sync(prompt: str, kind: str = "image",
+                         allowed_ids: set[str] | None = None) -> str:
+    base = (prompt or "").strip()
+    if not base:
+        return base
+    kind_zh = "视频（含镜头运动、运镜、光线、节奏与环境音）" if kind == "video" else "图片（含主体细节、构图、光影、质感与风格）"
+    inst = (
+        f"请将下面的简短{kind_zh}创意扩写润色成一段高质量、画面感强、可直接用于生成的提示词。"
+        "保留原意和语言风格，只输出最终润色后的提示词本身，不要任何解释、标题或引号：\n"
+        f"{base}"
+    )
+    try:
+        acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
+        if not acc:
+            return base
+        kw: dict[str, Any] = {"account_id": acc["id"]}
+        if allowed_ids is not None:
+            kw["allowed_ids"] = allowed_ids
+        out = "".join(safe_chat_stream(acc["cookies"], inst, acc.get("cookies_exp"), min(60, CFG.chat_timeout), **kw)).strip()
+        return out[:1500] if out else base
+    except Exception:
+        return base
+
+
+class PromptEnhanceRequest(BaseModel):
+    prompt: str
+    kind: str = "image"
+
+
+@app.post("/v1/prompts/enhance")
+async def enhance_prompt_endpoint(req: PromptEnhanceRequest, principal: dict = Depends(api_auth)):
+    _enforce_endpoint_access(principal, "chat")
+    _charge_credits(principal, "chat")
+    orig = (req.prompt or "").strip()
+    if not orig:
+        raise HTTPException(400, "prompt 不能为空")
+    kind = "video" if (req.kind or "").strip().lower() == "video" else "image"
+    allowed_ids = _principal_allowed_accounts(principal)
+    enhanced = await asyncio.to_thread(_enhance_prompt_sync, orig, kind, allowed_ids)
+    return {"ok": True, "kind": kind, "original": orig, "enhanced": enhanced}
+
+
+def _s3_validate_endpoint(raw_url: str) -> str:
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+    url = str(raw_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(400, "S3 Endpoint 仅支持 http:// 或 https://")
+    if parsed.hostname.lower() in ("169.254.169.254", "metadata.google.internal"):
+        raise HTTPException(400, "禁止访问云元数据地址")
+    try:
+        ip_obj = ipaddress.ip_address(parsed.hostname)
+        if ip_obj.is_link_local or ip_obj.is_unspecified:
+            raise HTTPException(400, "S3 Endpoint 地址无效")
+    except ValueError:
+        try:
+            for info in socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM):
+                ip_obj = ipaddress.ip_address(info[4][0])
+                if ip_obj.is_link_local or ip_obj.is_unspecified:
+                    raise HTTPException(400, "禁止访问链路本地/元数据地址")
+        except OSError:
+            pass
+    return url
+
+
+def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) -> str:
+    import datetime as _dt
+    import hmac
+    import requests
+    from urllib.parse import quote, urlsplit
+
+    bucket = str(cfg.get("bucket") or "").strip()
+    region = str(cfg.get("region") or "auto").strip() or "auto"
+    access_key = str(cfg.get("access_key") or "").strip()
+    secret_key = str(cfg.get("secret_key") or "").strip()
+    endpoint = _s3_validate_endpoint(str(cfg.get("endpoint_url") or ""))
+    if not (bucket and access_key and secret_key):
+        raise ValueError("S3 配置不完整（需 bucket / access_key / secret_key）")
+    if not endpoint:
+        endpoint = f"https://{bucket}.s3.{region}.amazonaws.com"
+        put_url = f"{endpoint}/{quote(object_key, safe='/')}"
+    else:
+        put_url = f"{endpoint}/{quote(bucket, safe='')}/{quote(object_key, safe='/')}"
+    parsed = urlsplit(put_url)
+    host = parsed.netloc
+    canonical_uri = parsed.path or "/"
+    now_dt = _dt.datetime.now(_dt.timezone.utc)
+    amz_date = now_dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now_dt.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(data).hexdigest()
+
+    canonical_headers = (
+        f"content-type:{content_type}\n"
+        f"host:{host}\n"
+        f"x-amz-content-sha256:{payload_hash}\n"
+        f"x-amz-date:{amz_date}\n"
+    )
+    signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date"
+    canonical_request = f"PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    credential_scope = f"{date_stamp}/{region}/s3/aws4_request"
+    string_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{hashlib.sha256(canonical_request.encode('utf-8')).hexdigest()}"
+
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, "s3")
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth_hdr = f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    resp = requests.put(
+        put_url,
+        data=data,
+        timeout=30,
+        allow_redirects=False,
+        headers={
+            "Content-Type": content_type,
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": auth_hdr,
+        },
+    )
+    if resp.status_code not in (200, 201, 204):
+        raise RuntimeError(f"S3 上传失败 HTTP {resp.status_code}")
+    pub_base = str(cfg.get("public_url_base") or "").strip().rstrip("/")
+    return f"{pub_base}/{quote(object_key, safe='/')}" if pub_base else put_url
+
+
+def _maybe_sync_media_to_s3(filename: str, full_path: str) -> str | None:
+    if not hasattr(store, "get_s3"):
+        return None
+    try:
+        s3_cfg = store.get_s3()
+        if not s3_cfg.get("enabled") or not s3_cfg.get("bucket"):
+            return None
+        prefix = str(s3_cfg.get("prefix") or "muse2api/").strip().strip("/")
+        object_key = f"{prefix}/{filename}" if prefix else filename
+        import mimetypes
+        mime, _ = mimetypes.guess_type(filename)
+        with open(full_path, "rb") as f:
+            data = f.read()
+        ext_url = _s3_sigv4_put(s3_cfg, object_key, data, mime or "application/octet-stream")
+        if hasattr(store, "media_meta"):
+            rec = store.get_media_meta(filename)
+            rec["external_url"] = ext_url
+            store.set_media_info(filename, prompt=rec.get("prompt", ""), model=rec.get("model", ""))
+            store.media_meta.setdefault(filename, {})["external_url"] = ext_url
+        if s3_cfg.get("delete_local"):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+        return ext_url
+    except Exception as exc:  # noqa: BLE001
+        log.warning("S3 同步上传失败 (%s): %s", filename, type(exc).__name__)
+        return None
+
+
+def _forward_to_peer_sync(endpoint: str, payload: dict, timeout: int = 120) -> dict | None:
+    if not hasattr(store, "list_nodes"):
+        return None
+    import requests
+    nodes = [n for n in store.list_nodes() if n.get("enabled", True)]
+    if not nodes:
+        return None
+    nodes.sort(key=lambda n: (0 if (n.get("status") or {}).get("ok") else 1, -int(n.get("weight") or 1)))
+    for meta in nodes:
+        raw_node = store.get_node(meta["id"])
+        if not raw_node or not raw_node.get("api_key"):
+            continue
+        url = str(raw_node["base_url"]).rstrip("/") + endpoint
+        try:
+            resp = requests.post(
+                url, json=payload, timeout=timeout, allow_redirects=False,
+                headers={"Authorization": f"Bearer {raw_node['api_key']}", "Content-Type": "application/json"},
+            )
+            if 200 <= resp.status_code < 300:
+                return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("联邦节点转发失败 (%s): %s", raw_node.get("name"), type(exc).__name__)
+    return None
+
+
 # ------------------------- 生图 -------------------------
 def _image_item(req: ImageRequest, res: dict) -> dict:
-    item = {"revised_prompt": req.prompt, "url": media_url(res["filename"]),
+    item = {"revised_prompt": req.prompt, "url": res.get("external_url") or media_url(res["filename"]),
             "size": req.size or "auto", "kind": res["kind"], "bytes": res["size"]}
     if req.response_format == "b64_json":
         fpath = res.get("path") or os.path.join(CFG.media_dir, res["filename"])
@@ -2783,6 +3071,9 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
     request_hash = hashlib.sha256(json.dumps(
         {"request": req.model_dump(by_alias=True), "references": reference_images},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    callback_url = str(req.callback_url or "").strip() or None
+    if callback_url:
+        callback_url = _validate_webhook_url(callback_url)
     with IMAGE_TASK_LOCK:
         tasks = list(store.tasks.values())
         if key_hash:
@@ -2802,6 +3093,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
         task = store.create_task("image", req.prompt)
         tid = task["id"]
         store.update_task(tid, api_prompt=prompt, size=req.size,
+                          model=resolve_model(req.model, default="muse-image"),
+                          callback_url=callback_url,
                           response_format=req.response_format, progress=0, queue_elapsed=0.0,
                           image_request_key=key_hash, image_request_hash=request_hash,
                           api_key_id=api_key_id)
@@ -2828,7 +3121,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 on_queue=timing.queued, on_error=timing.error,
                 stop_event=stop_ev, **gen_kw)
             # Store only media metadata, not large base64 payloads or reference credentials.
-            img_url = media_url(res["filename"])
+            fpath = res.get("path") or os.path.join(CFG.media_dir, res["filename"])
+            img_url = _maybe_sync_media_to_s3(res["filename"], fpath) or media_url(res["filename"])
             fin = timing.finish()
             store.update_task(tid, status="completed", progress=100, account=acc_id,
                               model=resolved_model, **fin,
@@ -2843,6 +3137,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                           {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
             _emit_webhook("task_completed", {"task_id": tid, "kind": "image", "account": acc_id,
                                              "url": img_url, "prompt": req.prompt[:160]})
+            _fire_task_callback(callback_url, {"task_id": tid, "kind": "image", "status": "completed",
+                                               "url": img_url, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
             store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
         except Exception as exc:  # noqa: BLE001
@@ -2855,6 +3151,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                           {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
             _emit_webhook("task_failed", {"task_id": tid, "kind": "image",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+            _fire_task_callback(callback_url, {"task_id": tid, "kind": "image", "status": "failed",
+                                               "error": str(exc)[:300]})
         finally:
             with _TASK_STOP_LOCK:
                 _TASK_STOP_EVENTS.pop(tid, None)
@@ -2872,7 +3170,10 @@ def create_image_task(req: ImageRequest,
     _enforce_endpoint_access(principal, "image")
     _check_apikey_queue_concurrency(principal)
     _enforce_model_access(principal, req.model, resolve_model(req.model, default="muse-image"))
+    _charge_credits(principal, "image")
     allowed_ids = _principal_allowed_accounts(principal)
+    if req.enhance_prompt:
+        req.prompt = _enhance_prompt_sync(req.prompt, "image", allowed_ids)
     refs = _prepare_reference_images(_image_references(req))
     return _queue_image(req, build_image_prompt(req, _reference_kinds(refs)), refs, idempotency_key,
                         allowed_ids=allowed_ids,
@@ -2898,7 +3199,10 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
     _enforce_endpoint_access(principal, "image")
     resolved_model = resolve_model(req.model, default="muse-image")
     _enforce_model_access(principal, req.model, resolved_model)
+    _charge_credits(principal, "image")
     allowed_ids = _principal_allowed_accounts(principal)
+    if req.enhance_prompt:
+        req.prompt = await asyncio.to_thread(_enhance_prompt_sync, req.prompt, "image", allowed_ids)
     ref_images = await asyncio.to_thread(
         _prepare_reference_images, _image_references(req))
 
@@ -2909,6 +3213,10 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
         return _queue_image(req, prompt, ref_images,
                             allowed_ids=allowed_ids,
                             api_key_id=principal.get("id") if isinstance(principal, dict) else None)
+    if not any(a.get("enabled", True) and a.get("cookies") and (allowed_ids is None or a["id"] in allowed_ids) for a in store.accounts):
+        peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/images/generations", req.model_dump(by_alias=True, exclude_none=True), timeout)
+        if peer_res is not None:
+            return peer_res
     t0 = time.monotonic()
     try:
         with _apikey_slot(principal):
@@ -2921,6 +3229,10 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
                 if isinstance(_item_res, dict) and _item_res.get("filename"):
                     store.set_media_info(_item_res["filename"], prompt=req.prompt,
                                          model=_disp_model, account=acc_id or "", elapsed=elapsed_s)
+                    fpath = _item_res.get("path") or os.path.join(CFG.media_dir, _item_res["filename"])
+                    ext_url = _maybe_sync_media_to_s3(_item_res["filename"], fpath)
+                    if ext_url:
+                        _item_res["external_url"] = ext_url
         _record_usage("image", resolved_model, principal, acc_id, True, t0)
     except HTTPException:
         raise
@@ -3055,6 +3367,7 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "image")
     resolved_model = resolve_model(req_obj.model, default="muse-image")
     _enforce_model_access(principal, req_obj.model, resolved_model)
+    _charge_credits(principal, "image")
     allowed_ids = _principal_allowed_accounts(principal)
     ref_image_data = await asyncio.to_thread(
         _prepare_reference_images, ref_image_data)
@@ -3077,6 +3390,10 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
                 if isinstance(_item_res, dict) and _item_res.get("filename"):
                     store.set_media_info(_item_res["filename"], prompt=req_obj.prompt,
                                          model=_disp_model, account=acc_id or "", elapsed=elapsed_s)
+                    fpath = _item_res.get("path") or os.path.join(CFG.media_dir, _item_res["filename"])
+                    ext_url = _maybe_sync_media_to_s3(_item_res["filename"], fpath)
+                    if ext_url:
+                        _item_res["external_url"] = ext_url
         _record_usage("image", resolved_model, principal, acc_id, True, t0)
     except HTTPException:
         raise
@@ -3203,7 +3520,11 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
     _enforce_endpoint_access(principal, "video")
     resolved_model = resolve_model(req.model, default="muse-video")
     _enforce_model_access(principal, req.model, resolved_model)
+    _charge_credits(principal, "video")
     allowed_ids = _principal_allowed_accounts(principal)
+    callback_url = str(req.callback_url or "").strip() or None
+    if callback_url:
+        callback_url = _validate_webhook_url(callback_url)
     earliest = store.earliest_video_cooldown(allowed_ids=allowed_ids)
     if earliest is not None and earliest > 0:
         now_s = int(time.time())
@@ -3212,7 +3533,12 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             detail = f"无可用渠道：当前可用账号的视频额度均在冷却中，最早于 {wake} 自动恢复"
         else:
             detail = "无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号"
+        peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/videos", req.model_dump(exclude_none=True), 30)
+        if peer_res is not None:
+            return peer_res
         raise HTTPException(503, detail=detail)
+    if req.enhance_prompt:
+        req.prompt = await asyncio.to_thread(_enhance_prompt_sync, req.prompt, "video", allowed_ids)
 
     ref_images = await asyncio.to_thread(
         _prepare_reference_images, _video_references(req))
@@ -3234,6 +3560,10 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
         task = store.create_task("video", req.prompt)
         api_key_id = principal.get("id") if isinstance(principal, dict) else None
         store.update_task(task["id"], api_prompt=prompt, model=resolved_model,
+                          size=req.size or req.aspect_ratio or req.ratio,
+                          duration=req.duration if req.duration is not None else req.seconds,
+                          video_mode=req.video_mode,
+                          callback_url=callback_url,
                           queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
 
     def worker():
@@ -3255,7 +3585,8 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             res, acc_id = _run_generation(prompt, "video", timeout, on_progress=prog_cb,
                                           reference_images=ref_images, on_acquired=_on_acquired, on_account=timing.account,
                 on_queue=timing.queued, on_error=timing.error, stop_event=stop_ev, **gen_kw)
-            vurl = media_url(res["filename"])
+            fpath = res.get("path") or os.path.join(CFG.media_dir, res["filename"])
+            vurl = _maybe_sync_media_to_s3(res["filename"], fpath) or media_url(res["filename"])
             fin = timing.finish()
             store.update_task(tid, status="completed", progress=100, account=acc_id,
                               **fin,
@@ -3271,6 +3602,8 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
             _emit_webhook("task_completed", {"task_id": tid, "kind": "video", "account": acc_id,
                                              "url": vurl, "prompt": req.prompt[:160]})
+            _fire_task_callback(callback_url, {"task_id": tid, "kind": "video", "status": "completed",
+                                               "url": vurl, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
             store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
         except Exception as exc:  # noqa: BLE001
@@ -3282,6 +3615,8 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
             _emit_webhook("task_failed", {"task_id": tid, "kind": "video",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+            _fire_task_callback(callback_url, {"task_id": tid, "kind": "video", "status": "failed",
+                                               "error": str(exc)[:300]})
         finally:
             with _TASK_STOP_LOCK:
                 _TASK_STOP_EVENTS.pop(tid, None)
@@ -3475,6 +3810,7 @@ async def chat_completions(req: ChatRequest, response: Response = None, principa
     model = resolve_model(req.model, default="muse-spark")
     _enforce_endpoint_access(principal, "chat")
     _enforce_model_access(principal, req.model, model)
+    _charge_credits(principal, "chat")
 
     # 图片先校验/归一成 Data URL（非法或超限直接 400），纯文本时这里什么都不做。
     refs = chat_images(req.messages)
@@ -3675,6 +4011,7 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
     model = resolve_model(req.model, default="muse-spark")
     _enforce_endpoint_access(principal, "chat")
     _enforce_model_access(principal, req.model, model)
+    _charge_credits(principal, "chat")
 
     # 同 /v1/chat/completions：input_image 走真实的图片上传，纯文本零开销。
     refs = chat_images(messages)
@@ -3872,6 +4209,7 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
     model = resolve_model(req.model, default="muse-spark")
     _enforce_endpoint_access(principal, "chat")
     _enforce_model_access(principal, req.model, model)
+    _charge_credits(principal, "chat")
 
     refs = _extract_anthropic_images(req.messages)
     images = await asyncio.to_thread(_prepare_reference_images, refs) if refs else []
@@ -4107,7 +4445,7 @@ _AUDIT_CATEGORIES = {
     "account": {"account_added", "account_deleted", "account_cookies_updated",
                 "account_disable_error", "account_enable_all", "circuit_cleared", "proxy_assigned"},
     "system": {"tasks_cleared", "task_cancelled", "storage_cleanup", "online_upgrade", "backup_exported", "backup_imported",
-               "maintenance_updated", "webhook_updated"},
+               "maintenance_updated", "webhook_updated", "s3_updated"},
 }
 
 
@@ -4147,7 +4485,7 @@ def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth)):
     return {"logs": items[:safe_limit], "total": len(items)}
 
 
-WEBHOOK_EVENTS = ("task_completed", "task_failed", "account_error", "daily_digest")
+WEBHOOK_EVENTS = ("task_completed", "task_failed", "account_error", "account_expiring", "daily_digest")
 WEBHOOK_FORMATS = ("generic", "feishu", "telegram")
 
 
@@ -4198,6 +4536,7 @@ def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "",
         "task_completed": "✅ 任务完成",
         "task_failed": "❌ 任务失败",
         "account_error": "⚠️ 账号异常",
+        "account_expiring": "⏳ 账号即将过期",
         "daily_digest": "📊 每日运行日报",
         "webhook_test": "🔔 测试通知",
     }
@@ -4913,6 +5252,10 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
             changes["note"] = str(req.note).strip()[:300]
         if req.groups is not None:
             changes["groups"] = req.groups
+        if req.priority is not None:
+            changes["priority"] = req.priority
+        if req.preferred_kinds is not None:
+            changes["preferred_kinds"] = req.preferred_kinds
         if "proxy" in req.model_fields_set:
             if aid in ACCOUNT_POOL.busy_accounts:
                 raise HTTPException(409, "账号正在执行任务或检测，请稍后再修改代理")
@@ -5320,6 +5663,7 @@ def create_apikey(payload: dict = Body(...), _=Depends(auth)):
         daily_limit=_parse_nonneg_int(payload.get("daily_limit"), "daily_limit"),
         monthly_limit=_parse_nonneg_int(payload.get("monthly_limit"), "monthly_limit"),
         total_limit=_parse_nonneg_int(payload.get("total_limit"), "total_limit"),
+        credit_limit=_parse_nonneg_int(payload.get("credit_limit"), "credit_limit"),
         max_concurrency=_parse_nonneg_int(payload.get("max_concurrency"), "max_concurrency"),
         expires_at=_parse_expires_at(payload.get("expires_at")),
     )
@@ -5374,6 +5718,8 @@ def patch_apikey(kid: str, payload: dict = Body(...), _=Depends(auth)):
         updates["monthly_limit"] = _parse_nonneg_int(payload.get("monthly_limit"), "monthly_limit")
     if "total_limit" in payload:
         updates["total_limit"] = _parse_nonneg_int(payload.get("total_limit"), "total_limit")
+    if "credit_limit" in payload:
+        updates["credit_limit"] = _parse_nonneg_int(payload.get("credit_limit"), "credit_limit")
     if "max_concurrency" in payload:
         updates["max_concurrency"] = _parse_nonneg_int(payload.get("max_concurrency"), "max_concurrency")
     if "expires_at" in payload:
@@ -5401,7 +5747,8 @@ def remove_apikey(kid: str, _=Depends(auth)):
 def reset_apikey_usage(kid: str, payload: Any = Body(default=None), _=Depends(auth)):
     reset_monthly = bool((payload or {}).get("reset_monthly", False)) if isinstance(payload, dict) else False
     reset_total = bool((payload or {}).get("reset_total", False)) if isinstance(payload, dict) else False
-    item = store.reset_api_key_daily(kid, reset_monthly=reset_monthly, reset_total=reset_total)
+    reset_credits = bool((payload or {}).get("reset_credits", False)) if isinstance(payload, dict) else False
+    item = store.reset_api_key_daily(kid, reset_monthly=reset_monthly, reset_total=reset_total, reset_credits=reset_credits)
     if not item:
         raise HTTPException(404, "API Key 不存在")
     with _API_KEY_RPM_LOCK:
@@ -5520,6 +5867,187 @@ def admin_tasks(limit: int = 50, _=Depends(auth)):
     return {"tasks": tasks, "total": total, "truncated": total > len(tasks)}
 
 
+@app.post("/admin/tasks/{tid}/retry")
+async def retry_admin_task(tid: str, _=Depends(auth)):
+    task = store.get_task(tid)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if task.get("status") not in ("failed", "cancelled", "error"):
+        raise HTTPException(409, f"仅失败或已取消的任务支持重试（当前：{task.get('status')}）")
+    kind = task.get("kind") or "image"
+    prompt = str(task.get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(400, "原任务缺少提示词，无法重试")
+    if kind == "video":
+        vreq = VideoRequest(
+            prompt=prompt,
+            model=str(task.get("model") or "muse-video"),
+            duration=task.get("duration"),
+            size=task.get("size"),
+            video_mode=task.get("video_mode"),
+        )
+        res = await create_video(vreq, principal=_master_principal())
+        return {"ok": True, "old_task_id": tid, "new_task_id": res["id"], "status": res.get("status", "queued")}
+    ireq = ImageRequest(
+        prompt=prompt,
+        model=str(task.get("model") or "muse-image"),
+        size=task.get("size"),
+        response_format=str(task.get("response_format") or "url"),
+    )
+    resp = _queue_image(ireq, build_image_prompt(ireq), [])
+    data = json.loads(resp.body.decode("utf-8"))
+    return {"ok": True, "old_task_id": tid, "new_task_id": data["id"], "status": data.get("status", "queued")}
+
+
+@app.post("/admin/media/{name}/frame")
+async def extract_media_frame_endpoint(name: str, payload: Any = Body(default=None), _=Depends(auth)):
+    _safe_media_path(name)
+    body = payload if isinstance(payload, dict) else {}
+    mode = str(body.get("mode") or "last").strip().lower()
+    at_sec = body.get("at_sec")
+    try:
+        out_path = await asyncio.to_thread(extract_video_frame, CFG.media_dir, name, mode, at_sec)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except FileNotFoundError:
+        raise HTTPException(404, "视频文件不存在") from None
+    except ThumbnailUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    out_name = out_path.name
+    size = out_path.stat().st_size
+    if hasattr(store, "set_media_info"):
+        parent_meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
+        p_txt = parent_meta.get("prompt") or ""
+        store.set_media_info(out_name, prompt=(f"[抽帧:{mode}] {p_txt}".strip()[:500] if p_txt else f"[抽帧:{mode}] {name}"),
+                             model="ffmpeg-frame")
+    ext_url = _maybe_sync_media_to_s3(out_name, str(out_path))
+    return {"ok": True, "filename": out_name, "url": ext_url or media_url(out_name), "bytes": size}
+
+
+@app.get("/admin/requests")
+def admin_requests(limit: int = 50, status: str = "", q: str = "", _=Depends(auth)):
+    safe_limit = max(1, min(int(limit or 50), 100))
+    st_filter = str(status or "").strip()
+    kw = str(q or "").strip().lower()
+    with _REQ_TRACE_LOCK:
+        items = list(reversed(_REQ_TRACE))
+    if st_filter:
+        if st_filter == "2xx":
+            items = [x for x in items if 200 <= x["status"] < 300]
+        elif st_filter == "4xx":
+            items = [x for x in items if 400 <= x["status"] < 500]
+        elif st_filter == "5xx":
+            items = [x for x in items if x["status"] >= 500]
+        elif st_filter.isdigit():
+            code = int(st_filter)
+            items = [x for x in items if x["status"] == code]
+    if kw:
+        items = [x for x in items if kw in x["path"].lower() or kw in x["client_ip"].lower() or kw in x["key_hint"].lower()]
+    return {"requests": items[:safe_limit], "total": len(items)}
+
+
+@app.get("/admin/storage/s3")
+def get_s3_config(_=Depends(auth)):
+    return store.public_s3()
+
+
+@app.put("/admin/storage/s3")
+def save_s3_config(payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    if payload.get("endpoint_url"):
+        _s3_validate_endpoint(str(payload["endpoint_url"]))
+    if payload.get("enabled") and not str(payload.get("bucket") or store.get_s3().get("bucket") or "").strip():
+        raise HTTPException(400, "启用 S3/R2 需填写 Bucket 名称")
+    saved = store.save_s3(payload)
+    _record_audit("s3_updated", f"enabled={saved.get('enabled')},bucket={saved.get('bucket')}")
+    return {"ok": True, "s3": saved}
+
+
+@app.post("/admin/storage/s3/test")
+async def test_s3_config(_=Depends(auth)):
+    cfg_obj = store.get_s3()
+    if not cfg_obj.get("bucket"):
+        raise HTTPException(400, "请先保存 S3/R2 配置")
+    prefix = str(cfg_obj.get("prefix") or "muse2api/").strip().strip("/")
+    key = f"{prefix}/.muse2api-probe.txt" if prefix else ".muse2api-probe.txt"
+    try:
+        url = await asyncio.to_thread(_s3_sigv4_put, cfg_obj, key, b"muse2api s3 ok", "text/plain")
+        return {"ok": True, "url": url}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"S3 写入测试失败: {exc}") from None
+
+
+@app.get("/admin/nodes")
+def list_federation_nodes(_=Depends(auth)):
+    return {"nodes": store.list_nodes()}
+
+
+@app.post("/admin/nodes")
+def create_federation_node(payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    base_url = _s3_validate_endpoint(str(payload.get("base_url") or ""))
+    if not base_url:
+        raise HTTPException(400, "请填写节点 Base URL（例如 https://node2.example.com/v1）")
+    api_key = str(payload.get("api_key") or "").strip()
+    if not api_key:
+        raise HTTPException(400, "请填写节点 API Key")
+    name = str(payload.get("name") or base_url).strip()
+    node = store.add_node(name, base_url, api_key, weight=int(payload.get("weight") or 1), enabled=bool(payload.get("enabled", True)))
+    return {"ok": True, "node": node}
+
+
+@app.patch("/admin/nodes/{nid}")
+def patch_federation_node(nid: str, payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    if payload.get("base_url"):
+        payload["base_url"] = _s3_validate_endpoint(str(payload["base_url"]))
+    updated = store.update_node(nid, **payload)
+    if not updated:
+        raise HTTPException(404, "节点不存在")
+    return {"ok": True, "node": updated}
+
+
+@app.delete("/admin/nodes/{nid}")
+def delete_federation_node(nid: str, _=Depends(auth)):
+    if not store.delete_node(nid):
+        raise HTTPException(404, "节点不存在")
+    return {"ok": True, "deleted": nid}
+
+
+def _test_node_sync(nid: str) -> dict:
+    import requests
+    node = store.get_node(nid)
+    if not node:
+        raise HTTPException(404, "节点不存在")
+    base = str(node["base_url"]).rstrip("/")
+    t0 = time.monotonic()
+    st = {"ok": False, "latency_ms": 0, "models_count": 0, "checked_at": int(time.time()), "message": ""}
+    try:
+        r = requests.get(f"{base}/models", timeout=10, allow_redirects=False,
+                         headers={"Authorization": f"Bearer {node['api_key']}"})
+        st["latency_ms"] = int((time.monotonic() - t0) * 1000)
+        if r.status_code == 200:
+            data = r.json()
+            st["models_count"] = len(data.get("data") or [])
+            st["ok"] = True
+            st["message"] = f"在线（{st['models_count']} 个模型）"
+        else:
+            st["message"] = f"HTTP {r.status_code}"
+    except Exception as exc:  # noqa: BLE001
+        st["latency_ms"] = int((time.monotonic() - t0) * 1000)
+        st["message"] = f"连接失败: {type(exc).__name__}"
+    updated = store.update_node_status(nid, st)
+    return {"ok": st["ok"], "status": st, "node": updated}
+
+
+@app.post("/admin/nodes/{nid}/test")
+async def test_federation_node(nid: str, _=Depends(auth)):
+    return await asyncio.to_thread(_test_node_sync, nid)
+
+
 @app.post("/admin/tasks/{tid}/cancel")
 def cancel_admin_task(tid: str, _=Depends(auth)):
     updated = _cancel_task(tid)
@@ -5603,7 +6131,7 @@ def admin_media(_=Depends(auth)):
                 "favorite": name in fav_names}
         stored_meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
         if stored_meta:
-            for mk in ("task_id", "prompt", "model", "account", "elapsed"):
+            for mk in ("task_id", "prompt", "model", "account", "elapsed", "external_url"):
                 if stored_meta.get(mk):
                     item[mk] = stored_meta[mk]
         meta = task_by_file.get(name)
@@ -5746,6 +6274,175 @@ def _admin_html() -> str:
 @app.get("/", response_class=HTMLResponse)
 def index():
     return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
+
+
+def _portal_html() -> str:
+    return """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>muse2api · 子密钥自助查询门户</title>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:#0b1020;color:#edf1f9;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:36px 16px}
+.wrap{width:100%;max-width:720px;background:#11192b;border:1px solid #24314c;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+h1{margin:0 0 6px;font-size:20px}p{margin:0 0 16px;color:#93a0b8;font-size:13px}
+.row{display:flex;gap:8px}input{flex:1;padding:10px 12px;border-radius:8px;border:1px solid #2c3a57;background:#080c15;color:#edf1f9;font-family:ui-monospace,monospace}
+button{padding:10px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-weight:600}button.ghost{background:#1f2a40;color:#dbe7ff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0}
+.kpi{background:#0b1222;border:1px solid #24314c;border-radius:10px;padding:12px}.kpi .k{font-size:12px;color:#93a0b8}.kpi .v{font-size:18px;font-weight:600;margin-top:4px;font-family:ui-monospace,monospace}
+.bar{height:6px;background:#1f2a40;border-radius:99px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:#4f8cff}
+pre{background:#080c15;border:1px solid #24314c;border-radius:8px;padding:12px;font-size:12px;overflow:auto;white-space:pre-wrap;color:#b8cdf8}
+.err{color:#f87171;margin-top:10px;font-size:13px}
+</style></head><body><div class="wrap">
+<h1>muse2api 子密钥自助门户</h1><p>输入你的子 API Key 查看实时配额、积分、过期时间、可用模型，并一键复制无限画布接入配置。</p>
+<div class="row"><input id="k" type="password" placeholder="粘贴 m2a_... API Key"><button onclick="q()">查询</button></div>
+<div id="err" class="err"></div><div id="out" style="display:none">
+<div class="grid" id="kpis"></div>
+<div style="font-size:13px;color:#93a0b8;margin-bottom:6px">允许模型：<span id="models" style="color:#edf1f9"></span></div>
+<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 6px"><b style="font-size:13px">无限画布渠道配置</b><button class="ghost" onclick="cp()">复制 JSON</button></div>
+<pre id="cfg"></pre></div></div>
+<script>
+const $=id=>document.getElementById(id);
+async function q(){
+  $('err').textContent=''; $('out').style.display='none';
+  const key=$('k').value.trim(); if(!key){$('err').textContent='请输入 API Key';return;}
+  try{
+    const h={Authorization:'Bearer '+key};
+    const [uRes,mRes]=await Promise.all([fetch('/v1/usage',{headers:h}),fetch('/v1/models',{headers:h})]);
+    if(!uRes.ok){const d=await uRes.json().catch(()=>({}));throw new Error(d.error?.message||d.detail||('HTTP '+uRes.status));}
+    const u=await uRes.json(), m=await mRes.json();
+    const mk=(t,used,lim)=>{const pct=lim>0?Math.min(100,Math.round(used/lim*100)):0;return `<div class="kpi"><div class="k">${t}</div><div class="v">${used} / ${lim>0?lim:'∞'}</div>${lim>0?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div>`;};
+    $('kpis').innerHTML=mk('今日调用',u.used.daily,u.limits.daily)+mk('本月调用',u.used.monthly,u.limits.monthly)+mk('总调用',u.used.total,u.limits.total)+mk('积分用量',u.used.credits||0,u.limits.credits||0)+
+      `<div class="kpi"><div class="k">并发中 / 上限</div><div class="v">${u.used.in_flight} / ${u.limits.max_concurrency||'∞'}</div></div>`+
+      `<div class="kpi"><div class="k">有效期</div><div class="v" style="font-size:13px">${u.expires_at?new Date(u.expires_at*1000).toLocaleDateString():'永久'}</div></div>`;
+    const list=(m.data||[]).map(x=>x.id); $('models').textContent=list.join(', ')||'—';
+    const base=location.origin+'/v1';
+    $('cfg').textContent=JSON.stringify({name:'muse2api',baseUrl:base,groups:[{id:'muse-portal',name:u.name||'muse2api',apiKey:key,models:list.map(id=>({name:id,capability:id.includes('video')?'video':id.includes('image')?'image':'text',scriptId:id.includes('video')?'openai-video':id.includes('image')?'openai-image':'openai-chat'}))}]},null,2);
+    $('out').style.display='block';
+  }catch(e){$('err').textContent='查询失败：'+e.message;}
+}
+function cp(){navigator.clipboard?.writeText($('cfg').textContent);}
+$('k').addEventListener('keydown',e=>{if(e.key==='Enter')q();});
+</script></body></html>"""
+
+
+@app.get("/portal", response_class=HTMLResponse)
+def portal_page():
+    return HTMLResponse(_portal_html(), headers={"Cache-Control": "no-store"})
+
+
+_MCP_TOOLS = [
+    {
+        "name": "muse_chat",
+        "description": "Send a text prompt to muse-spark via muse2api.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "User message"},
+                "model": {"type": "string", "default": "muse-spark"},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "muse_generate_image",
+        "description": "Generate an image with muse-image / muse-image-2.0.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "model": {"type": "string", "default": "muse-image-2.0"},
+                "size": {"type": "string", "default": "1:1"},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "muse_generate_video",
+        "description": "Submit an async video generation task with muse-video / muse-video-2.0.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "model": {"type": "string", "default": "muse-video-2.0"},
+                "duration": {"type": "integer", "default": 5},
+                "size": {"type": "string", "default": "16:9"},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "muse_get_video_status",
+        "description": "Check status and result URL of a video generation task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+        },
+    },
+]
+
+
+@app.post("/mcp")
+async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_auth_readonly)):
+    req_id = payload.get("id")
+    method = str(payload.get("method") or "")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+
+    def _ok(result: dict):
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    def _err(code: int, message: str):
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    if method == "initialize":
+        return _ok({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "muse2api", "version": _runtime_app_version()},
+        })
+    if method == "ping":
+        return _ok({})
+    if method == "tools/list":
+        return _ok({"tools": _MCP_TOOLS})
+    if method == "tools/call":
+        name = str(params.get("name") or "")
+        args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        try:
+            if name == "muse_chat":
+                res = await chat_completions(
+                    ChatRequest(model=str(args.get("model") or "muse-spark"),
+                                messages=[ChatMessage(role="user", content=str(args.get("prompt") or ""))],
+                                stream=False),
+                    principal=principal,
+                )
+                txt = res["choices"][0]["message"]["content"]
+            elif name == "muse_generate_image":
+                res = await images_generations(
+                    ImageRequest(prompt=str(args.get("prompt") or ""),
+                                 model=str(args.get("model") or "muse-image-2.0"),
+                                 size=str(args.get("size") or "1:1")),
+                    principal=principal,
+                )
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_generate_video":
+                res = await create_video(
+                    VideoRequest(prompt=str(args.get("prompt") or ""),
+                                 model=str(args.get("model") or "muse-video-2.0"),
+                                 duration=args.get("duration") or 5,
+                                 size=str(args.get("size") or "16:9")),
+                    principal=principal,
+                )
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_get_video_status":
+                res = get_video(str(args.get("task_id") or ""), principal=principal)
+                txt = json.dumps(res, ensure_ascii=False)
+            else:
+                return _err(-32601, f"Unknown tool: {name}")
+            return _ok({"content": [{"type": "text", "text": str(txt)}]})
+        except HTTPException as exc:
+            return _ok({"isError": True, "content": [{"type": "text", "text": str(exc.detail)}]})
+        except Exception as exc:  # noqa: BLE001
+            return _ok({"isError": True, "content": [{"type": "text", "text": str(exc)}]})
+    return _err(-32601, f"Method not found: {method}")
 
 
 @app.get("/admin", response_class=HTMLResponse)
@@ -6019,6 +6716,9 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
                 "protected_favorites": protected_favorites, "failures": failures}
 
 
+_EXPIRY_ALERTED: dict[str, str] = {}
+
+
 async def _keepalive_loop():
     """后台常驻守护任务：按配置周期巡检保活并支持每日日报 Webhook 推送。"""
     log.info("【自动保活守护进程】已启动（已启用 One-Tap 30d/90d 自动免密续签与定时维护）")
@@ -6074,6 +6774,18 @@ async def _keepalive_loop():
                     and lt.tm_hour >= trigger_hour
                     and mt.get("last_digest_date") != today):
                 await asyncio.to_thread(_run_daily_digest_sync)
+            now_s = int(time.time())
+            for acc in store.list_accounts():
+                exp_at = acc.get("expires_at")
+                aid = acc["id"]
+                if (acc.get("enabled", True) and exp_at and 0 < exp_at - now_s < 24 * 3600
+                        and not acc.get("one_tap_ready") and _EXPIRY_ALERTED.get(aid) != today):
+                    _EXPIRY_ALERTED[aid] = today
+                    hrs = max(1, int((exp_at - now_s) // 3600))
+                    _emit_webhook("account_expiring", {
+                        "account": aid, "label": acc.get("label") or aid,
+                        "message": f"账号 {acc.get('label') or aid} 预计 {hrs} 小时后到期，且无 One-Tap 自动续签，请及时更新 Cookie。",
+                    })
         except Exception as e:  # noqa: BLE001
             log.warning("【每日维护/日报】执行异常: %s", type(e).__name__)
         KEEPALIVE_STATE["next_run"] = int(time.time()) + interval_min * 60

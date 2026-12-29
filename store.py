@@ -252,21 +252,32 @@ class Store:
         self._maintenance_file = getattr(cfg, "maintenance_file", os.path.join(base_data, "maintenance.json"))
         raw_mt = _read(self._maintenance_file, {})
         self.maintenance: dict = raw_mt if isinstance(raw_mt, dict) else {}
+        self._s3_file = getattr(cfg, "s3_file", os.path.join(base_data, "s3.json"))
+        raw_s3 = _read(self._s3_file, {})
+        self.s3: dict = raw_s3 if isinstance(raw_s3, dict) else {}
+        self._nodes_file = getattr(cfg, "nodes_file", os.path.join(base_data, "nodes.json"))
+        raw_nd = _read(self._nodes_file, [])
+        self.nodes: list[dict] = raw_nd if isinstance(raw_nd, list) else []
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
     def add_account(self, cookies: dict, label: str = "",
                     cookies_exp: dict | None = None,
                     proxy: dict | None = None,
-                    groups: list[str] | str | None = None) -> dict:
+                    groups: list[str] | str | None = None,
+                    priority: int = 0,
+                    preferred_kinds: list[str] | None = None) -> dict:
         with _LOCK:
             aid = uuid.uuid4().hex[:12]
             ck, exp = clean_auth_cookies(cookies, cookies_exp)
             now = int(time.time())
+            pref = [str(x).strip().lower() for x in (preferred_kinds or []) if str(x).strip().lower() in ("chat", "image", "video")]
             acc = {"id": aid, "label": label or aid, "cookies": ck,
                    "cookies_exp": exp, "expires_at": account_expiry(exp, now),
                    "expiry_anchor": None,
                    "groups": normalize_groups(groups),
+                   "priority": max(-10, min(100, int(priority or 0))),
+                   "preferred_kinds": list(dict.fromkeys(pref)),
                    "enabled": True, "created_at": now,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
@@ -331,6 +342,9 @@ class Store:
                 item["circuit_open_left"] = max(0, c_until - now)
                 item["circuit_reason"] = (a.get("circuit_reason") or "") if c_until > now else ""
                 item["avg_latency_ms"] = int(a.get("avg_latency_ms") or 0)
+                item["health_events"] = list(a.get("health_events") or [])[-10:]
+                item["priority"] = int(a.get("priority") or 0)
+                item["preferred_kinds"] = list(a.get("preferred_kinds") or [])
                 out.append(item)
             return out
 
@@ -739,6 +753,14 @@ class Store:
                         if isinstance(x, (int, float, bool))]
                 hist.append(1 if ok else 0)
                 a["health_history"] = hist[-10:]
+                evs = list(a.get("health_events") or [])
+                evs.append({
+                    "ts": now,
+                    "ok": bool(ok),
+                    "latency_ms": int(latency_ms or 0),
+                    "reason": ("" if ok else str(reason or ""))[:140],
+                })
+                a["health_events"] = evs[-10:]
                 if latency_ms is not None and latency_ms > 0:
                     prev_lat = float(a.get("avg_latency_ms") or 0)
                     a["avg_latency_ms"] = int(round(latency_ms if prev_lat <= 0 else (prev_lat * 0.7 + latency_ms * 0.3)))
@@ -845,10 +867,18 @@ class Store:
                     _write(self.cfg.accounts_file, self.accounts)
                 return acc
 
+            def _kind_penalty(a: dict) -> int:
+                pref = a.get("preferred_kinds") or []
+                if not pref or not kind:
+                    return 0
+                return 0 if kind in pref else 1
+
             if is_video:
                 candidates.sort(key=lambda a: (
                     1 if (avoid_p and self._account_proxy_key(a) in avoid_p) else 0,
+                    _kind_penalty(a),
                     0 if self.account_health_score(a, now) >= 60 else 1,
+                    -int(a.get("priority") or 0),
                     a.get("last_used") or 0.0,
                     len(self._prune_video_ts(a, now)),
                     a.get("use_count") or 0,
@@ -856,7 +886,9 @@ class Store:
             else:
                 candidates.sort(key=lambda a: (
                     1 if (avoid_p and self._account_proxy_key(a) in avoid_p) else 0,
+                    _kind_penalty(a),
                     0 if self.account_health_score(a, now) >= 60 else 1,
+                    -int(a.get("priority") or 0),
                     a.get("last_used") or 0.0,
                     a.get("use_count") or 0,
                 ))
@@ -922,6 +954,12 @@ class Store:
                         _, kw["cookies_exp"] = clean_auth_cookies(None, kw["cookies_exp"])
                     if "groups" in kw and kw["groups"] is not None:
                         kw["groups"] = normalize_groups(kw["groups"])
+                    if "priority" in kw and kw["priority"] is not None:
+                        kw["priority"] = max(-10, min(100, int(kw["priority"])))
+                    if "preferred_kinds" in kw and kw["preferred_kinds"] is not None:
+                        pref = [str(x).strip().lower() for x in kw["preferred_kinds"]
+                                if str(x).strip().lower() in ("chat", "image", "video")]
+                        kw["preferred_kinds"] = list(dict.fromkeys(pref))
                     for k, v in kw.items():
                         if v is not None or k == "ok":
                             a[k] = v
@@ -1091,7 +1129,8 @@ class Store:
                     monthly_limit: int = 0,
                     total_limit: int = 0,
                     allowed_endpoints: list[str] | None = None,
-                    allowed_ips: list[str] | None = None) -> dict:
+                    allowed_ips: list[str] | None = None,
+                    credit_limit: int = 0) -> dict:
         with _LOCK:
             now = int(time.time())
             item = {
@@ -1109,6 +1148,8 @@ class Store:
                 "monthly_limit": max(0, int(monthly_limit or 0)),
                 "total_limit": max(0, int(total_limit or 0)),
                 "max_concurrency": max(0, int(max_concurrency or 0)),
+                "credit_limit": max(0, int(credit_limit or 0)),
+                "credits_used": 0,
                 "expires_at": int(expires_at) if (expires_at is not None and int(expires_at) > 0) else None,
                 "daily_date": "",
                 "daily_count": 0,
@@ -1164,6 +1205,8 @@ class Store:
                     k["total_limit"] = max(0, int(kw["total_limit"] or 0))
                 if "max_concurrency" in kw and kw["max_concurrency"] is not None:
                     k["max_concurrency"] = max(0, int(kw["max_concurrency"] or 0))
+                if "credit_limit" in kw and kw["credit_limit"] is not None:
+                    k["credit_limit"] = max(0, int(kw["credit_limit"] or 0))
                 if "expires_at" in kw:
                     val = kw["expires_at"]
                     k["expires_at"] = int(val) if (val is not None and int(val) > 0) else None
@@ -1184,7 +1227,7 @@ class Store:
             return False
 
     def reset_api_key_daily(self, kid: str, *, reset_monthly: bool = False,
-                            reset_total: bool = False) -> dict | None:
+                            reset_total: bool = False, reset_credits: bool = False) -> dict | None:
         with _LOCK:
             now = int(time.time())
             today = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -1198,10 +1241,29 @@ class Store:
                         k["monthly_count"] = 0
                     if reset_total:
                         k["use_count"] = 0
+                    if reset_credits:
+                        k["credits_used"] = 0
                     k["updated_at"] = now
                     _write(self._api_keys_file, self.api_keys)
                     return dict(k)
             return None
+
+    def consume_api_key_credits(self, kid: str, cost: int) -> tuple[bool, str]:
+        cost_val = max(0, int(cost or 0))
+        if cost_val <= 0:
+            return True, ""
+        with _LOCK:
+            for k in self.api_keys:
+                if k.get("id") != kid:
+                    continue
+                lim = int(k.get("credit_limit") or 0)
+                used = int(k.get("credits_used") or 0)
+                if lim > 0 and used + cost_val > lim:
+                    return False, f"当前 API Key 积分不足（已用 {used}/{lim}，本次需 {cost_val} 积分）"
+                k["credits_used"] = used + cost_val
+                _write(self._api_keys_file, self.api_keys)
+                return True, ""
+            return True, ""
 
     def consume_api_key_quota(self, kid: str) -> tuple[bool, str]:
         """Atomically enforce daily/monthly/total limits and increment usage counters."""
@@ -1532,11 +1594,21 @@ class Store:
             "daily_quota_refresh": False,
             "last_digest_date": "",
             "last_quota_refresh_date": "",
+            "credit_weights": {"chat": 1, "image": 5, "video": 20},
         }
         with _LOCK:
             merged = dict(defaults)
             if isinstance(self.maintenance, dict):
                 merged.update(self.maintenance)
+            cw = dict(defaults["credit_weights"])
+            if isinstance(merged.get("credit_weights"), dict):
+                for ck in ("chat", "image", "video"):
+                    if ck in merged["credit_weights"]:
+                        try:
+                            cw[ck] = max(0, min(10000, int(merged["credit_weights"][ck])))
+                        except (TypeError, ValueError):
+                            pass
+            merged["credit_weights"] = cw
             return merged
 
     def save_maintenance(self, cfg_dict: dict) -> dict:
@@ -1560,6 +1632,15 @@ class Store:
                 cur["last_digest_date"] = cfg_dict["last_digest_date"][:20]
             if "last_quota_refresh_date" in cfg_dict and isinstance(cfg_dict["last_quota_refresh_date"], str):
                 cur["last_quota_refresh_date"] = cfg_dict["last_quota_refresh_date"][:20]
+            if isinstance(cfg_dict.get("credit_weights"), dict):
+                cw = dict(cur.get("credit_weights") or {"chat": 1, "image": 5, "video": 20})
+                for ck in ("chat", "image", "video"):
+                    if ck in cfg_dict["credit_weights"]:
+                        try:
+                            cw[ck] = max(0, min(10000, int(cfg_dict["credit_weights"][ck])))
+                        except (TypeError, ValueError):
+                            pass
+                cur["credit_weights"] = cw
             self.maintenance = cur
             _write(self._maintenance_file, self.maintenance)
             return dict(cur)
@@ -1646,6 +1727,8 @@ class Store:
                 "maintenance": self.get_maintenance(),
                 "media_meta": {k: dict(v) for k, v in self.media_meta.items() if isinstance(v, dict)},
                 "queue_settings": dict(queue_settings or {}),
+                "s3": (dict(self.s3) if include_secrets else self.public_s3()),
+                "nodes": ([dict(n) for n in self.nodes] if include_secrets else self.list_nodes()),
             }
 
     def import_backup(self, bundle: dict, mode: str = "merge") -> dict:
@@ -1794,4 +1877,168 @@ class Store:
                             self.media_meta[str(k)] = merged
                 _write(self._media_meta_file, self.media_meta)
                 counts["media_meta"] = len(self.media_meta)
+
+            if isinstance(bundle.get("s3"), dict) and bundle["s3"]:
+                s3_in = dict(bundle["s3"])
+                s3_in.pop("has_secret_key", None)
+                if mode == "merge" and not s3_in.get("secret_key") and self.s3.get("secret_key"):
+                    s3_in["secret_key"] = self.s3["secret_key"]
+                self.save_s3(s3_in)
+                counts["s3"] = 1
+
+            if isinstance(bundle.get("nodes"), list):
+                incoming_nd = [n for n in bundle["nodes"] if isinstance(n, dict) and n.get("id") and n.get("base_url")]
+                if mode == "replace":
+                    self.nodes = [dict(n) for n in incoming_nd if n.get("api_key")]
+                    counts["nodes"] = len(self.nodes)
+                else:
+                    by_id = {n.get("id"): n for n in self.nodes}
+                    for n in incoming_nd:
+                        nid = n["id"]
+                        item = dict(n)
+                        item.pop("has_api_key", None)
+                        item.pop("masked_key", None)
+                        if nid in by_id:
+                            if not item.get("api_key") and by_id[nid].get("api_key"):
+                                item["api_key"] = by_id[nid]["api_key"]
+                            by_id[nid].update(item)
+                        elif item.get("api_key"):
+                            self.nodes.append(item)
+                            by_id[nid] = item
+                        else:
+                            continue
+                        counts["nodes"] += 1
+                _write(self._nodes_file, self.nodes)
         return counts
+
+    # ---------- 对象存储 S3 / R2 / MinIO ----------
+    def get_s3(self) -> dict:
+        defaults = {
+            "enabled": False,
+            "endpoint_url": "",
+            "region": "auto",
+            "bucket": "",
+            "access_key": "",
+            "secret_key": "",
+            "prefix": "muse2api/",
+            "public_url_base": "",
+            "delete_local": False,
+        }
+        with _LOCK:
+            merged = dict(defaults)
+            if isinstance(self.s3, dict):
+                merged.update(self.s3)
+            return merged
+
+    def public_s3(self) -> dict:
+        cfg = self.get_s3()
+        has_secret = bool(cfg.pop("secret_key", ""))
+        cfg["has_secret_key"] = has_secret
+        return cfg
+
+    def save_s3(self, cfg_dict: dict) -> dict:
+        with _LOCK:
+            cur = self.get_s3()
+            for k in ("endpoint_url", "region", "bucket", "access_key", "prefix", "public_url_base"):
+                if k in cfg_dict and cfg_dict[k] is not None:
+                    cur[k] = str(cfg_dict[k]).strip()[:300]
+            if "enabled" in cfg_dict:
+                cur["enabled"] = bool(cfg_dict["enabled"])
+            if "delete_local" in cfg_dict:
+                cur["delete_local"] = bool(cfg_dict["delete_local"])
+            if cfg_dict.get("clear_secret"):
+                cur["secret_key"] = ""
+            elif "secret_key" in cfg_dict and str(cfg_dict.get("secret_key") or "").strip():
+                cur["secret_key"] = str(cfg_dict["secret_key"]).strip()[:300]
+            self.s3 = cur
+            _write(self._s3_file, self.s3)
+            return self.public_s3()
+
+    # ---------- 多节点集群联邦 ----------
+    @staticmethod
+    def public_node(node: dict) -> dict:
+        raw = str(node.get("api_key") or "")
+        masked = (raw[:6] + "••••" + raw[-4:]) if len(raw) > 10 else ("••••" if raw else "")
+        return {
+            "id": node.get("id"),
+            "name": node.get("name") or node.get("id"),
+            "base_url": str(node.get("base_url") or ""),
+            "masked_key": masked,
+            "has_api_key": bool(raw),
+            "enabled": bool(node.get("enabled", True)),
+            "weight": max(1, int(node.get("weight") or 1)),
+            "status": dict(node.get("status") or {}),
+            "created_at": node.get("created_at"),
+            "updated_at": node.get("updated_at"),
+        }
+
+    def list_nodes(self) -> list[dict]:
+        with _LOCK:
+            return [self.public_node(n) for n in self.nodes]
+
+    def get_node(self, nid: str) -> dict | None:
+        with _LOCK:
+            for n in self.nodes:
+                if n.get("id") == nid:
+                    return dict(n)
+            return None
+
+    def add_node(self, name: str, base_url: str, api_key: str,
+                 weight: int = 1, enabled: bool = True) -> dict:
+        with _LOCK:
+            now = int(time.time())
+            nid = "nd_" + uuid.uuid4().hex[:10]
+            item = {
+                "id": nid,
+                "name": str(name or "").strip()[:80] or nid,
+                "base_url": str(base_url).strip().rstrip("/"),
+                "api_key": str(api_key or "").strip(),
+                "weight": max(1, min(100, int(weight or 1))),
+                "enabled": bool(enabled),
+                "status": {},
+                "created_at": now,
+                "updated_at": now,
+            }
+            self.nodes.append(item)
+            _write(self._nodes_file, self.nodes)
+            return self.public_node(item)
+
+    def update_node(self, nid: str, **kw) -> dict | None:
+        with _LOCK:
+            for n in self.nodes:
+                if n.get("id") != nid:
+                    continue
+                if "name" in kw and kw["name"] is not None:
+                    n["name"] = str(kw["name"]).strip()[:80] or n.get("name", nid)
+                if "base_url" in kw and kw["base_url"] is not None:
+                    n["base_url"] = str(kw["base_url"]).strip().rstrip("/")
+                if "api_key" in kw and kw["api_key"] is not None and str(kw["api_key"]).strip():
+                    n["api_key"] = str(kw["api_key"]).strip()
+                if "weight" in kw and kw["weight"] is not None:
+                    n["weight"] = max(1, min(100, int(kw["weight"] or 1)))
+                if "enabled" in kw and kw["enabled"] is not None:
+                    n["enabled"] = bool(kw["enabled"])
+                n["updated_at"] = int(time.time())
+                _write(self._nodes_file, self.nodes)
+                return self.public_node(n)
+            return None
+
+    def update_node_status(self, nid: str, status: dict) -> dict | None:
+        with _LOCK:
+            for n in self.nodes:
+                if n.get("id") != nid:
+                    continue
+                n["status"] = dict(status or {})
+                n["updated_at"] = int(time.time())
+                _write(self._nodes_file, self.nodes)
+                return self.public_node(n)
+            return None
+
+    def delete_node(self, nid: str) -> bool:
+        with _LOCK:
+            n = len(self.nodes)
+            self.nodes = [x for x in self.nodes if x.get("id") != nid]
+            if len(self.nodes) != n:
+                _write(self._nodes_file, self.nodes)
+                return True
+            return False

@@ -475,7 +475,9 @@ function renderPool(){
     const hScore = (a.health_score != null) ? Number(a.health_score) : 100;
     const hCls = hScore >= 80 ? 'color:var(--ok)' : hScore >= 50 ? 'color:var(--warn)' : 'color:var(--bad)';
     const latStr = (a.avg_latency_ms > 0) ? ` · ${(a.avg_latency_ms / 1000).toFixed(1)}s` : '';
-    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;${hCls}" title="近10次调用健康分">健康分 ${hScore}${latStr}</div>`;
+    const prioStr = (a.priority && Number(a.priority) !== 0) ? ` · P${Number(a.priority)}` : '';
+    const prefStr = (Array.isArray(a.preferred_kinds) && a.preferred_kinds.length) ? ` [${a.preferred_kinds.join('/')}]` : '';
+    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" onclick="openAccHealth('${safeId}')">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
     const grpBadges = (Array.isArray(a.groups) && a.groups.length)
       ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
@@ -765,5 +767,45 @@ async function submitAssignProxy(){
     loadPool();
   }catch(e){ toast('分配失败：' + e.message, 'bad'); }
   finally{ if (btn) btn.disabled = false; }
+}
+
+/* ================= 账号健康明细与路由权重 ================= */
+function openAccHealth(encId){
+  const aid = decodeURIComponent(encId || '');
+  const acc = accounts.find(a => a.id === aid);
+  const dlg = $('accHealthDialog');
+  if (!acc || !dlg) return;
+  if ($('accHealthTitle')) $('accHealthTitle').textContent = `健康明细 · ${acc.label}`;
+  if ($('ahAccountId')) $('ahAccountId').value = aid;
+  if ($('ahPriority')) $('ahPriority').value = String(acc.priority || 0);
+  const pref = new Set(Array.isArray(acc.preferred_kinds) ? acc.preferred_kinds : []);
+  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); });
+  const evBox = $('ahEventsList');
+  if (evBox) {
+    const evs = Array.isArray(acc.health_events) ? acc.health_events.slice().reverse() : [];
+    evBox.innerHTML = evs.length
+      ? evs.map(ev => `<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)">` +
+          `<span class="badge ${ev.ok ? 'ok' : 'bad'}">${ev.ok ? '成功' : '失败'}</span>` +
+          `<span class="mono" style="color:var(--muted)">${fmtTime(ev.ts)}</span>` +
+          `<span class="mono">${ev.latency_ms ? (ev.latency_ms / 1000).toFixed(1) + 's' : '—'}</span>` +
+          `<span class="ellip" style="flex:1">${esc(ev.reason || '')}</span></div>`).join('')
+      : '<span style="color:var(--muted)">暂无近期调用明细</span>';
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function saveAccRouting(){
+  const aid = $('ahAccountId')?.value || '';
+  if (!aid) return;
+  const payload = {
+    priority: Number($('ahPriority')?.value || 0),
+    preferred_kinds: Array.from(document.querySelectorAll('#ahKindsBox input[name="ahKind"]:checked')).map(cb => cb.value),
+  };
+  try{
+    await api('/admin/accounts/' + encodeURIComponent(aid), {method:'PATCH', body: JSON.stringify(payload)});
+    toast('账号路由权重已更新', 'ok');
+    $('accHealthDialog').close();
+    loadPool();
+  }catch(e){ toast('保存失败：' + e.message, 'bad'); }
 }
 

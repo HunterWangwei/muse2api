@@ -150,6 +150,7 @@
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_completed" checked> 任务完成</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_expiring"> 账号临期预警</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
@@ -207,6 +208,11 @@
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+            <div><label for="mtWtChat">对话积分权重</label><input id="mtWtChat" type="number" min="0" max="10000" value="1"></div>
+            <div><label for="mtWtImage">生图积分权重</label><input id="mtWtImage" type="number" min="0" max="10000" value="5"></div>
+            <div><label for="mtWtVideo">视频积分权重</label><input id="mtWtVideo" type="number" min="0" max="10000" value="20"></div>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
@@ -232,6 +238,69 @@
             <label class="btnlike ghostlike" style="cursor:pointer;padding:6px 12px;font-size:12px;margin:0">选择文件恢复<input type="file" id="bkFileInput" accept="application/json,.json" style="display:none" onchange="importBackupFile(this)"></label>
           </div>
         </div>
+      </div>
+
+      <div class="card" id="s3Panel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">对象存储（S3 / Cloudflare R2 / MinIO）</h3></div>
+          <div class="card-bar-right"><label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="s3Enabled"> 启用自动同步</label></div>
+        </div>
+        <div class="hint">生图/生视频后自动使用 SigV4 上传至对象存储并返回加速外链（无限画布跨区加载更快，可选上传后删除本地原件省磁盘）。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+          <div><label for="s3Endpoint">Endpoint URL（R2/MinIO 必填）</label><input id="s3Endpoint" type="url" placeholder="https://xxx.r2.cloudflarestorage.com"></div>
+          <div><label for="s3Region">Region</label><input id="s3Region" type="text" value="auto"></div>
+          <div><label for="s3Bucket">Bucket</label><input id="s3Bucket" type="text" placeholder="my-muse-media"></div>
+          <div><label for="s3Prefix">路径前缀</label><input id="s3Prefix" type="text" value="muse2api/"></div>
+          <div><label for="s3AccessKey">Access Key</label><input id="s3AccessKey" type="text" autocomplete="off"></div>
+          <div><label for="s3SecretKey">Secret Key（留空保留）</label><input id="s3SecretKey" type="password" autocomplete="new-password"></div>
+          <div><label for="s3PublicBase">公开 CDN URL 前缀</label><input id="s3PublicBase" type="url" placeholder="https://cdn.example.com"></div>
+        </div>
+        <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="s3DeleteLocal"> 上传成功后删除本地原件</label>
+          <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
+          <button type="button" onclick="saveS3Config()">保存对象存储设置</button>
+          <button type="button" class="ghost mini" onclick="testS3Config()">测试写入</button>
+        </div>
+      </div>
+
+      <div class="card" id="nodesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
+          <div class="card-bar-right"><button type="button" class="ghost mini" onclick="loadNodes()">刷新</button></div>
+        </div>
+        <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
+        <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">
+          <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
+          <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
+          <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
+          <div><label for="ndWeight">权重</label><input id="ndWeight" type="number" min="1" max="100" value="1"></div>
+          <div><button type="button" onclick="addNode()">添加节点</button></div>
+        </div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="nodesBody"><tr><td colspan="5" class="empty">暂无远端节点</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="reqInspectorPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">API 请求链路追踪（Request Inspector） <span class="tag" id="reqCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="reqStatusFilter" onchange="loadRequests()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部状态码</option>
+              <option value="2xx">2xx 成功</option>
+              <option value="4xx">4xx 客户端错误</option>
+              <option value="5xx">5xx 服务端错误</option>
+            </select>
+            <input type="search" id="reqSearch" placeholder="搜索路径 / IP…" oninput="loadRequests()" style="width:150px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="loadRequests()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">仅内存保留最近 100 条 <code>/v1/*</code> 接口调用（脱敏密钥前缀与耗时），便于排查无限画布或第三方客户端接入问题。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th></tr></thead>
+          <tbody id="reqBody"><tr><td colspan="7" class="empty">暂无请求记录</td></tr></tbody>
+        </table></div>
       </div>
 
       <div class="card" id="auditLogPanel" style="grid-column:1 / -1">

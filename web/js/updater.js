@@ -451,6 +451,10 @@ async function loadMaintenance(){
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
     if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
+    const cw = d.credit_weights || {};
+    if ($('mtWtChat')) $('mtWtChat').value = String(cw.chat ?? 1);
+    if ($('mtWtImage')) $('mtWtImage').value = String(cw.image ?? 5);
+    if ($('mtWtVideo')) $('mtWtVideo').value = String(cw.video ?? 20);
     if ($('mtLastDigest')) $('mtLastDigest').textContent = d.last_digest_date ? `上次日报发送日期：${d.last_digest_date}` : '尚未推送过日报';
   }catch(_){}
 }
@@ -461,6 +465,11 @@ async function saveMaintenance(){
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
     daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
+    credit_weights: {
+      chat: Number($('mtWtChat')?.value ?? 1),
+      image: Number($('mtWtImage')?.value ?? 5),
+      video: Number($('mtWtVideo')?.value ?? 20),
+    },
   };
   try{
     await api('/admin/maintenance', {method:'PUT', body: JSON.stringify(payload)});
@@ -508,7 +517,129 @@ async function importBackupFile(input){
   finally{ input.value = ''; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadRepoStatus(false); }
+async function loadS3Config(){
+  if (!$('s3Panel')) return;
+  try{
+    const d = await api('/admin/storage/s3');
+    if ($('s3Enabled')) $('s3Enabled').checked = !!d.enabled;
+    if ($('s3Endpoint')) $('s3Endpoint').value = d.endpoint_url || '';
+    if ($('s3Region')) $('s3Region').value = d.region || 'auto';
+    if ($('s3Bucket')) $('s3Bucket').value = d.bucket || '';
+    if ($('s3Prefix')) $('s3Prefix').value = d.prefix || 'muse2api/';
+    if ($('s3AccessKey')) $('s3AccessKey').value = d.access_key || '';
+    if ($('s3SecretKey')) $('s3SecretKey').value = '';
+    if ($('s3PublicBase')) $('s3PublicBase').value = d.public_url_base || '';
+    if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
+    if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
+  }catch(_){}
+}
+async function saveS3Config(){
+  const payload = {
+    enabled: !!$('s3Enabled')?.checked,
+    endpoint_url: ($('s3Endpoint')?.value || '').trim(),
+    region: ($('s3Region')?.value || 'auto').trim(),
+    bucket: ($('s3Bucket')?.value || '').trim(),
+    prefix: ($('s3Prefix')?.value || 'muse2api/').trim(),
+    access_key: ($('s3AccessKey')?.value || '').trim(),
+    public_url_base: ($('s3PublicBase')?.value || '').trim(),
+    delete_local: !!$('s3DeleteLocal')?.checked,
+  };
+  const sk = ($('s3SecretKey')?.value || '').trim();
+  if (sk) payload.secret_key = sk;
+  try{
+    await api('/admin/storage/s3', {method:'PUT', body: JSON.stringify(payload)});
+    toast('对象存储设置已保存', 'ok');
+    loadS3Config();
+  }catch(e){ toast('保存失败：' + e.message, 'bad'); }
+}
+async function testS3Config(){
+  try{
+    const r = await api('/admin/storage/s3/test', {method:'POST'});
+    toast(`✓ S3 写入测试成功`, 'ok');
+  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+}
+
+async function loadNodes(){
+  const body = $('nodesBody');
+  if (!body) return;
+  try{
+    const d = await api('/admin/nodes');
+    const nodes = d.nodes || [];
+    if ($('nodesCount')) $('nodesCount').textContent = nodes.length;
+    if (!nodes.length){
+      body.innerHTML = '<tr><td colspan="5" class="empty">暂无远端节点</td></tr>';
+      return;
+    }
+    body.innerHTML = nodes.map(n => {
+      const sid = esc(encodeURIComponent(String(n.id)));
+      const st = n.status || {};
+      const badge = !st.checked_at ? '<span class="badge mute">未测试</span>'
+        : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
+        : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
+      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
+        `<td><button type="button" class="ghost mini" onclick="testNode('${sid}')">测试</button> <button type="button" class="danger mini" onclick="delNode('${sid}')">删除</button></td></tr>`;
+    }).join('');
+  }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+}
+async function addNode(){
+  const payload = {
+    name: ($('ndName')?.value || '').trim(),
+    base_url: ($('ndBase')?.value || '').trim(),
+    api_key: ($('ndKey')?.value || '').trim(),
+    weight: Number($('ndWeight')?.value || 1),
+  };
+  if (!payload.base_url || !payload.api_key) return toast('请填写节点 Base URL 与 API Key', 'warn');
+  try{
+    await api('/admin/nodes', {method:'POST', body: JSON.stringify(payload)});
+    if ($('ndName')) $('ndName').value = '';
+    if ($('ndBase')) $('ndBase').value = '';
+    if ($('ndKey')) $('ndKey').value = '';
+    toast('已添加远端节点', 'ok');
+    loadNodes();
+  }catch(e){ toast('添加失败：' + e.message, 'bad'); }
+}
+async function testNode(encId){
+  try{
+    const r = await api('/admin/nodes/' + encodeURIComponent(decodeURIComponent(encId)) + '/test', {method:'POST'});
+    toast(r.ok ? `✓ 节点在线 (${r.status?.latency_ms || 0}ms)` : `✗ 节点异常：${r.status?.message || ''}`, r.ok ? 'ok' : 'bad');
+    loadNodes();
+  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+}
+async function delNode(encId){
+  if (!confirm('确定删除该远端节点？')) return;
+  try{
+    await api('/admin/nodes/' + encodeURIComponent(decodeURIComponent(encId)), {method:'DELETE'});
+    toast('已删除节点', 'ok');
+    loadNodes();
+  }catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+
+async function loadRequests(){
+  const body = $('reqBody');
+  if (!body) return;
+  try{
+    const st = $('reqStatusFilter')?.value || '';
+    const q = ($('reqSearch')?.value || '').trim();
+    const params = new URLSearchParams({limit: '50'});
+    if (st) params.set('status', st);
+    if (q) params.set('q', q);
+    const d = await api('/admin/requests?' + params.toString());
+    const rows = d.requests || [];
+    if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
+    if (!rows.length){
+      body.innerHTML = '<tr><td colspan="7" class="empty">暂无请求记录</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(r => {
+      const cls = r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : 'ok';
+      return `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.method)}</td><td class="mono">${esc(r.path)}</td>` +
+        `<td><span class="badge ${cls} mono">${r.status}</span></td><td class="mono">${r.latency_ms}ms</td>` +
+        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td></tr>`;
+    }).join('');
+  }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+}
+
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

@@ -221,6 +221,14 @@ class Config:
     def maintenance_file(self) -> str:
         return os.path.join(self.data_dir, "maintenance.json")
 
+    @property
+    def s3_file(self) -> str:
+        return os.path.join(self.data_dir, "s3.json")
+
+    @property
+    def nodes_file(self) -> str:
+        return os.path.join(self.data_dir, "nodes.json")
+
     def ensure_dirs(self):
         for d in (self.base_dir, self.data_dir, self.media_dir, self.download_dir,
                   self.profile_dir):

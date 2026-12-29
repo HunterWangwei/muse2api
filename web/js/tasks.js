@@ -139,6 +139,7 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
+        ${(norm === 'failed' || norm === 'cancelled') ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
         ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
       </td>
     </tr>`;
@@ -217,6 +218,13 @@ $('taskBody')?.addEventListener('click', (e) => {
     }
     return;
   }
+  const retryBtn = e.target.closest('button[data-retry-task]');
+  if (retryBtn) {
+    let tid = retryBtn.dataset.retryTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    retryTask(tid);
+    return;
+  }
   const cancelBtn = e.target.closest('button[data-cancel-task]');
   if (cancelBtn) {
     let tid = cancelBtn.dataset.cancelTask;
@@ -282,6 +290,13 @@ async function loadTasks(limit = taskHistoryLimit){
   }finally{
     if (seq === taskLoadSequence) more.disabled = false;
   }
+}
+async function retryTask(id){
+  try{
+    const r = await api('/admin/tasks/' + encodeURIComponent(id) + '/retry', {method:'POST'});
+    toast(`已重新提交新任务：${r.new_task_id || ''}`, 'ok');
+    loadTasks();
+  }catch(e){ toast('重试失败：' + e.message, 'bad'); }
 }
 async function cancelTask(id){
   if (!confirm(LANG === 'en' ? `Cancel active task ${id}?` : `确定取消正在排队/处理中的任务 ${id}？`)) return;

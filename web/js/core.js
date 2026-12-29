@@ -197,7 +197,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); }
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
     if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
@@ -371,6 +371,7 @@ function renderApiKeys(){
     if (k.daily_limit > 0) limits.push(`今日 ${k.daily_count || 0}/${k.daily_limit}`);
     if (k.monthly_limit > 0) limits.push(`本月 ${k.monthly_count || 0}/${k.monthly_limit}`);
     if (k.total_limit > 0) limits.push(`总量 ${k.use_count || 0}/${k.total_limit}`);
+    if (k.credit_limit > 0) limits.push(`积分 ${k.credits_used || 0}/${k.credit_limit}`);
     if (k.allowed_endpoints && k.allowed_endpoints.length) limits.push(`端点:${k.allowed_endpoints.join('/')}`);
     if (k.allowed_ips && k.allowed_ips.length) limits.push(`IP:${k.allowed_ips.length}条`);
     if (k.expires_at) {
@@ -390,7 +391,7 @@ function renderApiKeys(){
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
-        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
+        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.credit_limit > 0 || k.credits_used > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
         <button type="button" class="danger mini" data-ak-act="del" data-ak-id="${safeId}">删除</button>
       </td>
@@ -443,6 +444,7 @@ function openApiKeyDialog(kid){
   if ($('akDaily')) $('akDaily').value = item ? String(item.daily_limit || 0) : '0';
   if ($('akMonthly')) $('akMonthly').value = item ? String(item.monthly_limit || 0) : '0';
   if ($('akTotal')) $('akTotal').value = item ? String(item.total_limit || 0) : '0';
+  if ($('akCreditLimit')) $('akCreditLimit').value = item ? String(item.credit_limit || 0) : '0';
   if ($('akMaxConc')) $('akMaxConc').value = item ? String(item.max_concurrency || 0) : '0';
   if ($('akAllowedIps')) $('akAllowedIps').value = (item && Array.isArray(item.allowed_ips)) ? item.allowed_ips.join(', ') : '';
   const selEps = new Set((item && item.allowed_endpoints) || []);
@@ -525,6 +527,7 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
     daily_limit: Number($('akDaily')?.value || 0) || 0,
     monthly_limit: Number($('akMonthly')?.value || 0) || 0,
     total_limit: Number($('akTotal')?.value || 0) || 0,
+    credit_limit: Number($('akCreditLimit')?.value || 0) || 0,
     max_concurrency: Number($('akMaxConc')?.value || 0) || 0,
     allowed_endpoints: Array.from(document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]:checked')).map(x => x.value),
     allowed_ips: ($('akAllowedIps')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean),
@@ -600,16 +603,17 @@ async function rotateApiKey(kid){
 async function resetApiKeyUsage(kid){
   const hit = _apiKeys.find(x => x.id === kid);
   const hasMonthly = !!(hit && (hit.monthly_limit > 0 || hit.monthly_count > 0));
-  const msg = hasMonthly
-    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日、本月配额与限流计数？`
+  const hasCredits = !!(hit && (hit.credit_limit > 0 || hit.credits_used > 0));
+  const msg = (hasMonthly || hasCredits)
+    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日/本月/积分/限流计数？`
     : `确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`;
   if (!confirm(msg)) return;
   try{
     await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {
       method:'POST',
-      body: JSON.stringify({reset_monthly: hasMonthly}),
+      body: JSON.stringify({reset_monthly: hasMonthly, reset_credits: hasCredits}),
     });
-    toast(hasMonthly ? '已重置今日/本月配额与 RPM 计数' : '已重置今日配额与 RPM 计数', 'ok');
+    toast('已重置配额与限流计数', 'ok');
     loadApiKeys();
   }catch(e){ toast('重置失败：' + e.message, 'bad'); }
 }
@@ -750,6 +754,18 @@ export ANTHROPIC_MODEL="muse-spark"
 $env:ANTHROPIC_BASE_URL="${root}"
 $env:ANTHROPIC_AUTH_TOKEN="${key}"
 $env:ANTHROPIC_MODEL="muse-spark"`;
+  } else if (tab === 'mcp') {
+    noteEl.textContent = '原生 MCP Server（Streamable HTTP JSON-RPC 2.0）：可直接接入 Cursor、Claude Desktop 或 Antigravity。';
+    codeEl.textContent = JSON.stringify({
+      mcpServers: {
+        muse2api: {
+          url: `${root}/mcp`,
+          headers: {
+            Authorization: `Bearer ${key}`
+          }
+        }
+      }
+    }, null, 2);
   } else if (tab === 'lobechat') {
     noteEl.textContent = '通用第三方平台（LobeChat / New-API / One-API / Cherry Studio）。';
     codeEl.textContent = `渠道类型: OpenAI 兼容
@@ -771,4 +787,62 @@ curl -X POST "${base}/videos" \\
   -d '{"model":"muse-video-2.0","prompt":"海边日落，镜头缓慢推进","duration":6,"size":"16:9"}'`;
   }
 }
+
+/* ================= 主题切换 & Ctrl+K 快捷命令面板 ================= */
+function initTheme(){
+  const saved = _lsGet('muse2api_theme') || 'dark';
+  document.documentElement.dataset.theme = saved === 'light' ? 'light' : 'dark';
+  if ($('themeToggleBtn')) $('themeToggleBtn').textContent = saved === 'light' ? '☀️' : '🌙';
+}
+function toggleTheme(){
+  const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  _lsSet('muse2api_theme', next);
+  if ($('themeToggleBtn')) $('themeToggleBtn').textContent = next === 'light' ? '☀️' : '🌙';
+}
+initTheme();
+
+const _CMD_ITEMS = [
+  {label: '跳转到：账号池', key: 'pool', run: () => goTab('pool')},
+  {label: '跳转到：获取 Cookie', key: 'cookie', run: () => goTab('cookie')},
+  {label: '跳转到：任务记录', key: 'tasks', run: () => goTab('tasks')},
+  {label: '跳转到：媒体库', key: 'media', run: () => goTab('media')},
+  {label: '跳转到：接口测试', key: 'play', run: () => goTab('play')},
+  {label: '跳转到：接入文档', key: 'docs', run: () => goTab('docs')},
+  {label: '跳转到：系统设置', key: 'settings', run: () => goTab('settings')},
+  {label: '打开：客户端配置（无限画布 / MCP）', key: 'canvas mcp config', run: () => openClientSnippets(realKey, '主密钥')},
+  {label: '打开：子密钥自助门户 (/portal)', key: 'portal usage', run: () => window.open('/portal', '_blank', 'noopener')},
+  {label: '操作：切换亮色 / 暗色主题', key: 'theme dark light', run: () => toggleTheme()},
+  {label: '操作：立即刷新全部数据', key: 'refresh reload', run: () => refreshAll()},
+];
+function openCmdPalette(){
+  const dlg = $('cmdPaletteDialog');
+  if (!dlg) return;
+  if ($('cmdPaletteInput')) $('cmdPaletteInput').value = '';
+  renderCmdPalette();
+  if (!dlg.open) dlg.showModal();
+  $('cmdPaletteInput')?.focus();
+}
+function renderCmdPalette(){
+  const listEl = $('cmdPaletteList');
+  if (!listEl) return;
+  const q = ($('cmdPaletteInput')?.value || '').trim().toLowerCase();
+  const hits = _CMD_ITEMS.filter(it => !q || it.label.toLowerCase().includes(q) || it.key.includes(q));
+  listEl.innerHTML = hits.length
+    ? hits.map((it, idx) => `<button type="button" class="ghost" style="text-align:left;justify-content:flex-start" onclick="runCmdItem(${_CMD_ITEMS.indexOf(it)})">${esc(it.label)}</button>`).join('')
+    : '<span style="color:var(--muted);font-size:12px">无匹配命令</span>';
+}
+function runCmdItem(idx){
+  const dlg = $('cmdPaletteDialog');
+  if (dlg?.open) dlg.close();
+  const it = _CMD_ITEMS[idx];
+  if (it) it.run();
+}
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openCmdPalette();
+  }
+});
 
