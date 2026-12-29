@@ -1094,6 +1094,19 @@ class Store:
         with _LOCK:
             return sum(1 for t in self.tasks.values() if t.get("status") in _ACTIVE_TASK_STATUSES)
 
+    def snapshot_tasks(self) -> list[dict]:
+        with _LOCK:
+            return [dict(t) for t in self.tasks.values()]
+
+    def active_tasks_for_key(self, kid: str) -> int:
+        if not kid:
+            return 0
+        with _LOCK:
+            return sum(
+                1 for t in self.tasks.values()
+                if t.get("api_key_id") == kid and t.get("status") in _ACTIVE_TASK_STATUSES
+            )
+
     def update_task(self, tid: str, **kw):
         with _LOCK:
             t = self.tasks.get(tid)

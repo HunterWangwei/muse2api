@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 function _lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function _lsSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
+function _lsRemove(k){ try{ localStorage.removeItem(k); return true; }catch(e){ return false; } }
+let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
 let KEY = _lsGet(KEY_STORE) || _urlKey || '';
@@ -25,6 +27,7 @@ function setAuth(ok){
   $('keyBox').classList.toggle('miss', !ok);
   $('keyLbl').textContent = ok ? '✓ 已登录' : KEY ? 'API Key 无效' : 'API Key 必填';
   if (!ok && typeof stopAdminEventStream === 'function') stopAdminEventStream();
+  if (ok && typeof startAdminEventStream === 'function') startAdminEventStream();
 }
 
 let keyAttempt = 0;
@@ -36,19 +39,71 @@ $('key').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) saveKey();
 });
 
+function resetSessionState(){
+  realKey = '';
+  keyShown = false;
+  currentRole = 'admin';
+  _apiKeys = [];
+  _selectedApiKeys.clear();
+  if (typeof accounts !== 'undefined') accounts = [];
+  if (typeof allTasks !== 'undefined') allTasks = [];
+  if (typeof _allMedia !== 'undefined') _allMedia = [];
+  if (typeof _selectedMedia !== 'undefined') _selectedMedia.clear();
+  if (typeof _proxies !== 'undefined') _proxies = [];
+  if (typeof _playTemplates !== 'undefined') _playTemplates = [];
+  if (typeof generationQueueLoaded !== 'undefined') generationQueueLoaded = false;
+  if (typeof _canvasInfo !== 'undefined') _canvasInfo = null;
+  if (typeof _canvasMounted !== 'undefined') _canvasMounted = false;
+  _lsRemove('muse2api_canvas_bridge');
+  _lsRemove('muse2api_canvas_synced_fp');
+  _lsRemove('muse2api_role');
+  if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
+  if (typeof _snippetKey !== 'undefined') _snippetKey = '';
+  if (typeof _snippetLabel !== 'undefined') _snippetLabel = '';
+  if ($('snippetCode')) $('snippetCode').textContent = '';
+  if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
+  if ($('cmdText')) $('cmdText').textContent = '';
+  if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
+  if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
+  if ($('inKey')) $('inKey').value = '';
+  if ($('exKey')) $('exKey').value = '';
+  if ($('whEnabled')) $('whEnabled').checked = false;
+  if ($('whUrl')) $('whUrl').value = '';
+  if ($('whChatId')) $('whChatId').value = '';
+  if ($('whSecret')) $('whSecret').value = '';
+  if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  if ($('s3Enabled')) $('s3Enabled').checked = false;
+  if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
+  if ($('s3Endpoint')) $('s3Endpoint').value = '';
+  if ($('s3Bucket')) $('s3Bucket').value = '';
+  if ($('s3AccessKey')) $('s3AccessKey').value = '';
+  if ($('s3SecretKey')) $('s3SecretKey').value = '';
+  if ($('s3PublicBase')) $('s3PublicBase').value = '';
+  if ($('s3SecretState')) $('s3SecretState').textContent = '';
+  renderKey();
+  if (typeof renderPool === 'function') renderPool();
+  if (typeof renderTasks === 'function') renderTasks();
+  if (typeof renderMedia === 'function') renderMedia();
+  if (typeof renderApiKeys === 'function') renderApiKeys();
+  if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+  if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
+}
+
 async function saveKey(remember = true){
   const candidate = $('key').value.trim();
   const attempt = ++keyAttempt;
   if (!candidate){
     KEY = '';
-    localStorage.removeItem(KEY_STORE);
+    _lsRemove(KEY_STORE);
     authOK = null;
     if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+    resetSessionState();
     setAuth(false);
     toast('已清除 API Key', 'warn');
     return;
   }
   // Validate before replacing a working key or writing to browser storage.
+  let nextRole = 'admin';
   try {
     const r = await fetch('/admin/status', {headers:{Authorization:'Bearer ' + candidate}});
     if (attempt !== keyAttempt) return;
@@ -56,7 +111,15 @@ async function saveKey(remember = true){
       $('key').value = KEY;
       return toast('密钥无效，请检查粘贴的内容', 'bad');
     }
-    if (!r.ok || typeof (await r.json()).browser_running !== 'boolean') throw new Error();
+    if (r.status === 403){
+      let detail = '该密钥无权访问管理台（子 API Key 仅可用于 /v1/* 接口）';
+      try { const j = await r.json(); if (j && typeof j.detail === 'string' && j.detail) detail = j.detail; } catch(_) {}
+      $('key').value = KEY;
+      return toast(detail, 'bad');
+    }
+    const statusJson = r.ok ? await r.json() : null;
+    if (!statusJson || typeof statusJson.browser_running !== 'boolean') throw new Error();
+    nextRole = statusJson.role === 'viewer' ? 'viewer' : 'admin';
   } catch (e) {
     if (attempt === keyAttempt) toast('无法验证密钥，请稍后重试', 'warn');
     return;
@@ -64,12 +127,13 @@ async function saveKey(remember = true){
   if (attempt !== keyAttempt) return;
   KEY = candidate;
   if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+  resetSessionState();
+  currentRole = nextRole;
+  _lsSet('muse2api_role', currentRole);
   setAuth(true);
   if (remember){
-    try {
-      localStorage.setItem(KEY_STORE, KEY);
-      toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
-    } catch (e) { toast('本页已登录，浏览器未能保存密钥', 'warn'); }
+    if (_lsSet(KEY_STORE, KEY)) toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
+    else toast('本页已登录，浏览器未能保存密钥', 'warn');
   } else {
     toast('已验证，仅本页有效。点击「保存」可记住密钥', 'ok');
   }
@@ -100,6 +164,9 @@ async function api(path, opts){
     else if (r.ok && data) setAuth(true);
   }
   if (r.status === 401){
+    if (!checksAuth && data && typeof data.detail === 'string' && data.detail) {
+      throw new Error(data.detail);
+    }
     throw new Error('API Key 未填写或填写错误');
   }
   if (!r.ok) {
@@ -172,7 +239,9 @@ function cp(el){
 }
 
 /* ================= 页签 ================= */
-function goTab(name){
+let _skipCanvasAutoMountOnce = false;
+function goTab(name, opts){
+  if (name === 'canvas' && opts && opts.skipAutoMount) _skipCanvasAutoMountOnce = true;
   const b = document.querySelector(`nav.tabs button[data-t="${name}"]`);
   if (b) b.click();
 }
@@ -198,7 +267,11 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     b.classList.add('active');
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
-    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') loadCanvasInfo(true);
+    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') {
+      const skip = _skipCanvasAutoMountOnce;
+      _skipCanvasAutoMountOnce = false;
+      loadCanvasInfo(!skip);
+    }
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
     if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
@@ -228,9 +301,11 @@ async function loadApikey(){
     fillExtFields(d.base_url);
     $('cmdText').textContent = buildCmd(d.base_url);
   }catch(e){
+    realKey = '';
+    renderKey();
     $('inBase').value = location.origin + '/v1';
     fillExtFields(location.origin);
-    $('cmdText').textContent = '（先在右上角填入 API Key，这里会生成完整命令）';
+    $('cmdText').textContent = '（先在右上角填入管理员 API Key，这里会生成完整命令）';
   }
 }
 
@@ -353,6 +428,12 @@ async function loadApiKeys(){
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
     if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
+    _apiKeys = [];
+    _selectedApiKeys.clear();
+    if ($('apiKeyCount')) $('apiKeyCount').textContent = '0';
+    updateApiKeyBatchBar();
+    if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+    if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
     body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -812,11 +893,11 @@ function selectSnippetTab(tab){
         name: _snippetLabel,
         apiKey: key,
         models: [
-          { name: "muse-spark", capability: "text", scriptId: "openai-chat" },
+          { name: "muse-spark", capability: "text", scriptId: "openai-text" },
           { name: "muse-image", capability: "image", scriptId: "openai-image" },
           { name: "muse-image-2.0", capability: "image", scriptId: "openai-image" },
           { name: "muse-video", capability: "video", scriptId: "openai-video" },
-          { name: "muse-video-2.0", capability: "video", scriptId: "openai-video" }
+          { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" }
         ]
       }]
     }, null, 2) +
@@ -845,7 +926,7 @@ const body = {
   duration: Number(options.seconds) || 6,
   aspect_ratio: options.ratio && options.ratio !== "auto" ? options.ratio : undefined,
   resolution: options.resolution || undefined,
-  video_mode: options.videoMode || options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined),
+  video_mode: options.videoMode || (options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined)),
 };
 if (images.length) body.images = await Promise.all(images.map(toUrl));
 if (videos.length) body.videos = await Promise.all(videos.map(toUrl));

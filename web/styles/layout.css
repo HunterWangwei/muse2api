@@ -1,7 +1,7 @@
   /* ---------- 顶栏 ---------- */
   body>header{
     position:sticky;top:0;z-index:20;backdrop-filter:blur(16px);
-    background:rgba(8,12,21,.84);border-bottom:1px solid var(--line);
+    background:var(--header-bg);border-bottom:1px solid var(--line);
     box-shadow:0 4px 20px rgba(0,0,0,.22);
   }
   .hwrap{width:100%;max-width:none;margin:0;padding:12px clamp(12px,1.4vw,24px);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -14,7 +14,7 @@
     background:var(--panel);border:1px solid var(--line);color:var(--muted);white-space:nowrap;
     font-variant-numeric:tabular-nums;transition:border-color .15s,background .15s
   }
-  a.pill:hover{border-color:var(--line2);background:#162036;color:var(--text)}
+  a.pill:hover{border-color:var(--line2);background:var(--pill-hover);color:var(--text)}
   .pill b{color:var(--text);font-weight:600}
   .pill .led{width:7px;height:7px;border-radius:50%;background:var(--muted)}
   .pill.on .led{background:var(--ok);box-shadow:0 0 8px var(--ok)}
@@ -36,7 +36,7 @@
   aside.sidebar{
     flex:0 0 216px;width:216px;
     position:sticky;top:var(--header-h,58px);height:calc(100vh - var(--header-h,58px));overflow-y:auto;
-    background:linear-gradient(180deg,rgba(12,18,32,.92) 0%,rgba(9,14,25,.97) 100%);
+    background:var(--sidebar-bg);
     border-right:1px solid var(--line);
     padding:16px 12px 24px;display:flex;flex-direction:column
   }

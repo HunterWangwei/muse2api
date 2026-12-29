@@ -12,6 +12,24 @@
     --accent:#4f8cff; --accent2:#2563eb; --acc:var(--accent);
     --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --purple:#a78bfa;
     --radius:12px; --shadow:0 8px 28px rgba(0,0,0,.26);
+    --header-bg:rgba(8,12,21,.84);
+    --sidebar-bg:linear-gradient(180deg,rgba(12,18,32,.92) 0%,rgba(9,14,25,.97) 100%);
+    --sidebar-mobile-bg:rgba(12,18,32,.9);
+    --notice-bg:linear-gradient(90deg,rgba(251,191,36,.11) 0%,rgba(17,25,43,.92) 55%);
+    --subtab-bg:rgba(8,12,21,.45);
+    --code-bg:rgba(8,12,21,.7);
+    --code-fg:#93c5fd;
+    --bg-glow:rgba(29,51,102,.72);
+    --pill-hover:#162036;
+    --menu-bg:#131d33;
+    --toast-bg:rgba(17,25,43,.92);
+    --th-bg:rgba(13,19,34,.94);
+    --tbl-bg:rgba(8,12,21,.35);
+    --readonly-bg:rgba(13,19,34,.68);
+    --readonly-fg:#cbd5e1;
+    --secondary-fg:#93c5fd;
+    --secondary-hover-fg:#dbeafe;
+    --step-visual-bg:rgba(8,12,21,.65);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -20,6 +38,24 @@
     --accent:#2563eb; --accent2:#1d4ed8; --acc:var(--accent);
     --ok:#059669; --bad:#dc2626; --warn:#b45309; --purple:#7c3aed;
     --shadow:0 8px 24px rgba(15,23,42,.08);
+    --header-bg:rgba(255,255,255,.88);
+    --sidebar-bg:linear-gradient(180deg,rgba(255,255,255,.96) 0%,rgba(244,246,251,.98) 100%);
+    --sidebar-mobile-bg:rgba(255,255,255,.96);
+    --notice-bg:linear-gradient(90deg,rgba(251,191,36,.14) 0%,rgba(255,255,255,.96) 55%);
+    --subtab-bg:rgba(238,242,248,.92);
+    --code-bg:rgba(226,232,240,.85);
+    --code-fg:#1d4ed8;
+    --bg-glow:rgba(147,197,253,.35);
+    --pill-hover:#e2e8f0;
+    --menu-bg:#ffffff;
+    --toast-bg:rgba(255,255,255,.96);
+    --th-bg:rgba(238,242,248,.96);
+    --tbl-bg:rgba(255,255,255,.85);
+    --readonly-bg:rgba(238,242,248,.9);
+    --readonly-fg:#334155;
+    --secondary-fg:#1d4ed8;
+    --secondary-hover-fg:#1e3a8a;
+    --step-visual-bg:rgba(238,242,248,.88);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
@@ -28,7 +64,7 @@
   *::-webkit-scrollbar-thumb:hover{background:#3b4d71;background-clip:content-box}
   body{
     margin:0;
-    background:radial-gradient(1200px 620px at 14% -10%,rgba(29,51,102,.72) 0%,var(--bg) 56%) no-repeat,var(--bg);
+    background:radial-gradient(1200px 620px at 14% -10%,var(--bg-glow) 0%,var(--bg) 56%) no-repeat,var(--bg);
     color:var(--text);
     font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;
@@ -42,7 +78,7 @@
   /* ---------- 顶栏 ---------- */
   body>header{
     position:sticky;top:0;z-index:20;backdrop-filter:blur(16px);
-    background:rgba(8,12,21,.84);border-bottom:1px solid var(--line);
+    background:var(--header-bg);border-bottom:1px solid var(--line);
     box-shadow:0 4px 20px rgba(0,0,0,.22);
   }
   .hwrap{width:100%;max-width:none;margin:0;padding:12px clamp(12px,1.4vw,24px);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -55,7 +91,7 @@
     background:var(--panel);border:1px solid var(--line);color:var(--muted);white-space:nowrap;
     font-variant-numeric:tabular-nums;transition:border-color .15s,background .15s
   }
-  a.pill:hover{border-color:var(--line2);background:#162036;color:var(--text)}
+  a.pill:hover{border-color:var(--line2);background:var(--pill-hover);color:var(--text)}
   .pill b{color:var(--text);font-weight:600}
   .pill .led{width:7px;height:7px;border-radius:50%;background:var(--muted)}
   .pill.on .led{background:var(--ok);box-shadow:0 0 8px var(--ok)}
@@ -77,7 +113,7 @@
   aside.sidebar{
     flex:0 0 216px;width:216px;
     position:sticky;top:var(--header-h,58px);height:calc(100vh - var(--header-h,58px));overflow-y:auto;
-    background:linear-gradient(180deg,rgba(12,18,32,.92) 0%,rgba(9,14,25,.97) 100%);
+    background:var(--sidebar-bg);
     border-right:1px solid var(--line);
     padding:16px 12px 24px;display:flex;flex-direction:column
   }
@@ -145,12 +181,12 @@
   .card-bar-right{display:flex;gap:8px;align-items:center}
   .hint{color:var(--muted);font-size:12.5px;margin:2px 0 12px;line-height:1.65}
   .hint code,#extensionUpgradeNotice code{
-    background:rgba(8,12,21,.7);border:1px solid var(--line);border-radius:5px;
-    padding:1px 6px;font-size:12px;color:#93c5fd
+    background:var(--code-bg);border:1px solid var(--line);border-radius:5px;
+    padding:1px 6px;font-size:12px;color:var(--code-fg)
   }
   .notice-card{
     display:flex;align-items:flex-start;gap:12px;position:relative;
-    background:linear-gradient(90deg,rgba(251,191,36,.11) 0%,rgba(17,25,43,.92) 55%);
+    background:var(--notice-bg);
     border:1px solid rgba(251,191,36,.42);border-radius:var(--radius);
     padding:13px 16px;margin-bottom:16px;font-size:13px;line-height:1.7;
     box-shadow:var(--shadow)
@@ -187,7 +223,7 @@
   .cookie-shell{padding:0;overflow:hidden}
   .subtabs-bar{
     display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-    padding:12px 18px;background:rgba(8,12,21,.45);border-bottom:1px solid var(--line)
+    padding:12px 18px;background:var(--subtab-bg);border-bottom:1px solid var(--line)
   }
   .subtabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .subtab{
@@ -212,7 +248,7 @@
     border-radius:10px;padding:11px 15px;font-size:12.5px;line-height:1.7;color:var(--text)
   }
   .callout-warn b{color:var(--warn)}
-  .callout-warn code{background:rgba(8,12,21,.7);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:#93c5fd}
+  .callout-warn code{background:var(--code-bg);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--code-fg)}
   .copt-panel{display:none;padding:18px 20px}.copt-panel.active{display:block;animation:fade .16s ease}
   .stepbox{display:flex;gap:14px;align-items:flex-start;padding:18px 0;border-bottom:1px solid rgba(31,42,64,.7)}
   .stepbox:last-child{border-bottom:0;padding-bottom:2px}
@@ -222,7 +258,7 @@
   .step-main{min-width:0}
   .step-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   .step-visual{
-    background:rgba(8,12,21,.65);border:1px solid var(--line);border-radius:11px;
+    background:var(--step-visual-bg);border:1px solid var(--line);border-radius:11px;
     padding:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)
   }
   .viz-unzip{display:flex;align-items:center;justify-content:center;gap:14px;padding:6px 0}
@@ -243,7 +279,7 @@
   .viz-sw::after{content:"";position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:50%;background:#fff}
   .viz-ext-btns{display:flex;gap:6px}
   .viz-pill{padding:4px 9px;border-radius:6px;border:1px solid var(--line2);background:var(--panel);color:var(--muted);font-size:11px}
-  .viz-pill.hi{border-color:rgba(79,140,255,.6);background:rgba(79,140,255,.16);color:#93c5fd;font-weight:600}
+  .viz-pill.hi{border-color:rgba(79,140,255,.6);background:rgba(79,140,255,.16);color:var(--secondary-fg);font-weight:600}
   .viz-popup-wrap{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
   .viz-toolbar{width:100%;display:flex;align-items:center;justify-content:space-between;padding:5px 8px;background:var(--panel);border:1px solid var(--line);border-radius:7px}
   .viz-url-mini{font-family:ui-monospace,monospace;font-size:11px;color:var(--muted)}
@@ -275,7 +311,7 @@
     display:flex;align-items:center;justify-content:center
   }
   .olsteps>li>b{color:var(--text)}
-  .olsteps>li>code{background:var(--bg2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:#93c5fd}
+  .olsteps>li>code{background:var(--code-bg);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--code-fg)}
   kbd{
     display:inline-block;background:var(--bg2);border:1px solid var(--line2);border-bottom-width:2px;
     border-radius:5px;padding:1px 7px;font-size:11.5px;color:var(--text);line-height:1.6;white-space:nowrap
@@ -312,17 +348,17 @@
   .stat.c .stat-ic{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.35);color:#38bdf8}
   .stat .k{color:var(--muted);font-size:12px;margin-bottom:2px;white-space:nowrap}
   .stat .v{font-size:26px;font-weight:700;letter-spacing:.2px;line-height:1.2;font-variant-numeric:tabular-nums}
-  .stat.g .v{color:var(--ok)}.stat.r .v{color:var(--bad)}.stat.y .v{color:var(--warn)}.stat.b .v{color:#60a5fa}.stat.p .v{color:#c4b5fd}.stat.c .v{color:#38bdf8}
+  .stat.g .v{color:var(--ok)}.stat.r .v{color:var(--bad)}.stat.y .v{color:var(--warn)}.stat.b .v{color:#60a5fa}.stat.p .v{color:var(--purple)}.stat.c .v{color:#38bdf8}
 
   /* ---------- 表单 ---------- */
   label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:5px;font-weight:500}
-  input[type=text],input[type=number],.proxy-dialog input[type=password],textarea,select{
+  input[type=text],input[type=number],input[type=url],input[type=search],input[type=date],input[type=password]:not(#key),textarea,select{
     width:100%;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:9px;
     padding:9px 12px;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;font-family:inherit
   }
   input::placeholder,textarea::placeholder{color:rgba(147,160,184,.55)}
-  input[type=text]:hover,input[type=number]:hover,.proxy-dialog input[type=password]:hover,textarea:hover,select:hover{border-color:var(--line2)}
-  input[readonly]{background:rgba(13,19,34,.68);border-style:dashed;color:#cbd5e1;cursor:text}
+  input[type=text]:hover,input[type=number]:hover,input[type=url]:hover,input[type=search]:hover,input[type=date]:hover,input[type=password]:not(#key):hover,textarea:hover,select:hover{border-color:var(--line2)}
+  input[readonly]{background:var(--readonly-bg);border-style:dashed;color:var(--readonly-fg);cursor:text}
   textarea{font-family:ui-monospace,monospace;resize:vertical;line-height:1.55}
   input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,140,255,.16)}
   dialog.proxy-dialog{
@@ -349,9 +385,9 @@
   button:active{transform:translateY(1px)}
   button:disabled{opacity:.45;cursor:not-allowed;transform:none}
   button.secondary{
-    background:rgba(79,140,255,.12);border:1px solid rgba(79,140,255,.36);color:#93c5fd;box-shadow:none
+    background:rgba(79,140,255,.12);border:1px solid rgba(79,140,255,.36);color:var(--secondary-fg);box-shadow:none
   }
-  button.secondary:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.62);color:#dbeafe}
+  button.secondary:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.62);color:var(--secondary-hover-fg)}
   button.ghost{background:rgba(255,255,255,.02);border:1px solid var(--line);color:var(--text);box-shadow:none}
   button.ghost:hover{background:rgba(255,255,255,.07);border-color:var(--line2)}
   button.danger{background:rgba(248,113,113,.04);border:1px solid rgba(248,113,113,.38);color:var(--bad);box-shadow:none}
@@ -360,10 +396,10 @@
   button.primary-lg{padding:11px 24px;font-size:13.5px}
 
   /* ---------- 表格 ---------- */
-  .tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:rgba(8,12,21,.35)}
+  .tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--tbl-bg)}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{
-    background:rgba(13,19,34,.94);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;
+    background:var(--th-bg);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;
     text-align:left;padding:10px 12px;white-space:nowrap;border-bottom:1px solid var(--line2)
   }
   td{padding:10px 12px;border-bottom:1px solid rgba(31,42,64,.62);vertical-align:middle}
@@ -413,9 +449,9 @@
   .pg-dots{color:var(--muted);padding:0 4px;font-size:12px}
   .pager-size{min-width:96px;padding:5px 9px;font-size:12px;border-radius:7px}
   a.badge{transition:background .15s,border-color .15s,color .15s;cursor:pointer}
-  a.badge.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:#93c5fd}
+  a.badge.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:var(--secondary-fg)}
   a.badge.mute:hover{background:rgba(255,255,255,.07);border-color:var(--line2);color:var(--text)}
-  a.badge.bad:hover{background:rgba(248,113,113,.22);border-color:rgba(248,113,113,.65);color:#fca5a5}
+  a.badge.bad:hover{background:rgba(248,113,113,.22);border-color:rgba(248,113,113,.65);color:var(--bad)}
   .acts{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
   .act-btn{display:inline-flex;align-items:center;gap:4px;padding:5px 10px!important;font-size:12px!important}
   .act-btn svg{width:13px;height:13px;opacity:.85;flex:0 0 13px}
@@ -437,7 +473,7 @@
   .more-trigger:hover,.more-trigger[aria-expanded="true"]{color:var(--text)!important;border-color:var(--line2)!important;background:rgba(255,255,255,.08)!important}
   .more-menu{
     display:none;position:fixed;z-index:80;min-width:142px;padding:5px;
-    background:#131d33;border:1px solid var(--line2);border-radius:10px;
+    background:var(--menu-bg);border:1px solid var(--line2);border-radius:10px;
     box-shadow:0 14px 36px rgba(0,0,0,.6)
   }
   .more-menu.open{display:flex;flex-direction:column;gap:2px}
@@ -445,11 +481,11 @@
     width:100%;text-align:left;background:transparent;border:0;box-shadow:none;
     color:var(--text);padding:7px 10px;font-size:12.5px;border-radius:7px;font-weight:450
   }
-  .more-menu button:hover{background:rgba(79,140,255,.14);color:#fff}
+  .more-menu button:hover{background:rgba(79,140,255,.14);color:var(--text)}
   .more-menu button:active{transform:none}
   .more-menu .menu-sep{height:1px;background:var(--line);margin:3px 4px}
   .more-menu button.danger-item{color:var(--bad)}
-  .more-menu button.danger-item:hover{background:rgba(248,113,113,.15);color:#fca5a5}
+  .more-menu button.danger-item:hover{background:rgba(248,113,113,.15);color:var(--bad)}
   #poolBody td.ellip{display:table-cell;white-space:normal;overflow-wrap:anywhere}
   #poolBody .note-ellip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:240px;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
   #poolBody .proxy-summary{display:block;max-width:100%}
@@ -464,7 +500,7 @@
   .media-seg .seg-btn:hover{color:var(--text);background:rgba(255,255,255,.04)}
   .media-seg .seg-btn:active{transform:none}
   .media-seg .seg-btn.active{background:var(--accent2);color:#fff;font-weight:600}
-  .icon-btn.is-active{border-color:rgba(79,140,255,.65)!important;background:rgba(79,140,255,.16)!important;color:#93c5fd!important}
+  .icon-btn.is-active{border-color:rgba(79,140,255,.65)!important;background:rgba(79,140,255,.16)!important;color:var(--secondary-fg)!important}
   .sel-del-btn{gap:5px;padding:5px 9px!important;font-variant-numeric:tabular-nums;font-weight:600}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
   .grid>.empty{grid-column:1 / -1}
@@ -517,9 +553,9 @@
   .tile-ic-btn svg{width:14px;height:14px}
   .tile-ic-btn:hover{background:rgba(255,255,255,.08);border-color:var(--line2);color:var(--text)}
   .tile-ic-btn.info{color:#7cb0ff;border-color:rgba(79,140,255,.32);background:rgba(79,140,255,.1)}
-  .tile-ic-btn.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:#bfdbfe}
+  .tile-ic-btn.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:var(--secondary-fg)}
   .tile-ic-btn.danger{margin-left:auto;color:var(--bad);border-color:rgba(248,113,113,.3);background:rgba(248,113,113,.07)}
-  .tile-ic-btn.danger:hover{background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.65);color:#fca5a5}
+  .tile-ic-btn.danger:hover{background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.65);color:var(--bad)}
 
   /* ---------- 结果预览 ---------- */
   .result{margin-top:14px;padding:14px;background:var(--bg2);border:1px dashed var(--line2);border-radius:var(--radius);display:none}
@@ -530,7 +566,7 @@
   /* ---------- 提示条 ---------- */
   #toasts{position:fixed;right:20px;bottom:20px;z-index:99;display:flex;flex-direction:column;gap:9px;align-items:flex-end}
   .toast{
-    background:rgba(17,25,43,.92);backdrop-filter:blur(12px);
+    background:var(--toast-bg);backdrop-filter:blur(12px);
     border:1px solid var(--line2);border-left:3px solid var(--accent);border-radius:10px;
     padding:11px 15px;font-size:13px;max-width:380px;
     box-shadow:0 12px 34px rgba(0,0,0,.55);animation:slide .2s ease
@@ -547,7 +583,7 @@
     background:var(--panel);border:1px solid var(--line2);color:var(--muted);border-radius:6px;
     cursor:pointer;transition:.15s
   }
-  pre.code .cp:hover{color:var(--text);border-color:var(--accent);background:#17223a}
+  pre.code .cp:hover{color:var(--text);border-color:var(--accent);background:var(--pill-hover)}
   .k{color:var(--purple)}.s{color:#7ee2a8}.c{color:#64718a}
   .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
   @keyframes sp{to{transform:rotate(360deg)}}
@@ -565,7 +601,7 @@
   .banner.show{display:flex}
   .banner .ic{font-size:20px;line-height:1.2}
   .banner b{color:var(--warn)}
-  .banner code{background:rgba(0,0,0,.35);padding:2px 7px;border-radius:5px;color:#7dd3fc;font-size:12.5px}
+  .banner code{background:var(--code-bg);padding:2px 7px;border-radius:5px;color:var(--code-fg);font-size:12.5px}
   .keybox.miss{border-color:rgba(251,191,36,.75);box-shadow:0 0 0 3px rgba(251,191,36,.12);animation:pulse 1.8s infinite}
   @keyframes pulse{0%,100%{box-shadow:0 0 0 3px rgba(251,191,36,.12)}50%{box-shadow:0 0 0 5px rgba(251,191,36,.05)}}
   .keybox .lbl{font-size:11.5px;color:var(--muted);padding-left:4px;white-space:nowrap}
@@ -575,7 +611,7 @@
     width:auto;flex:0 0 auto;background:var(--panel);color:var(--text);
     border:1px solid var(--line2);border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer
   }
-  .langsel:hover{border-color:#3d5078;background:#162036}
+  .langsel:hover{border-color:var(--line2);background:var(--pill-hover)}
   .updpill-alert{border-color:rgba(251,191,36,.8)!important;background:rgba(251,191,36,.15)!important;color:var(--warn)!important;animation:pulse 1.6s infinite}
   footer a:hover{text-decoration:underline;text-underline-offset:3px}
 
@@ -610,7 +646,7 @@
     aside.sidebar{
       position:static;width:100%;height:auto;flex:none;
       border-right:0;border-bottom:1px solid var(--line);
-      padding:8px 12px;background:rgba(12,18,32,.9)
+      padding:8px 12px;background:var(--sidebar-mobile-bg)
     }
     .nav-group{display:none}
     nav.tabs{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:6px}
@@ -1380,6 +1416,16 @@
 
     <div id="canvasFrameWrap" style="display:none">
       <iframe id="canvasFrame" title="无限画布" style="width:100%;height:calc(100vh - 185px);min-height:620px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)" allow="clipboard-read; clipboard-write"></iframe>
+    </div>
+
+    <div class="card" id="canvasExternalBox" style="display:none">
+      <h3>已配置外接无限画布</h3>
+      <div class="hint" style="line-height:1.7">
+        当前服务通过 <code>MUSE2API_CANVAS_URL</code> 挂载了外部无限画布地址。出于安全考虑，打开时不会在 URL 参数中拼接 API Key，请在新页面渠道设置中填入 <code>BASE URL</code> 与密钥。
+      </div>
+      <div style="margin-top:10px">
+        <a id="canvasExternalLink" class="btnlike" href="#" target="_blank" rel="noopener noreferrer">打开外接无限画布 ↗</a>
+      </div>
     </div>
 
     <div class="card" id="canvasUnavailableBox" style="display:none">
@@ -2339,8 +2385,6 @@ const I18N_EN = {
   "独立排队时限（秒，0 为不限）": "Separate queue timeout (seconds; 0 = unlimited)",
   "保存排队设置": "Save queue settings",
   "排队设置已保存": "Queue settings saved",
-  "清理失败记录": "Clear failed",
-  "清理临时缓存": "Clean temp cache",
   "预览存储清理": "Preview storage cleanup",
   "同时清理超期媒体原件": "Also delete expired media originals",
   "默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。": "By default only expired downloads and orphaned thumbnails are removed. Check the box to also apply the server's retention policy to media originals.",
@@ -2349,31 +2393,13 @@ const I18N_EN = {
   "搜索文件名…": "Search filename…",
   "测试使用的 API Key": "API Key for testing",
   "当前管理员主密钥": "Current admin master key",
-  "多 API Key 与权限管理": "Multi-API-Key & Access Control",
-  "+ 新建 API Key": "+ New API Key",
-  "运行状态概览": "Runtime Overview",
-  "服务版本": "Version",
-  "运行时长": "Uptime",
-  "并发槽位": "Concurrency",
-  "活跃任务": "Active tasks",
-  "媒体占用": "Media usage",
-  "自定义": "Custom",
-  "配置": "Config",
   "预览图片": "Preview image",
   "复制链接": "Copy link",
   "复用提示词": "Reuse prompt",
   "复用": "Reuse",
-  "在线流式对话测试": "Streaming Chat Test",
-  "开始对话": "Start chat",
-  "停止": "Stop",
-  "解除全部冷却": "Clear all cooldowns",
-  "搜索标签 / ID / 代理": "Search label / ID / proxy",
-  "全部状态": "All statuses",
-  "冷却中": "Cooling",
   "模型": "Model",
   "已填入接口测试页": "Copied prompt to Playground",
   "批量测试": "Batch test",
-  "导出 JSON": "Export JSON",
   "详情": "Details",
   "任务详情": "Task details",
   "复制诊断报告": "Copy diagnostics",
@@ -2398,6 +2424,19 @@ const I18N_EN = {
   "全部分组": "All groups",
   "设置分组": "Edit groups",
   "打包下载 ZIP": "Download ZIP",
+  "打包下载 ZIP (": "Download ZIP (",
+  "清理已禁用": "Delete disabled",
+  "重复会话去重": "Deduplicate sessions",
+  "重试失败任务": "Retry failed",
+  "导出 JSON": "Export JSON",
+  "批量启用": "Enable selected",
+  "批量禁用": "Disable selected",
+  "重置今日配额": "Reset daily quota",
+  "批量删除": "Delete selected",
+  "全部测速": "Test all",
+  "清空投递历史": "Clear history",
+  "⚡ 预检容量": "⚡ Preflight",
+  "云端外链": "Cloud URL",
   "Webhook 消息通知": "Webhook Notifications",
   "启用通知": "Enable notifications",
   "通知格式": "Format",
@@ -3059,7 +3098,7 @@ const I18N_EN_HTML = {
   "cli-script-hint": "\n        If you prefer the command line, or want to log in with a separate browser (without touching your everyday browser), you can use this script.\n        It only uses the Python standard library and <b>needs nothing installed via pip</b>.\n      ",
   "vml-role": "Optional workspace token; <b>not required for import</b>",
   "lifetime-hint": "Session validity is determined by upstream authentication. hatch_vml is an optional workspace token that may be absent or reissued; its absence or expiry alone does not prove the login is invalid. Test the account after import. Log in and import again when the upstream returns HTTP 401.",
-  "docs-intro": "\n        The API follows the OpenAI style; downstream projects only need to change <code>base_url</code> and <code>api_key</code>.\n        <br>BASE URL: <code id=\"dBase\">—</code>\n      ",
+  "docs-intro": "\n        The API follows the OpenAI style; downstream projects only need to change <code>base_url</code> and <code>api_key</code>.\n        <br>BASE URL: <code id=\"dBase\">—</code> · <a href=\"/docs\" target=\"_blank\" rel=\"noopener noreferrer\">OpenAPI Swagger (/docs) ↗</a> · <a href=\"/portal\" target=\"_blank\" rel=\"noopener noreferrer\">Self-Service Portal (/portal) ↗</a>\n      ",
   "models-hint": "\n        Exposes all 5 models: <code>muse-spark</code> (chat/code/vision), <code>muse-image</code>, <code>muse-image-2.0</code>, <code>muse-video</code>, and <code>muse-video-2.0</code>.\n        Call <code>GET /v1/models</code> or <code>GET /v1/models/{model_id}</code> to retrieve full <code>type</code>, <code>capabilities</code>, <code>input_modalities</code>, <code>output_modalities</code>, <code>default_endpoint</code>, aspect ratios, durations, and supported endpoints (automatically filtered by API Key permissions for clients like Infinite Canvas). Common aliases like <code>gpt-4o</code>, <code>claude-sonnet-4</code>, and <code>dall-e-3</code> are mapped automatically.\n      ",
   "auth-hint": "\n        Except for <code>/healthz</code>, <code>/readyz</code> and <code>/v1/media/*</code>, all endpoints require\n        <code>Authorization: Bearer &lt;API Key&gt;</code>. The API Key is configured in\n        <code>MUSE2API_KEY</code> in <code>/opt/muse2api/.env</code> on the server.\n      ",
   "model-alias-hint": "\n        <b>Any model name works</b>: common names (<code>gpt-4o</code>, <code>gpt-5</code>,\n        <code>claude-sonnet-4</code>, <code>deepseek-chat</code>, <code>gemini-2.5-pro</code>, etc.)\n        are mapped to the matching capability automatically; unknown names are passed through unchanged. muse.ai routes automatically anyway,\n        so the result is the same.\n      ",
@@ -3094,6 +3133,9 @@ const I18N_EN_PATTERNS = ([
   ["额度：(.*?)，周用量已用 (.*?)%", "Quota: $1, weekly usage $2% used"],
   ["已于 (.*?) 过期（按 hatch_vml 约 2 天寿命推算，未取到精确 expires）", "Expired at $1 (estimated from the ~2-day hatch_vml lifetime; exact expiry not available)"],
   ["已于 (.*?) 过期（hatch_vml 实测到期时间）", "Expired at $1 (measured hatch_vml expiry)"],
+  ["当前租约到期：(.*)", "Current lease expires: $1"],
+  ["登录会话 \\(hatch_sess\\)：(.*)", "Login session (hatch_sess): $1"],
+  ["免密续签令牌 \\(One-Tap\\)：(.*)", "Passwordless renewal token (One-Tap): $1"],
   ["到期时间：(.*?)（按 hatch_vml 约 2 天寿命推算，未取到精确 expires）", "Expires at: $1 (estimated from the ~2-day hatch_vml lifetime; exact expiry not available)"],
   ["到期时间：(.*?)（hatch_vml 实测到期时间）", "Expires at: $1 (measured hatch_vml expiry)"],
   ["剩 ([\\d.]+) 天", "$1 d left"],
@@ -3145,10 +3187,10 @@ const I18N_EN_PATTERNS = ([
   ["✓ (.*)，服务正在重启，就绪后将自动刷新页面…", "✓ $1; the service is restarting and the page will refresh when it is ready…"],
   ["(\\S+) \\((.*?)\\) → (\\S+) \\((.*?)\\)", "$1 ($2) → $3 ($4)"],
   ["(.*) 等 (\\d+) 个", "$1 and $2 in total"],
-  ["([✓✗] )(.*)", "$1$2"],
   ["✓ 会话有效，可正常生成；额度已刷新：(.*?)%", "✓ Session valid; generation should work; quota refreshed: $1%"],
   ["✓ 会话有效，可正常生成；额度读取失败：(.*)", "✓ Session valid; generation should work; quota read failed: $1"],
   ["✓ 已成功更新至最新版本 (.+?) \\(([^()]*)\\)，服务正在重启，就绪后将自动刷新页面…", "✓ Successfully updated to the latest version $1 ($2); the service is restarting and the page will refresh automatically when ready…"],
+  ["([✓✗] )(.*)", "$1$2"],
   ["指定账号 (.+?) 不存在或已禁用", "Account $1 does not exist or is disabled"],
   ["请求参数校验失败：(.*)", "Request parameter validation failed: $1"],
   ["会话正常 \\(VM: (.*?)\\)", "Session OK (VM: $1)"],
@@ -3180,7 +3222,6 @@ const I18N_EN_PATTERNS = ([
   ["期望生成视频，但提取成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the extracted result is an image ($1); refusing to deliver an image as a video"],
   ["期望生成视频，但下载成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the downloaded result is an image ($1); refusing to deliver an image as a video"],
   ["CDP (\\S+) 超时", "CDP $1 timed out"],
-  ["✗ (.+)", "✗ $1"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -3253,6 +3294,8 @@ if (LANG === 'en') {
 const $ = id => document.getElementById(id);
 function _lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function _lsSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
+function _lsRemove(k){ try{ localStorage.removeItem(k); return true; }catch(e){ return false; } }
+let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
 let KEY = _lsGet(KEY_STORE) || _urlKey || '';
@@ -3276,6 +3319,7 @@ function setAuth(ok){
   $('keyBox').classList.toggle('miss', !ok);
   $('keyLbl').textContent = ok ? '✓ 已登录' : KEY ? 'API Key 无效' : 'API Key 必填';
   if (!ok && typeof stopAdminEventStream === 'function') stopAdminEventStream();
+  if (ok && typeof startAdminEventStream === 'function') startAdminEventStream();
 }
 
 let keyAttempt = 0;
@@ -3287,19 +3331,71 @@ $('key').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) saveKey();
 });
 
+function resetSessionState(){
+  realKey = '';
+  keyShown = false;
+  currentRole = 'admin';
+  _apiKeys = [];
+  _selectedApiKeys.clear();
+  if (typeof accounts !== 'undefined') accounts = [];
+  if (typeof allTasks !== 'undefined') allTasks = [];
+  if (typeof _allMedia !== 'undefined') _allMedia = [];
+  if (typeof _selectedMedia !== 'undefined') _selectedMedia.clear();
+  if (typeof _proxies !== 'undefined') _proxies = [];
+  if (typeof _playTemplates !== 'undefined') _playTemplates = [];
+  if (typeof generationQueueLoaded !== 'undefined') generationQueueLoaded = false;
+  if (typeof _canvasInfo !== 'undefined') _canvasInfo = null;
+  if (typeof _canvasMounted !== 'undefined') _canvasMounted = false;
+  _lsRemove('muse2api_canvas_bridge');
+  _lsRemove('muse2api_canvas_synced_fp');
+  _lsRemove('muse2api_role');
+  if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
+  if (typeof _snippetKey !== 'undefined') _snippetKey = '';
+  if (typeof _snippetLabel !== 'undefined') _snippetLabel = '';
+  if ($('snippetCode')) $('snippetCode').textContent = '';
+  if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
+  if ($('cmdText')) $('cmdText').textContent = '';
+  if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
+  if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
+  if ($('inKey')) $('inKey').value = '';
+  if ($('exKey')) $('exKey').value = '';
+  if ($('whEnabled')) $('whEnabled').checked = false;
+  if ($('whUrl')) $('whUrl').value = '';
+  if ($('whChatId')) $('whChatId').value = '';
+  if ($('whSecret')) $('whSecret').value = '';
+  if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  if ($('s3Enabled')) $('s3Enabled').checked = false;
+  if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
+  if ($('s3Endpoint')) $('s3Endpoint').value = '';
+  if ($('s3Bucket')) $('s3Bucket').value = '';
+  if ($('s3AccessKey')) $('s3AccessKey').value = '';
+  if ($('s3SecretKey')) $('s3SecretKey').value = '';
+  if ($('s3PublicBase')) $('s3PublicBase').value = '';
+  if ($('s3SecretState')) $('s3SecretState').textContent = '';
+  renderKey();
+  if (typeof renderPool === 'function') renderPool();
+  if (typeof renderTasks === 'function') renderTasks();
+  if (typeof renderMedia === 'function') renderMedia();
+  if (typeof renderApiKeys === 'function') renderApiKeys();
+  if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+  if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
+}
+
 async function saveKey(remember = true){
   const candidate = $('key').value.trim();
   const attempt = ++keyAttempt;
   if (!candidate){
     KEY = '';
-    localStorage.removeItem(KEY_STORE);
+    _lsRemove(KEY_STORE);
     authOK = null;
     if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+    resetSessionState();
     setAuth(false);
     toast('已清除 API Key', 'warn');
     return;
   }
   // Validate before replacing a working key or writing to browser storage.
+  let nextRole = 'admin';
   try {
     const r = await fetch('/admin/status', {headers:{Authorization:'Bearer ' + candidate}});
     if (attempt !== keyAttempt) return;
@@ -3307,7 +3403,15 @@ async function saveKey(remember = true){
       $('key').value = KEY;
       return toast('密钥无效，请检查粘贴的内容', 'bad');
     }
-    if (!r.ok || typeof (await r.json()).browser_running !== 'boolean') throw new Error();
+    if (r.status === 403){
+      let detail = '该密钥无权访问管理台（子 API Key 仅可用于 /v1/* 接口）';
+      try { const j = await r.json(); if (j && typeof j.detail === 'string' && j.detail) detail = j.detail; } catch(_) {}
+      $('key').value = KEY;
+      return toast(detail, 'bad');
+    }
+    const statusJson = r.ok ? await r.json() : null;
+    if (!statusJson || typeof statusJson.browser_running !== 'boolean') throw new Error();
+    nextRole = statusJson.role === 'viewer' ? 'viewer' : 'admin';
   } catch (e) {
     if (attempt === keyAttempt) toast('无法验证密钥，请稍后重试', 'warn');
     return;
@@ -3315,12 +3419,13 @@ async function saveKey(remember = true){
   if (attempt !== keyAttempt) return;
   KEY = candidate;
   if (typeof stopAdminEventStream === 'function') stopAdminEventStream();
+  resetSessionState();
+  currentRole = nextRole;
+  _lsSet('muse2api_role', currentRole);
   setAuth(true);
   if (remember){
-    try {
-      localStorage.setItem(KEY_STORE, KEY);
-      toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
-    } catch (e) { toast('本页已登录，浏览器未能保存密钥', 'warn'); }
+    if (_lsSet(KEY_STORE, KEY)) toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
+    else toast('本页已登录，浏览器未能保存密钥', 'warn');
   } else {
     toast('已验证，仅本页有效。点击「保存」可记住密钥', 'ok');
   }
@@ -3351,6 +3456,9 @@ async function api(path, opts){
     else if (r.ok && data) setAuth(true);
   }
   if (r.status === 401){
+    if (!checksAuth && data && typeof data.detail === 'string' && data.detail) {
+      throw new Error(data.detail);
+    }
     throw new Error('API Key 未填写或填写错误');
   }
   if (!r.ok) {
@@ -3423,7 +3531,9 @@ function cp(el){
 }
 
 /* ================= 页签 ================= */
-function goTab(name){
+let _skipCanvasAutoMountOnce = false;
+function goTab(name, opts){
+  if (name === 'canvas' && opts && opts.skipAutoMount) _skipCanvasAutoMountOnce = true;
   const b = document.querySelector(`nav.tabs button[data-t="${name}"]`);
   if (b) b.click();
 }
@@ -3449,7 +3559,11 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     b.classList.add('active');
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
-    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') loadCanvasInfo(true);
+    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') {
+      const skip = _skipCanvasAutoMountOnce;
+      _skipCanvasAutoMountOnce = false;
+      loadCanvasInfo(!skip);
+    }
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
     if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
@@ -3479,9 +3593,11 @@ async function loadApikey(){
     fillExtFields(d.base_url);
     $('cmdText').textContent = buildCmd(d.base_url);
   }catch(e){
+    realKey = '';
+    renderKey();
     $('inBase').value = location.origin + '/v1';
     fillExtFields(location.origin);
-    $('cmdText').textContent = '（先在右上角填入 API Key，这里会生成完整命令）';
+    $('cmdText').textContent = '（先在右上角填入管理员 API Key，这里会生成完整命令）';
   }
 }
 
@@ -3604,6 +3720,12 @@ async function loadApiKeys(){
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
     if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
+    _apiKeys = [];
+    _selectedApiKeys.clear();
+    if ($('apiKeyCount')) $('apiKeyCount').textContent = '0';
+    updateApiKeyBatchBar();
+    if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
+    if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
     body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -4063,11 +4185,11 @@ function selectSnippetTab(tab){
         name: _snippetLabel,
         apiKey: key,
         models: [
-          { name: "muse-spark", capability: "text", scriptId: "openai-chat" },
+          { name: "muse-spark", capability: "text", scriptId: "openai-text" },
           { name: "muse-image", capability: "image", scriptId: "openai-image" },
           { name: "muse-image-2.0", capability: "image", scriptId: "openai-image" },
           { name: "muse-video", capability: "video", scriptId: "openai-video" },
-          { name: "muse-video-2.0", capability: "video", scriptId: "openai-video" }
+          { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" }
         ]
       }]
     }, null, 2) +
@@ -4096,7 +4218,7 @@ const body = {
   duration: Number(options.seconds) || 6,
   aspect_ratio: options.ratio && options.ratio !== "auto" ? options.ratio : undefined,
   resolution: options.resolution || undefined,
-  video_mode: options.videoMode || options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined),
+  video_mode: options.videoMode || (options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined)),
 };
 if (images.length) body.images = await Promise.all(images.map(toUrl));
 if (videos.length) body.videos = await Promise.all(videos.map(toUrl));
@@ -4450,6 +4572,7 @@ function bindPoolActions(){
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'circuit') clearCircuit(id);
       else if (act === 'del') delAcc(id, label);
+      else if (act === 'health') openAccHealth(id);
     });
   });
 }
@@ -4724,20 +4847,27 @@ async function exportAccountsCsv(){
   }catch(e){ toast('导出失败：' + e.message, 'bad'); }
 }
 
-async function batchGroupFilteredAccounts(){
+function getFilteredAccounts(){
   const q = ($('poolSearch')?.value || '').trim().toLowerCase();
-  const stFilter = $('poolFilter')?.value || '';
-  const grpFilter = $('poolGroupFilter')?.value || '';
-  const targets = accounts.filter(a => {
-    if (stFilter === 'healthy' && !(a.enabled && a.ok === true)) return false;
-    if (stFilter === 'error' && !(a.enabled && a.ok === false)) return false;
-    if (stFilter === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
-    if (stFilter === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
-    if (stFilter === 'disabled' && a.enabled) return false;
-    if (grpFilter && !(Array.isArray(a.groups) && a.groups.includes(grpFilter))) return false;
-    if (q && !`${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''}`.toLowerCase().includes(q)) return false;
+  const st = ($('poolFilter')?.value || '').trim();
+  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
+  return accounts.filter(a => {
+    if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
+    if (st === 'error' && !(a.enabled && a.ok === false)) return false;
+    if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
+    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
+    if (st === 'disabled' && a.enabled) return false;
+    if (grp && !(Array.isArray(a.groups) && a.groups.map(x => String(x).toLowerCase()).includes(grp))) return false;
+    if (q) {
+      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+}
+
+async function batchGroupFilteredAccounts(){
+  const targets = getFilteredAccounts();
   if (!targets.length) return toast('当前筛选结果没有账号', 'warn');
   const groups = (prompt(`将为当前筛选出的 ${targets.length} 个账号批量追加分组（逗号分隔）：`, '') || '').trim();
   if (!groups) return;
@@ -4784,22 +4914,7 @@ function renderPool(){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
     return;
   }
-  const q = ($('poolSearch')?.value || '').trim().toLowerCase();
-  const st = ($('poolFilter')?.value || '').trim();
-  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
-  const filtered = accounts.filter(a => {
-    if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
-    if (st === 'error' && !(a.enabled && a.ok === false)) return false;
-    if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
-    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
-    if (st === 'disabled' && a.enabled) return false;
-    if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
-    if (q) {
-      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filtered = getFilteredAccounts();
   if (!filtered.length){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">没有符合筛选条件的账号</td></tr>';
     return;
@@ -4822,7 +4937,7 @@ function renderPool(){
     const latStr = (a.avg_latency_ms > 0) ? ` · ${(a.avg_latency_ms / 1000).toFixed(1)}s` : '';
     const prioStr = (a.priority && Number(a.priority) !== 0) ? ` · P${Number(a.priority)}` : '';
     const prefStr = (Array.isArray(a.preferred_kinds) && a.preferred_kinds.length) ? ` [${a.preferred_kinds.join('/')}]` : '';
-    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" onclick="openAccHealth('${safeId}')">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
+    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" data-pool-act="health" data-aid="${safeId}">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
     const grpBadges = (Array.isArray(a.groups) && a.groups.length)
       ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
@@ -5021,9 +5136,9 @@ async function loadProxies(){
         <td>${tags || '—'}</td>
         <td>${stBadge}</td>
         <td>
-          <button type="button" class="ghost mini" onclick="testProxyEntry('${safeId}')">测试</button>
-          <button type="button" class="ghost mini" onclick="openAssignProxy('${safeId}', 'single')">分配</button>
-          <button type="button" class="danger mini" onclick="delProxyEntry('${safeId}')">删除</button>
+          <button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
+          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
+          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>
         </td>
       </tr>`;
     }).join('');
@@ -5031,6 +5146,16 @@ async function loadProxies(){
     body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
+
+$('proxyPoolBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-px-act]');
+  if (!btn) return;
+  const pid = btn.dataset.pxId || '';
+  const act = btn.dataset.pxAct;
+  if (act === 'test') testProxyEntry(pid);
+  else if (act === 'assign') openAssignProxy(pid, 'single');
+  else if (act === 'del') delProxyEntry(pid);
+});
 
 async function addProxies(){
   const raw = ($('pxNewBatch')?.value || '').trim();
@@ -5115,8 +5240,7 @@ async function submitAssignProxy(){
 }
 
 /* ================= 账号健康明细与路由权重 ================= */
-function openAccHealth(encId){
-  const aid = decodeURIComponent(encId || '');
+function openAccHealth(aid){
   const acc = accounts.find(a => a.id === aid);
   const dlg = $('accHealthDialog');
   if (!acc || !dlg) return;
@@ -5569,7 +5693,7 @@ function openMediaPreview(name){
   }
   const info = document.createElement('div');
   info.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);font-size:12px;display:flex;flex-direction:column;gap:6px';
-  const metaLine = [media.model || '', media.elapsed ? `${Number(media.elapsed).toFixed(1)}s` : '', fmtBytes(media.bytes), fmtTime(media.mtime)].filter(Boolean).join(' · ');
+  const metaLine = [media.model || '', media.elapsed ? `${Number(media.elapsed).toFixed(1)}s` : '', media.storage === 's3' ? '云端外链' : fmtBytes(media.bytes), fmtTime(media.mtime)].filter(Boolean).join(' · ');
   const metaDiv = document.createElement('div');
   metaDiv.className = 'mono';
   metaDiv.style.color = 'var(--muted)';
@@ -5587,7 +5711,14 @@ function openMediaPreview(name){
   favBtn.type = 'button';
   favBtn.className = 'ghost mini';
   favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
-  favBtn.onclick = () => toggleMediaFavorite(media.name, !media.favorite).then(() => { if (_previewingMediaName === name) openMediaPreview(name); });
+  favBtn.onclick = async () => {
+    const nextFav = !media.favorite;
+    const ok = await toggleMediaFavorite(media.name, nextFav);
+    if (ok) {
+      media.favorite = nextFav;
+      favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
+    }
+  };
   actionsDiv.appendChild(favBtn);
   const useRefBtn = document.createElement('button');
   useRefBtn.type = 'button';
@@ -5601,7 +5732,7 @@ function openMediaPreview(name){
   toCanvasBtn.textContent = '发到画布';
   toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
   actionsDiv.appendChild(toCanvasBtn);
-  if (media.kind === 'video') {
+  if (media.kind === 'video' && media.storage !== 's3') {
     const f1 = document.createElement('button');
     f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
     f1.onclick = () => extractMediaFrame(media.name, 'first');
@@ -5751,7 +5882,8 @@ async function toggleMediaFavorite(name, fav){
     if (hit) hit.favorite = !!fav;
     toast(fav ? '★ 已收藏（自动清理时将永久保留）' : '已取消收藏', 'ok');
     renderMedia();
-  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+    return true;
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); return false; }
 }
 
 function onMediaSearchChange(){ _mediaPage = 1; renderMedia(); }
@@ -5902,7 +6034,7 @@ function renderMedia(){
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
-          <a class="tile-ic-btn" href="${esc(safeUrl(m.url))}" download title="下载" aria-label="下载">
+          <a class="tile-ic-btn" href="${esc(safeUrl(m.url))}" ${m.storage === 's3' ? 'target="_blank" rel="noopener noreferrer"' : 'download'} title="下载" aria-label="下载">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </a>
           <button type="button" class="tile-ic-btn" data-copy-media="${esc(safeUrl(m.url))}" title="复制链接" aria-label="复制链接">
@@ -5960,6 +6092,7 @@ async function downloadSelectedMediaZip(){
       throw new Error(msg);
     }
     const blob = await res.blob();
+    const s3Skipped = parseInt(res.headers.get('x-muse2api-s3-skipped') || '0', 10) || 0;
     const disp = res.headers.get('content-disposition') || '';
     const m = disp.match(/filename="?([^";]+)"?/i);
     const fname = m ? m[1] : `muse2api-media-${Date.now()}.zip`;
@@ -5969,7 +6102,9 @@ async function downloadSelectedMediaZip(){
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
-    toast(`已打包下载 ${names.length} 个文件`, 'ok');
+    toast(s3Skipped > 0
+      ? `已打包本地文件（${s3Skipped} 个 S3 云端文件已写入 s3_links.txt）`
+      : `已打包下载 ${names.length} 个文件`, 'ok');
   }catch(e){
     toast('打包下载失败：' + e.message, 'bad');
   }finally{
@@ -6070,6 +6205,15 @@ function _selectedCanvasCreds(){
       };
     }
   }
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer') {
+    return {
+      baseUrl: base,
+      apiKey: '',
+      keyName: '只读观察者（不可调用 /v1）',
+      allowedModels: null,
+      viewerBlocked: true,
+    };
+  }
   return {
     baseUrl: base,
     apiKey: String((typeof realKey !== 'undefined' && realKey) || KEY || ''),
@@ -6102,8 +6246,18 @@ function syncMuse2apiToCanvasIdb(creds){
   const fp = baseUrl + '|' + apiKey + '|' + finalModels.map(m => m.name).join(',');
 
   return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const done = ok => {
+      if (!settled) {
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(ok);
+      }
+    };
+    timer = setTimeout(() => done(false), 5000);
     function upsert(db){
-      if (!db.objectStoreNames.contains('channels')) { db.close(); resolve(false); return; }
+      if (!db.objectStoreNames.contains('channels')) { db.close(); done(false); return; }
       try {
         const tx = db.transaction(['channels'], 'readwrite');
         const st = tx.objectStore('channels');
@@ -6129,10 +6283,11 @@ function syncMuse2apiToCanvasIdb(creds){
         tx.oncomplete = () => {
           try { localStorage.setItem('muse2api_canvas_synced_fp', fp); } catch (_) {}
           db.close();
-          resolve(true);
+          done(true);
         };
-        tx.onerror = () => { db.close(); resolve(false); };
-      } catch (_) { db.close(); resolve(false); }
+        tx.onerror = () => { db.close(); done(false); };
+        tx.onabort = () => { db.close(); done(false); };
+      } catch (_) { db.close(); done(false); }
     }
     const ensureStores = db => {
       for (const name of MUSE2API_CANVAS_FIXED_STORES) {
@@ -6140,6 +6295,7 @@ function syncMuse2apiToCanvasIdb(creds){
       }
     };
     const req = indexedDB.open('infinite-canvas-v1');
+    req.onblocked = () => done(false);
     req.onupgradeneeded = () => ensureStores(req.result);
     req.onsuccess = () => {
       const db = req.result;
@@ -6147,14 +6303,51 @@ function syncMuse2apiToCanvasIdb(creds){
         const nextVer = db.version + 1;
         db.close();
         const req2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        req2.onblocked = () => done(false);
         req2.onupgradeneeded = () => ensureStores(req2.result);
         req2.onsuccess = () => upsert(req2.result);
-        req2.onerror = () => resolve(false);
+        req2.onerror = () => done(false);
         return;
       }
       upsert(db);
     };
-    req.onerror = () => resolve(false);
+    req.onerror = () => done(false);
+  });
+}
+
+function clearMuse2apiFromCanvasIdb(){
+  if (!window.indexedDB) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let settled = false;
+    const done = ok => { if (!settled) { settled = true; resolve(ok); } };
+    const timer = setTimeout(() => done(false), 5000);
+    const req = indexedDB.open('infinite-canvas-v1');
+    req.onblocked = () => { clearTimeout(timer); done(false); };
+    req.onerror = () => { clearTimeout(timer); done(false); };
+    req.onupgradeneeded = () => {
+      // Do not create an empty database just to clear it.
+      try { req.transaction && req.transaction.abort(); } catch (_) {}
+      clearTimeout(timer);
+      done(false);
+    };
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      const db = req.result;
+      if (!db.objectStoreNames.contains('channels')) { db.close(); done(false); return; }
+      try {
+        const tx = db.transaction(['channels'], 'readwrite');
+        const st = tx.objectStore('channels');
+        const getReq = st.get('channels');
+        getReq.onsuccess = () => {
+          if (!Array.isArray(getReq.result)) return;
+          const next = getReq.result.filter(item => !(item && item.id === 'muse2api'));
+          if (next.length !== getReq.result.length) st.put(next, 'channels');
+        };
+        tx.oncomplete = () => { db.close(); done(true); };
+        tx.onerror = () => { db.close(); done(false); };
+        tx.onabort = () => { db.close(); done(false); };
+      } catch (_) { db.close(); done(false); }
+    };
   });
 }
 
@@ -6169,25 +6362,35 @@ async function loadCanvasInfo(autoMount){
     if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
     return;
   }
+  const extBox = $('canvasExternalBox');
+  const extLink = $('canvasExternalLink');
   if (_canvasInfo.mode === 'embedded') {
     if (badge) { badge.className = 'badge ok'; badge.textContent = '已内置就绪'; }
     if (wrap) wrap.style.display = '';
     if (miss) miss.style.display = 'none';
+    if (extBox) extBox.style.display = 'none';
     if (autoMount && !_canvasMounted) await syncAndLoadCanvas(false);
   } else if (_canvasInfo.mode === 'external') {
     if (badge) { badge.className = 'badge info'; badge.textContent = '外接模式'; }
     if (wrap) wrap.style.display = 'none';
-    if (miss) miss.style.display = '';
+    if (miss) miss.style.display = 'none';
+    if (extBox) extBox.style.display = '';
+    if (extLink) extLink.href = safeUrl(_canvasInfo.canvas_url);
   } else {
     if (badge) { badge.className = 'badge warn'; badge.textContent = '未挂载'; }
     if (wrap) wrap.style.display = 'none';
     if (miss) miss.style.display = '';
+    if (extBox) extBox.style.display = 'none';
   }
 }
 
 async function syncAndLoadCanvas(reloadFrame){
   if (!_canvasInfo) await loadCanvasInfo(false);
   const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     openCanvasFullscreen();
     return;
@@ -6209,13 +6412,18 @@ async function syncAndLoadCanvas(reloadFrame){
 
 async function openCanvasRoute(route){
   if (!_canvasInfo) await loadCanvasInfo(false);
+  const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   const target = (route && route.startsWith('/')) ? route : '/canvas';
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
-    if (ext && ext !== '#') window.open(ext, '_blank', 'noopener');
+    if (ext && ext !== '#') window.open(ext, '_blank', 'noopener,noreferrer');
     return;
   }
-  await syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
+  await syncMuse2apiToCanvasIdb(creds);
   const frame = $('canvasFrame');
   if (frame && _canvasInfo && _canvasInfo.mode === 'embedded') {
     frame.src = target + '?_m2a=' + Date.now();
@@ -6226,16 +6434,20 @@ async function openCanvasRoute(route){
 async function openCanvasFullscreen(){
   if (!_canvasInfo) await loadCanvasInfo(false);
   const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   await syncMuse2apiToCanvasIdb(creds);
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
     if (ext && ext !== '#') {
-      const sep = ext.includes('?') ? '&' : '?';
-      window.open(`${ext}${sep}baseUrl=${encodeURIComponent(creds.baseUrl)}&apiKey=${encodeURIComponent(creds.apiKey)}`, '_blank', 'noopener');
+      window.open(ext, '_blank', 'noopener,noreferrer');
+      toast('已打开外接画布（出于安全考虑，未在 URL 参数中传递 API Key）', 'ok');
       return;
     }
   }
-  window.open('/canvas', '_blank', 'noopener');
+  window.open('/canvas', '_blank', 'noopener,noreferrer');
 }
 
 function pushMediaAssetsToCanvasIdb(items){
@@ -6247,7 +6459,7 @@ function pushMediaAssetsToCanvasIdb(items){
   };
   const nowIso = new Date().toISOString();
   const buildAsset = m => {
-    const rawUrl = String(m.external_url || m.url || '');
+    const rawUrl = safeUrl(String(m.external_url || m.url || ''));
     const fullUrl = rawUrl.startsWith('/') ? (location.origin + rawUrl) : rawUrl;
     const isVid = m.kind === 'video';
     const ext = String(m.name || '').split('.').pop().toLowerCase();
@@ -6255,10 +6467,11 @@ function pushMediaAssetsToCanvasIdb(items){
       ? (ext === 'webm' ? 'video/webm' : 'video/mp4')
       : (ext === 'webp' ? 'image/webp' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
     const safeId = 'm2a_' + String(m.name || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    const thumbSafe = m.thumbnail_url ? safeUrl(String(m.thumbnail_url)) : '';
     return {
       id: safeId,
       title: String(m.prompt || m.name || 'muse2api').slice(0, 60),
-      coverUrl: isVid && m.thumbnail_url ? (m.thumbnail_url.startsWith('/') ? location.origin + m.thumbnail_url : m.thumbnail_url) : '',
+      coverUrl: isVid && thumbSafe && thumbSafe !== '#' ? (thumbSafe.startsWith('/') ? location.origin + thumbSafe : thumbSafe) : '',
       createdAt: nowIso,
       updatedAt: nowIso,
       source: 'muse2api 媒体库',
@@ -6269,8 +6482,18 @@ function pushMediaAssetsToCanvasIdb(items){
     };
   };
   return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const done = val => {
+      if (!settled) {
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(val);
+      }
+    };
+    timer = setTimeout(() => done(0), 5000);
     function write(db){
-      if (!db.objectStoreNames.contains('app_state')) { db.close(); resolve(0); return; }
+      if (!db.objectStoreNames.contains('app_state')) { db.close(); done(0); return; }
       let added = 0;
       try {
         const tx = db.transaction(['app_state'], 'readwrite');
@@ -6296,11 +6519,13 @@ function pushMediaAssetsToCanvasIdb(items){
           doc.version = 0;
           st.put(JSON.stringify(doc), key);
         };
-        tx.oncomplete = () => { db.close(); resolve(added); };
-        tx.onerror = () => { db.close(); resolve(0); };
-      } catch (_) { db.close(); resolve(0); }
+        tx.oncomplete = () => { db.close(); done(added); };
+        tx.onerror = () => { db.close(); done(0); };
+        tx.onabort = () => { db.close(); done(0); };
+      } catch (_) { db.close(); done(0); }
     }
     const openReq = indexedDB.open('infinite-canvas-v1');
+    openReq.onblocked = () => done(0);
     openReq.onupgradeneeded = () => ensureStores(openReq.result);
     openReq.onsuccess = () => {
       const db = openReq.result;
@@ -6308,40 +6533,51 @@ function pushMediaAssetsToCanvasIdb(items){
         const nextVer = db.version + 1;
         db.close();
         const r2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        r2.onblocked = () => done(0);
         r2.onupgradeneeded = () => ensureStores(r2.result);
         r2.onsuccess = () => write(r2.result);
-        r2.onerror = () => resolve(0);
+        r2.onerror = () => done(0);
         return;
       }
       write(db);
     };
-    openReq.onerror = () => resolve(0);
+    openReq.onerror = () => done(0);
   });
 }
 
 async function sendMediaToCanvas(name){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
+    return;
+  }
   const item = (typeof _allMedia !== 'undefined' && Array.isArray(_allMedia))
     ? _allMedia.find(m => m.name === name) : null;
   if (!item) return toast('未找到该媒体文件', 'warn');
   const n = await pushMediaAssetsToCanvasIdb([item]);
   if (n > 0) {
     toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
-    goTab('canvas');
-    openCanvasRoute('/assets');
+    goTab('canvas', {skipAutoMount: true});
+    await openCanvasRoute('/assets');
   } else {
     toast('推送到画布素材库失败', 'bad');
   }
 }
 
 async function batchSendMediaToCanvas(){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
+    return;
+  }
   const names = Array.from(_selectedMedia);
   if (!names.length) return toast('请先选择媒体文件', 'warn');
   const items = _allMedia.filter(m => names.includes(m.name));
   const n = await pushMediaAssetsToCanvasIdb(items);
   if (n > 0) {
     toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
-    goTab('canvas');
-    openCanvasRoute('/assets');
+    goTab('canvas', {skipAutoMount: true});
+    await openCanvasRoute('/assets');
   } else {
     toast('推送到画布素材库失败', 'bad');
   }
@@ -6398,14 +6634,25 @@ function renderTemplatesTable(){
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const act = t.builtin
-      ? `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> <span class="badge mute">内置</span>`
-      : `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> ` +
-        `<button type="button" class="ghost mini" onclick="editTemplateItem('${esc(t.id)}')">编辑</button> ` +
-        `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+      ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
+      : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
+        `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
+        `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
 }
+
+$('tplTableBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tpl-act]');
+  if (!btn) return;
+  let tid = btn.dataset.tplId || '';
+  try { tid = decodeURIComponent(tid); } catch(_) {}
+  const act = btn.dataset.tplAct;
+  if (act === 'use') useTemplateInPlay(tid);
+  else if (act === 'edit') editTemplateItem(tid);
+  else if (act === 'del') deleteTemplateItem(tid);
+});
 
 function useTemplateInPlay(tid){
   const tpl = _playTemplates.find(t => t.id === tid);
@@ -6643,7 +6890,8 @@ async function runChat(){
     }
   }catch(e){
     if (e.name === 'AbortError') {
-      box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
+      if (!full) box.innerHTML = '<b style="color:var(--warn)">已手动停止</b>';
+      else box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
     } else {
       box.innerHTML = `<b style="color:var(--bad)">✗ 对话失败</b><pre class="out">${esc(e.message)}</pre>`;
     }
@@ -6701,12 +6949,13 @@ function renderStagedPlayRefs(){
     _stagedPlayRefs.map(r => `<span class="badge info">${esc(r.name)}</span>`).join(' ') +
     `<button type="button" class="ghost mini" onclick="clearStagedPlayRefs()">移除</button>`;
 }
-async function _readStagedPlayRefs(){
+async function _readStagedPlayRefs(filterKind){
   const out = [];
   for (const r of _stagedPlayRefs) {
+    if (filterKind && r.kind && r.kind !== filterKind) continue;
     try{
       const resp = await fetch(r.url);
-      if (!resp.ok) continue;
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const blob = await resp.blob();
       const du = await new Promise((resolve, reject) => {
         const fr = new FileReader();
@@ -6715,7 +6964,9 @@ async function _readStagedPlayRefs(){
         fr.readAsDataURL(blob);
       });
       if (du) out.push(du);
-    }catch(_){}
+    }catch(err){
+      toast(`参考素材读取失败（${r.name}）：${err.message || '跨域或网络受限'}`, 'warn');
+    }
   }
   return out;
 }
@@ -6752,7 +7003,7 @@ async function runImage(){
     box.innerHTML = `<span class="spin"></span>正在并发提交 ${prompts.length} 条生图请求…`;
     const t0 = Date.now();
     try{
-      const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+      const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
       const settled = await Promise.allSettled(prompts.map(p => {
         const body = {model: imgModel, prompt: p, size: imgSize, timeout: 600};
         if (refImgs.length) body.images = refImgs;
@@ -6784,7 +7035,7 @@ async function runImage(){
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const refImgs = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+    const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
@@ -6799,6 +7050,7 @@ async function runImage(){
       while (r.status !== 'completed') {
         if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
         if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
+        if (r.status === 'cancelled' || r.status === 'canceled') throw new Error(r.error || '任务已取消');
         box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
         await new Promise(resolve => setTimeout(resolve, 3000));
         try {
@@ -6905,7 +7157,7 @@ async function runVideo(){
         const vbytes = (s.result && s.result.bytes) || 0;
         const vfile = (s.result && s.result.filename) || (vurl.split('/').pop() || '').split('?')[0];
         const extendBtn = vfile
-          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" onclick="extendFromVideoResult('${esc(vfile)}')">截取尾帧并续拍下一段</button></div>`
+          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" data-extend-video="${esc(encodeURIComponent(String(vfile)))}">截取尾帧并续拍下一段</button></div>`
           : '';
         box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功</b>
           <span class="mono" style="color:var(--muted);margin-left:10px">${el}s · ${fmtBytes(vbytes)}</span>
@@ -6916,6 +7168,9 @@ async function runVideo(){
         break;
       }else if (s.status === 'failed'){
         box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(s.error||'')}</pre>`;
+        break;
+      }else if (s.status === 'cancelled' || s.status === 'canceled'){
+        box.innerHTML = `<b style="color:var(--warn)">⚠ 任务已取消</b><pre class="out">${esc(s.error||'任务已取消')}</pre>`;
         break;
       }else{
         box.innerHTML = `<span class="spin"></span>任务 ${esc(s.status)} · 已等待 ${el}s（视频通常 60–120 秒）…`;
@@ -6928,6 +7183,14 @@ async function runVideo(){
     btn.disabled = false; btn.textContent = '开始生成视频';
   }
 }
+
+$('vidRes')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-extend-video]');
+  if (!btn) return;
+  let vf = btn.dataset.extendVideo || '';
+  try { vf = decodeURIComponent(vf); } catch(_) {}
+  if (vf && typeof extendFromVideoResult === 'function') extendFromVideoResult(vf);
+});
 
 const _PLAY_HIST_KEY = 'muse2api_play_history';
 const _PLAY_PRESETS = {
@@ -7024,8 +7287,8 @@ function renderPlayHistory(){
 }
 
 /* ================= 官方仓库实时更新检测、弹窗通知与一键升级 ================= */
-let _notifiedSha = localStorage.getItem('muse2api_notified_sha') || '';
-let _dismissedSha = localStorage.getItem('muse2api_dismissed_sha') || '';
+let _notifiedSha = _lsGet('muse2api_notified_sha') || '';
+let _dismissedSha = _lsGet('muse2api_dismissed_sha') || '';
 let _lastRepoStatus = null;
 
 function toggleRepoPanel(){
@@ -7039,7 +7302,7 @@ function toggleRepoPanel(){
 function dismissUpdateBanner(){
   if (_lastRepoStatus && _lastRepoStatus.remote_sha){
     _dismissedSha = _lastRepoStatus.remote_sha;
-    localStorage.setItem('muse2api_dismissed_sha', _dismissedSha);
+    _lsSet('muse2api_dismissed_sha', _dismissedSha);
   }
   $('updateBanner').classList.remove('show');
   $('btnRepoTop').classList.remove('updpill-alert');
@@ -7193,7 +7456,13 @@ async function loadWebhook(){
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
     loadWebhookDeliveries();
-  }catch(_){}
+  }catch(_){
+    if ($('whEnabled')) $('whEnabled').checked = false;
+    if ($('whUrl')) $('whUrl').value = '';
+    if ($('whChatId')) $('whChatId').value = '';
+    if ($('whSecret')) $('whSecret').value = '';
+    if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  }
 }
 
 async function loadWebhookDeliveries(){
@@ -7424,6 +7693,17 @@ async function loadStatus(){
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
     $('pBr').innerHTML = `<span class="led"></span>浏览器 <b>${d.browser_running ? '运行中' : '空闲'}</b>`;
+    const prevRole = typeof currentRole !== 'undefined' ? currentRole : 'admin';
+    const nextRole = d.role === 'viewer' ? 'viewer' : 'admin';
+    if (typeof currentRole !== 'undefined') currentRole = nextRole;
+    if (typeof _lsSet === 'function') _lsSet('muse2api_role', nextRole);
+    if (nextRole === 'viewer' && prevRole !== 'viewer') {
+      if (typeof _lsRemove === 'function') {
+        _lsRemove('muse2api_canvas_bridge');
+        _lsRemove('muse2api_canvas_synced_fp');
+      }
+      if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
+    }
     if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
@@ -7615,7 +7895,16 @@ async function loadS3Config(){
     if ($('s3PublicBase')) $('s3PublicBase').value = d.public_url_base || '';
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
     if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
-  }catch(_){}
+  }catch(_){
+    if ($('s3Enabled')) $('s3Enabled').checked = false;
+    if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
+    if ($('s3Endpoint')) $('s3Endpoint').value = '';
+    if ($('s3Bucket')) $('s3Bucket').value = '';
+    if ($('s3AccessKey')) $('s3AccessKey').value = '';
+    if ($('s3SecretKey')) $('s3SecretKey').value = '';
+    if ($('s3PublicBase')) $('s3PublicBase').value = '';
+    if ($('s3SecretState')) $('s3SecretState').textContent = '';
+  }
 }
 async function saveS3Config(){
   const payload = {
@@ -7707,10 +7996,18 @@ async function loadNodes(){
         : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
         : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
       return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
-        `<td><button type="button" class="ghost mini" onclick="testNode('${sid}')">测试</button> <button type="button" class="danger mini" onclick="delNode('${sid}')">删除</button></td></tr>`;
+        `<td><button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button></td></tr>`;
     }).join('');
   }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
+
+$('nodesBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-node-act]');
+  if (!btn) return;
+  const nid = btn.dataset.nodeId || '';
+  if (btn.dataset.nodeAct === 'test') testNode(nid);
+  else if (btn.dataset.nodeAct === 'del') delNode(nid);
+});
 async function addNode(){
   const payload = {
     name: ($('ndName')?.value || '').trim(),
@@ -7787,13 +8084,15 @@ function stopAdminEventStream(){
   if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
 }
 function startAdminEventStream(){
-  if (!KEY || authOK === false) return;
+  if (!KEY && authOK !== true) return;
+  if (authOK === false) return;
   if (_adminEventAbort) return;
   if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
   const ctrl = new AbortController();
   _adminEventAbort = ctrl;
   const liveEl = $('live');
-  fetch('/admin/events', {headers: {Authorization: 'Bearer ' + KEY}, signal: ctrl.signal})
+  const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
+  fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       _adminEventRetryMs = 5000;
@@ -7826,6 +8125,12 @@ function startAdminEventStream(){
       if (!document.hidden && authOK !== false) _adminEventTimer = setTimeout(startAdminEventStream, wait);
     });
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && authOK !== false) {
+    _adminEventRetryMs = 5000;
+    startAdminEventStream();
+  }
+});
 
 function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
 

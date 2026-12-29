@@ -93,6 +93,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
         relay = self.server.relay
         client = self.request
         upstream = None
+        tunnel_established = False
         try:
             if not relay.track(client):
                 return
@@ -117,7 +118,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
             if relay.scheme in ("socks5", "socks5h"):
                 parsed = urlsplit(("//" if method == b"CONNECT" else "") + target.decode("ascii"))
                 host = parsed.hostname
-                port = parsed.port or (443 if method == b"CONNECT" else 80)
+                port = parsed.port if parsed.port is not None else (443 if method == b"CONNECT" else 80)
                 if not host or parsed.username is not None or not 1 <= port <= 65535:
                     return
                 upstream = relay.connect_socks(host, port)
@@ -125,6 +126,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     return
                 if method == b"CONNECT":
                     client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    tunnel_established = True
                 else:
                     path = parsed.path or "/"
                     if parsed.query:
@@ -132,6 +134,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     request_line = b" ".join((method, path.encode("ascii"), version))
                     headers.append(b"Connection: close")
                     upstream.sendall(b"\r\n".join([request_line, *headers]) + b"\r\n\r\n")
+                    tunnel_established = True
             else:
                 upstream = socket.create_connection(relay.address, timeout=15)
                 if not relay.track(upstream):
@@ -141,6 +144,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                 if method != b"CONNECT":
                     headers.append(b"Connection: close")
                 upstream.sendall(b"\r\n".join([lines[0], *headers]) + b"\r\n\r\n")
+                tunnel_established = True
             client.settimeout(30)
             upstream.settimeout(30)
             idle_timeout = 300.0
@@ -148,7 +152,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
             with selectors.DefaultSelector() as sel:
                 sel.register(client, selectors.EVENT_READ, upstream)
                 sel.register(upstream, selectors.EVENT_READ, client)
-                while not relay.closed:
+                while not relay.closed and sel.get_map():
                     events = sel.select(timeout=1.0)
                     if not events:
                         if time.monotonic() - last_activity >= idle_timeout:
@@ -159,15 +163,21 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                         dest = key.data
                         data = source.recv(65536)
                         if not data:
-                            return
+                            sel.unregister(source)
+                            try:
+                                dest.shutdown(socket.SHUT_WR)
+                            except OSError:
+                                pass
+                            continue
                         dest.sendall(data)
                         last_activity = time.monotonic()
         except (OSError, ValueError, UnicodeError):
             # A failed proxy must never trigger a direct connection.
-            try:
-                client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
+            if not tunnel_established:
+                try:
+                    client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                except OSError:
+                    pass
         finally:
             for sock in (client, upstream):
                 if sock:

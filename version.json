@@ -1,15 +1,15 @@
 {
-  "version": "1.15.0",
+  "version": "1.16.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.15.0 版本：修复媒体库混合勾选 S3 已卸载外链文件时批量打包 ZIP 报错 404 的问题（自动生成 s3_links.txt 并附带 X-Muse2api-S3-Skipped 响应头），并为后台 Webhook 增加瞬态 502 失败自动重试一次。",
-    "Webhook 通道与全量导出增强：新增企业微信（wecom）、钉钉（dingtalk）与 Discord（discord）三种机器人通知格式，新增清空投递历史接口 POST /admin/webhook/deliveries/clear；新增服务端全量任务导出接口 GET /admin/tasks/export?format=csv|json 及任务页「导出 CSV」按钮。",
-    "账号会话去重与文档补全：新增 POST /admin/accounts/deduplicate 重复 hatch_sess 账号去重及账号池按钮，全站体检 hygiene 新增重复会话告警；管理台「接入文档」补齐预检、模板、润色、抽帧、取消/删除、MCP v2.2 与运维快照说明。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.16.0 版本：完成三轮全站深度体检与安全/稳定性加固，修复子密钥越权访问主任务、跨接口并发竞态、create_image_task 幂等重试误报 429、SSRF（NAT64/云元数据/非法端口）、Webhook 凭据日志泄露与 CSV 公式注入等安全问题。",
+    "引擎、CDP、代理与工具链加固：修复 CDPConnectionClosed 导致非流式对话返回 500、One-Tap 续签后网络抖动误标账号失效、多句额度耗尽误判、短气泡流式漏字、附件清理选择器错误、代理隧道错误注包与尾帧抽帧冲突；补齐 MIME 嗅探、Cookie 轮换持久化与缺失 ffmpeg 正确返回 503。",
+    "管理台、无限画布与浅色主题修复：消除 5 处内联 onclick XSS 风险，修复登出/切号后 Webhook/S3 敏感表单与 Canvas IDB 残留、无鉴权模式 SSE 未自动启动、viewer 刷新竞态及 IDB transaction abort 挂起；修复浅色主题低对比度按钮/菜单/代码块样式，并对齐扩展 401/403 多语言提示。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.15.0 release: fixes batch ZIP download failing with 404 when S3-offloaded items are mixed with local files (writes s3_links.txt and sets X-Muse2api-S3-Skipped), and adds single transient 502 retry to background webhook delivery.",
-    "Webhook channels & full task export: adds WeCom (wecom), DingTalk (dingtalk), and Discord (discord) webhook formats plus POST /admin/webhook/deliveries/clear; adds server-side GET /admin/tasks/export?format=csv|json with Tasks CSV button.",
-    "Session deduplication & docs sync: adds POST /admin/accounts/deduplicate with Pool button and duplicate-session warning in /admin/self-check hygiene; updates Admin Docs tab with estimate, templates, enhance, frame, cancel/delete, MCP v2.2, and summary endpoints. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.16.0 release: completes a three-round full-site audit with security and reliability hardening — fixes sub-key access to master tasks, cross-endpoint concurrency races, create_image_task idempotent retries hitting 429, SSRF (NAT64/cloud IMDS/invalid ports), webhook userinfo leakage in delivery logs, and CSV formula injection.",
+    "Engine, CDP, proxy & tooling hardening: wraps CDPConnectionClosed in chat_stream to prevent HTTP 500, stops misclassifying post-One-Tap network errors as 401 auth failures, fixes multi-sentence quota exhaustion and short second-bubble streaming, fixes _clear_attachments helper, proxy tunnel half-close, last-frame ffmpeg args, MIME sniffing, cookie rotation persistence, and 503 on missing ffmpeg.",
+    "Admin UI, Canvas & light-theme fixes: removes 5 inline onclick XSS sites, scrubs Webhook/S3 forms, media selections, and Canvas IDB on logout/role switch, auto-starts SSE in no-auth mode, fixes viewer role init race and IDB transaction abort hangs, fixes light-theme contrast bugs across menus/copy buttons/badges, and aligns extension 401/403 i18n strings. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

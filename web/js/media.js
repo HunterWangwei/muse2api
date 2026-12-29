@@ -53,7 +53,7 @@ function openMediaPreview(name){
   }
   const info = document.createElement('div');
   info.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);font-size:12px;display:flex;flex-direction:column;gap:6px';
-  const metaLine = [media.model || '', media.elapsed ? `${Number(media.elapsed).toFixed(1)}s` : '', fmtBytes(media.bytes), fmtTime(media.mtime)].filter(Boolean).join(' · ');
+  const metaLine = [media.model || '', media.elapsed ? `${Number(media.elapsed).toFixed(1)}s` : '', media.storage === 's3' ? '云端外链' : fmtBytes(media.bytes), fmtTime(media.mtime)].filter(Boolean).join(' · ');
   const metaDiv = document.createElement('div');
   metaDiv.className = 'mono';
   metaDiv.style.color = 'var(--muted)';
@@ -71,7 +71,14 @@ function openMediaPreview(name){
   favBtn.type = 'button';
   favBtn.className = 'ghost mini';
   favBtn.textContent = media.favorite ? '★ 取消收藏' : '☆ 收藏保护';
-  favBtn.onclick = () => toggleMediaFavorite(media.name, !media.favorite).then(() => { if (_previewingMediaName === name) openMediaPreview(name); });
+  favBtn.onclick = async () => {
+    const nextFav = !media.favorite;
+    const ok = await toggleMediaFavorite(media.name, nextFav);
+    if (ok) {
+      media.favorite = nextFav;
+      favBtn.textContent = nextFav ? '★ 取消收藏' : '☆ 收藏保护';
+    }
+  };
   actionsDiv.appendChild(favBtn);
   const useRefBtn = document.createElement('button');
   useRefBtn.type = 'button';
@@ -85,7 +92,7 @@ function openMediaPreview(name){
   toCanvasBtn.textContent = '发到画布';
   toCanvasBtn.onclick = () => { closeMediaPreview(); if (typeof sendMediaToCanvas === 'function') sendMediaToCanvas(media.name); };
   actionsDiv.appendChild(toCanvasBtn);
-  if (media.kind === 'video') {
+  if (media.kind === 'video' && media.storage !== 's3') {
     const f1 = document.createElement('button');
     f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
     f1.onclick = () => extractMediaFrame(media.name, 'first');
@@ -235,7 +242,8 @@ async function toggleMediaFavorite(name, fav){
     if (hit) hit.favorite = !!fav;
     toast(fav ? '★ 已收藏（自动清理时将永久保留）' : '已取消收藏', 'ok');
     renderMedia();
-  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+    return true;
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); return false; }
 }
 
 function onMediaSearchChange(){ _mediaPage = 1; renderMedia(); }
@@ -386,7 +394,7 @@ function renderMedia(){
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
-          <a class="tile-ic-btn" href="${esc(safeUrl(m.url))}" download title="下载" aria-label="下载">
+          <a class="tile-ic-btn" href="${esc(safeUrl(m.url))}" ${m.storage === 's3' ? 'target="_blank" rel="noopener noreferrer"' : 'download'} title="下载" aria-label="下载">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </a>
           <button type="button" class="tile-ic-btn" data-copy-media="${esc(safeUrl(m.url))}" title="复制链接" aria-label="复制链接">
@@ -444,6 +452,7 @@ async function downloadSelectedMediaZip(){
       throw new Error(msg);
     }
     const blob = await res.blob();
+    const s3Skipped = parseInt(res.headers.get('x-muse2api-s3-skipped') || '0', 10) || 0;
     const disp = res.headers.get('content-disposition') || '';
     const m = disp.match(/filename="?([^";]+)"?/i);
     const fname = m ? m[1] : `muse2api-media-${Date.now()}.zip`;
@@ -453,7 +462,9 @@ async function downloadSelectedMediaZip(){
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
-    toast(`已打包下载 ${names.length} 个文件`, 'ok');
+    toast(s3Skipped > 0
+      ? `已打包本地文件（${s3Skipped} 个 S3 云端文件已写入 s3_links.txt）`
+      : `已打包下载 ${names.length} 个文件`, 'ok');
   }catch(e){
     toast('打包下载失败：' + e.message, 'bad');
   }finally{

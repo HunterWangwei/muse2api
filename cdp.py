@@ -22,6 +22,7 @@ class CDP:
     def __init__(self, ws_url: str, timeout: float = 90.0, max_size: int = 256 << 20):
         self.ws = websocket.create_connection(ws_url, timeout=timeout, max_size=max_size)
         self.timeout = timeout
+        self.closed = False
         self._id = 0
         self._lock = threading.Lock()
 
@@ -47,10 +48,16 @@ class CDP:
         except websocket.WebSocketTimeoutException:
             return None
         except websocket.WebSocketConnectionClosedException as exc:
+            self.closed = True
             raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
         except (ConnectionError, OSError) as exc:
+            self.closed = True
             raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
-        return self._decode_frame(raw)
+        try:
+            return self._decode_frame(raw)
+        except CDPConnectionClosed:
+            self.closed = True
+            raise
 
     def send(self, method: str, params: dict | None = None, timeout: float | None = None):
         with self._lock:
@@ -59,20 +66,31 @@ class CDP:
             self._id += 1
             mid = self._id
             try:
-                self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-            except websocket.WebSocketConnectionClosedException as exc:
-                raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
-            except (ConnectionError, OSError) as exc:
-                raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
-            while time.monotonic() < deadline:
-                msg = self._recv_until(deadline, budget)
-                if msg is None:
-                    continue
-                if msg.get("id") == mid:
-                    if "error" in msg:
-                        raise CDPError(f"{method}: {msg['error']}")
-                    return msg
-            raise TimeoutError(f"CDP {method} 超时")
+                if hasattr(self.ws, "settimeout"):
+                    self.ws.settimeout(budget)
+                try:
+                    self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+                except websocket.WebSocketConnectionClosedException as exc:
+                    self.closed = True
+                    raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
+                except (ConnectionError, OSError) as exc:
+                    self.closed = True
+                    raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
+                while time.monotonic() < deadline:
+                    msg = self._recv_until(deadline, budget)
+                    if msg is None:
+                        continue
+                    if msg.get("id") == mid:
+                        if "error" in msg:
+                            raise CDPError(f"{method}: {msg['error']}")
+                        return msg
+                raise TimeoutError(f"CDP {method} 超时")
+            finally:
+                try:
+                    if hasattr(self.ws, "settimeout"):
+                        self.ws.settimeout(self.timeout)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def js(self, expr: str, await_promise: bool = False, timeout: float | None = None):
         r = self.send("Runtime.evaluate",
@@ -104,14 +122,31 @@ class CDP:
                     pass
 
     def close(self):
-        with self._lock:
-            try:
-                self.ws.close()
-            except Exception:  # noqa: BLE001
-                pass
+        self.closed = True
+        try:
+            sock = getattr(self.ws, "sock", None)
+            if sock is not None:
+                import socket
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.ws.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def http_json(url: str, timeout: float = 5.0):
-    resp = requests.get(url, timeout=timeout)
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1") and getattr(requests.get, "__module__", "") == "requests.api":
+        with requests.Session() as sess:
+            sess.trust_env = False
+            resp = sess.get(url, timeout=timeout)
+    else:
+        resp = requests.get(url, timeout=timeout)
     resp.raise_for_status()
     return resp.json()

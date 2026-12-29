@@ -32,24 +32,24 @@
         if (current && typeof current === 'object') return current;
         return fallback;
       }
-      const raw = localStorage.getItem(STORE_KEY);
-      return (raw && JSON.parse(raw)) || fallback;
+      return fallback;
     } catch (_) { return fallback; }
   }
 
   function saveCfg(cfg) {
-    if (typeof GM_setValue === 'function') {
-      GM_setValue(STORE_KEY, cfg);
-    } else {
-      localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
-    }
+    try {
+      if (typeof GM_setValue === 'function') {
+        GM_setValue(STORE_KEY, cfg);
+      }
+    } catch (_) {}
   }
 
   function normBase(v) {
     let s = (v || '').trim();
     if (!s) return '';
     if (!/^https?:\/\//i.test(s)) {
-      s = (/^(127\.|100\.|10\.|192\.168\.|localhost)/i.test(s) ? 'http://' : 'https://') + s;
+      const isLocal = /^(localhost|127\.|\[?::1\]?|10\.|100\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
+      s = (isLocal ? 'http://' : 'https://') + s;
     }
     s = s.replace(/\/+$/, '').replace(/\/v1$/i, '');
     return s;
@@ -68,7 +68,7 @@
   }
 
   async function getCookies() {
-    const out = {}, exp = {};
+    const out = Object.create(null), exp = Object.create(null);
     if (typeof GM_cookie !== 'undefined' && typeof GM_cookie.list === 'function') {
       try {
         const all = await new Promise((resolve) => {
@@ -175,8 +175,8 @@
               headers: headers,
               data: payload,
               onload: (res) => resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text: () => Promise.resolve(res.responseText) }),
-              onerror: reject,
-              ontimeout: reject,
+              onerror: (err) => reject(new Error((err && (err.error || err.statusText)) || 'Network error')),
+              ontimeout: () => reject(new Error('Request timeout')),
             });
           });
         }
@@ -228,17 +228,22 @@
     }
   }
 
+  let closeCurrentPanel = null;
+
   function togglePanel() {
     const existing = document.getElementById('muse2api-token-panel');
     if (existing) {
-      existing.remove();
+      if (typeof closeCurrentPanel === 'function') closeCurrentPanel();
+      else existing.remove();
       return;
     }
     showPanel();
   }
 
   function showPanel() {
-    if (document.getElementById('muse2api-token-panel')) {
+    if (typeof closeCurrentPanel === 'function') {
+      closeCurrentPanel();
+    } else if (document.getElementById('muse2api-token-panel')) {
       document.getElementById('muse2api-token-panel').remove();
     }
 
@@ -350,8 +355,10 @@
     };
     const closePanel = () => {
       document.removeEventListener('keydown', onEsc);
+      if (closeCurrentPanel === closePanel) closeCurrentPanel = null;
       panel.remove();
     };
+    closeCurrentPanel = closePanel;
     document.addEventListener('keydown', onEsc);
     document.getElementById('muse-close-btn').onclick = closePanel;
     document.getElementById('muse-action-save').onclick = () => {

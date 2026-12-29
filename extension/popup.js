@@ -50,8 +50,8 @@ const I18N_EN = {
   '读到 {n} 条 Cookie，但缺核心项：{missing}\n未读到登录会话，请检查当前浏览器的登录状态和扩展权限。':
     'Read {n} cookies, but missing core items such as: {missing}\nThe login session could not be read. Check this browser\'s login and extension permissions.',
   '读到 {n} 条 Cookie，正在上传到 {base} …': 'Read {n} cookies, uploading to {base} …',
-  'API Key 不对（服务返回 401）。\n请到管理页「账号池」页顶部复制正确的 API Key。':
-    'Invalid API Key (the service returned 401).\nCopy the correct API Key from the top of the "Account Pool" tab on the admin page.',
+  'API Key 不对（服务返回 401）。\n请到管理页「系统设置」或「获取 Cookie」页复制正确的 API Key。':
+    'Invalid API Key (the service returned 401).\nCopy the correct API Key from "System Settings" or "Get Cookie" on the admin page.',
   '导入失败：HTTP {status}\n{body}': 'Import failed: HTTP {status}\n{body}',
   '(自动)': '(auto)',
   '未知': 'unknown',
@@ -64,14 +64,16 @@ const I18N_EN = {
   '未解析到任何 cookie，请检查格式': 'No cookies could be parsed; please check the format',
   '缺少 Authorization: Bearer <key>': 'Missing Authorization: Bearer <key>',
   'API key 无效': 'Invalid API key',
+  '只读观察者密钥无权执行修改或查看密钥': 'Read-only viewer key cannot perform write actions or view secrets',
+  '仅管理员主密钥可访问管理接口': 'Only the master admin API key can access admin routes',
 };
 
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML */
 const I18N_EN_HTML = {
   steps: '<b>Before you start, check two things:</b><br>\n'
-    + '    1. You are logged in to <a href="https://muse.ai/" target="_blank"\n'
+    + '    1. You are logged in to <a href="https://muse.ai/" target="_blank" rel="noopener noreferrer"\n'
     + '       style="color:#4f8cff">muse.ai</a> in <b>this browser</b> (you can see the chat interface).<br>\n'
-    + '    2. The service URL and API Key above are filled in (you can copy them from the top of the "Account Pool" tab on the muse2api admin page).',
+    + '    2. The service URL and API Key above are filled in (you can copy them from "System Settings" or "Get Cookie" on the muse2api admin page).',
   foot: 'This extension does only one thing: it uses the browser\'s <code>chrome.cookies</code> API to read muse.ai\n'
     + '    cookies (including the httpOnly ones) and POSTs them to the service URL you entered.\n'
     + '    Nothing is collected or uploaded to any third-party server.',
@@ -227,7 +229,7 @@ async function run() {
 
     if (r.status === 401) {
       return log(t('API Key 不对（服务返回 401）。\n'
-                 + '请到管理页「账号池」页顶部复制正确的 API Key。'), 'bad');
+                 + '请到管理页「系统设置」或「获取 Cookie」页复制正确的 API Key。'), 'bad');
     }
     if (!r.ok) {
       const body = typeof data.detail === 'string' ? t(data.detail) : text.slice(0, 300);

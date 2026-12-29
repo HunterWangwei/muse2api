@@ -202,6 +202,7 @@ function bindPoolActions(){
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'circuit') clearCircuit(id);
       else if (act === 'del') delAcc(id, label);
+      else if (act === 'health') openAccHealth(id);
     });
   });
 }
@@ -476,20 +477,27 @@ async function exportAccountsCsv(){
   }catch(e){ toast('导出失败：' + e.message, 'bad'); }
 }
 
-async function batchGroupFilteredAccounts(){
+function getFilteredAccounts(){
   const q = ($('poolSearch')?.value || '').trim().toLowerCase();
-  const stFilter = $('poolFilter')?.value || '';
-  const grpFilter = $('poolGroupFilter')?.value || '';
-  const targets = accounts.filter(a => {
-    if (stFilter === 'healthy' && !(a.enabled && a.ok === true)) return false;
-    if (stFilter === 'error' && !(a.enabled && a.ok === false)) return false;
-    if (stFilter === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
-    if (stFilter === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
-    if (stFilter === 'disabled' && a.enabled) return false;
-    if (grpFilter && !(Array.isArray(a.groups) && a.groups.includes(grpFilter))) return false;
-    if (q && !`${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''}`.toLowerCase().includes(q)) return false;
+  const st = ($('poolFilter')?.value || '').trim();
+  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
+  return accounts.filter(a => {
+    if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
+    if (st === 'error' && !(a.enabled && a.ok === false)) return false;
+    if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
+    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
+    if (st === 'disabled' && a.enabled) return false;
+    if (grp && !(Array.isArray(a.groups) && a.groups.map(x => String(x).toLowerCase()).includes(grp))) return false;
+    if (q) {
+      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+}
+
+async function batchGroupFilteredAccounts(){
+  const targets = getFilteredAccounts();
   if (!targets.length) return toast('当前筛选结果没有账号', 'warn');
   const groups = (prompt(`将为当前筛选出的 ${targets.length} 个账号批量追加分组（逗号分隔）：`, '') || '').trim();
   if (!groups) return;
@@ -536,22 +544,7 @@ function renderPool(){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
     return;
   }
-  const q = ($('poolSearch')?.value || '').trim().toLowerCase();
-  const st = ($('poolFilter')?.value || '').trim();
-  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
-  const filtered = accounts.filter(a => {
-    if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
-    if (st === 'error' && !(a.enabled && a.ok === false)) return false;
-    if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
-    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
-    if (st === 'disabled' && a.enabled) return false;
-    if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
-    if (q) {
-      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filtered = getFilteredAccounts();
   if (!filtered.length){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">没有符合筛选条件的账号</td></tr>';
     return;
@@ -574,7 +567,7 @@ function renderPool(){
     const latStr = (a.avg_latency_ms > 0) ? ` · ${(a.avg_latency_ms / 1000).toFixed(1)}s` : '';
     const prioStr = (a.priority && Number(a.priority) !== 0) ? ` · P${Number(a.priority)}` : '';
     const prefStr = (Array.isArray(a.preferred_kinds) && a.preferred_kinds.length) ? ` [${a.preferred_kinds.join('/')}]` : '';
-    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" onclick="openAccHealth('${safeId}')">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
+    const healthLine = `<div class="mono" style="font-size:10px;margin-top:2px;cursor:pointer;text-decoration:underline dotted;${hCls}" title="点击查看近10次健康明细与路由优先级" data-pool-act="health" data-aid="${safeId}">健康分 ${hScore}${latStr}${esc(prioStr)}${esc(prefStr)}</div>`;
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
     const grpBadges = (Array.isArray(a.groups) && a.groups.length)
       ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
@@ -773,9 +766,9 @@ async function loadProxies(){
         <td>${tags || '—'}</td>
         <td>${stBadge}</td>
         <td>
-          <button type="button" class="ghost mini" onclick="testProxyEntry('${safeId}')">测试</button>
-          <button type="button" class="ghost mini" onclick="openAssignProxy('${safeId}', 'single')">分配</button>
-          <button type="button" class="danger mini" onclick="delProxyEntry('${safeId}')">删除</button>
+          <button type="button" class="ghost mini" data-px-act="test" data-px-id="${safeId}">测试</button>
+          <button type="button" class="ghost mini" data-px-act="assign" data-px-id="${safeId}">分配</button>
+          <button type="button" class="danger mini" data-px-act="del" data-px-id="${safeId}">删除</button>
         </td>
       </tr>`;
     }).join('');
@@ -783,6 +776,16 @@ async function loadProxies(){
     body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
+
+$('proxyPoolBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-px-act]');
+  if (!btn) return;
+  const pid = btn.dataset.pxId || '';
+  const act = btn.dataset.pxAct;
+  if (act === 'test') testProxyEntry(pid);
+  else if (act === 'assign') openAssignProxy(pid, 'single');
+  else if (act === 'del') delProxyEntry(pid);
+});
 
 async function addProxies(){
   const raw = ($('pxNewBatch')?.value || '').trim();
@@ -867,8 +870,7 @@ async function submitAssignProxy(){
 }
 
 /* ================= 账号健康明细与路由权重 ================= */
-function openAccHealth(encId){
-  const aid = decodeURIComponent(encId || '');
+function openAccHealth(aid){
   const acc = accounts.find(a => a.id === aid);
   const dlg = $('accHealthDialog');
   if (!acc || !dlg) return;

@@ -49,14 +49,25 @@ function renderTemplatesTable(){
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const act = t.builtin
-      ? `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> <span class="badge mute">内置</span>`
-      : `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> ` +
-        `<button type="button" class="ghost mini" onclick="editTemplateItem('${esc(t.id)}')">编辑</button> ` +
-        `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+      ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
+      : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
+        `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
+        `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
 }
+
+$('tplTableBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tpl-act]');
+  if (!btn) return;
+  let tid = btn.dataset.tplId || '';
+  try { tid = decodeURIComponent(tid); } catch(_) {}
+  const act = btn.dataset.tplAct;
+  if (act === 'use') useTemplateInPlay(tid);
+  else if (act === 'edit') editTemplateItem(tid);
+  else if (act === 'del') deleteTemplateItem(tid);
+});
 
 function useTemplateInPlay(tid){
   const tpl = _playTemplates.find(t => t.id === tid);
@@ -294,7 +305,8 @@ async function runChat(){
     }
   }catch(e){
     if (e.name === 'AbortError') {
-      box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
+      if (!full) box.innerHTML = '<b style="color:var(--warn)">已手动停止</b>';
+      else box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
     } else {
       box.innerHTML = `<b style="color:var(--bad)">✗ 对话失败</b><pre class="out">${esc(e.message)}</pre>`;
     }
@@ -352,12 +364,13 @@ function renderStagedPlayRefs(){
     _stagedPlayRefs.map(r => `<span class="badge info">${esc(r.name)}</span>`).join(' ') +
     `<button type="button" class="ghost mini" onclick="clearStagedPlayRefs()">移除</button>`;
 }
-async function _readStagedPlayRefs(){
+async function _readStagedPlayRefs(filterKind){
   const out = [];
   for (const r of _stagedPlayRefs) {
+    if (filterKind && r.kind && r.kind !== filterKind) continue;
     try{
       const resp = await fetch(r.url);
-      if (!resp.ok) continue;
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const blob = await resp.blob();
       const du = await new Promise((resolve, reject) => {
         const fr = new FileReader();
@@ -366,7 +379,9 @@ async function _readStagedPlayRefs(){
         fr.readAsDataURL(blob);
       });
       if (du) out.push(du);
-    }catch(_){}
+    }catch(err){
+      toast(`参考素材读取失败（${r.name}）：${err.message || '跨域或网络受限'}`, 'warn');
+    }
   }
   return out;
 }
@@ -403,7 +418,7 @@ async function runImage(){
     box.innerHTML = `<span class="spin"></span>正在并发提交 ${prompts.length} 条生图请求…`;
     const t0 = Date.now();
     try{
-      const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+      const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
       const settled = await Promise.allSettled(prompts.map(p => {
         const body = {model: imgModel, prompt: p, size: imgSize, timeout: 600};
         if (refImgs.length) body.images = refImgs;
@@ -435,7 +450,7 @@ async function runImage(){
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const refImgs = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+    const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
@@ -450,6 +465,7 @@ async function runImage(){
       while (r.status !== 'completed') {
         if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
         if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
+        if (r.status === 'cancelled' || r.status === 'canceled') throw new Error(r.error || '任务已取消');
         box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
         await new Promise(resolve => setTimeout(resolve, 3000));
         try {
@@ -556,7 +572,7 @@ async function runVideo(){
         const vbytes = (s.result && s.result.bytes) || 0;
         const vfile = (s.result && s.result.filename) || (vurl.split('/').pop() || '').split('?')[0];
         const extendBtn = vfile
-          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" onclick="extendFromVideoResult('${esc(vfile)}')">截取尾帧并续拍下一段</button></div>`
+          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" data-extend-video="${esc(encodeURIComponent(String(vfile)))}">截取尾帧并续拍下一段</button></div>`
           : '';
         box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功</b>
           <span class="mono" style="color:var(--muted);margin-left:10px">${el}s · ${fmtBytes(vbytes)}</span>
@@ -567,6 +583,9 @@ async function runVideo(){
         break;
       }else if (s.status === 'failed'){
         box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(s.error||'')}</pre>`;
+        break;
+      }else if (s.status === 'cancelled' || s.status === 'canceled'){
+        box.innerHTML = `<b style="color:var(--warn)">⚠ 任务已取消</b><pre class="out">${esc(s.error||'任务已取消')}</pre>`;
         break;
       }else{
         box.innerHTML = `<span class="spin"></span>任务 ${esc(s.status)} · 已等待 ${el}s（视频通常 60–120 秒）…`;
@@ -579,6 +598,14 @@ async function runVideo(){
     btn.disabled = false; btn.textContent = '开始生成视频';
   }
 }
+
+$('vidRes')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-extend-video]');
+  if (!btn) return;
+  let vf = btn.dataset.extendVideo || '';
+  try { vf = decodeURIComponent(vf); } catch(_) {}
+  if (vf && typeof extendFromVideoResult === 'function') extendFromVideoResult(vf);
+});
 
 const _PLAY_HIST_KEY = 'muse2api_play_history';
 const _PLAY_PRESETS = {

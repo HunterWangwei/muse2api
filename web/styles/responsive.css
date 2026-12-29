@@ -29,7 +29,7 @@
     aside.sidebar{
       position:static;width:100%;height:auto;flex:none;
       border-right:0;border-bottom:1px solid var(--line);
-      padding:8px 12px;background:rgba(12,18,32,.9)
+      padding:8px 12px;background:var(--sidebar-mobile-bg)
     }
     .nav-group{display:none}
     nav.tabs{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:6px}

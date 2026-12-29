@@ -21,6 +21,16 @@
       <iframe id="canvasFrame" title="无限画布" style="width:100%;height:calc(100vh - 185px);min-height:620px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)" allow="clipboard-read; clipboard-write"></iframe>
     </div>
 
+    <div class="card" id="canvasExternalBox" style="display:none">
+      <h3>已配置外接无限画布</h3>
+      <div class="hint" style="line-height:1.7">
+        当前服务通过 <code>MUSE2API_CANVAS_URL</code> 挂载了外部无限画布地址。出于安全考虑，打开时不会在 URL 参数中拼接 API Key，请在新页面渠道设置中填入 <code>BASE URL</code> 与密钥。
+      </div>
+      <div style="margin-top:10px">
+        <a id="canvasExternalLink" class="btnlike" href="#" target="_blank" rel="noopener noreferrer">打开外接无限画布 ↗</a>
+      </div>
+    </div>
+
     <div class="card" id="canvasUnavailableBox" style="display:none">
       <h3>无限画布尚未挂载</h3>
       <div class="hint" style="line-height:1.7">

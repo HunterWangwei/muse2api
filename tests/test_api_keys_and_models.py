@@ -213,6 +213,9 @@ class ApiKeysAndModelsTests(unittest.TestCase):
         }).encode()))
         self.assertEqual(st, 200, body)
         rpm_kid = json.loads(body)["api_key"]["id"]
+        # Sub-keys must not read master/admin tasks lacking api_key_id
+        self.assertEqual(asyncio.run(_req("GET", f"/v1/videos/{vid_task['id']}", _auth("rpm-limited-key-123")))[0], 403)
+        self.store.update_task(vid_task["id"], api_key_id=rpm_kid)
         for _ in range(4):
             self.assertEqual(asyncio.run(_req("GET", "/v1/models", _auth("rpm-limited-key-123")))[0], 200)
             self.assertEqual(asyncio.run(_req("GET", f"/v1/videos/{vid_task['id']}", _auth("rpm-limited-key-123")))[0], 200)

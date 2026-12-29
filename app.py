@@ -840,7 +840,7 @@ def _apikey_slot(principal):
         return
     with _API_KEY_CONC_LOCK:
         cur = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
-        if cur >= max_c:
+        if cur + _active_tasks_for_key(kid) >= max_c:
             raise HTTPException(429, f"当前 API Key 并发数已达上限 ({max_c})")
         _API_KEY_IN_FLIGHT[kid] = cur + 1
     try:
@@ -855,23 +855,29 @@ def _apikey_slot(principal):
 
 
 def _active_tasks_for_key(kid: str) -> int:
+    if hasattr(store, "active_tasks_for_key"):
+        return store.active_tasks_for_key(kid)
     return sum(
-        1 for t in store.tasks.values()
+        1 for t in list(store.tasks.values())
         if t.get("api_key_id") == kid and t.get("status") in ("queued", "processing", "pending", "running")
     )
 
 
-def _check_apikey_queue_concurrency(principal) -> None:
+def _check_apikey_queue_concurrency_locked(principal) -> None:
     if not isinstance(principal, dict) or principal.get("is_master"):
         return
     kid = principal.get("id")
     max_c = int(principal.get("max_concurrency") or 0)
     if not kid or max_c <= 0:
         return
-    with _API_KEY_CONC_LOCK:
-        in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
+    in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
     if in_flight + _active_tasks_for_key(kid) >= max_c:
         raise HTTPException(429, f"当前 API Key 并发数已达上限 ({max_c})")
+
+
+def _check_apikey_queue_concurrency(principal) -> None:
+    with _API_KEY_CONC_LOCK:
+        _check_apikey_queue_concurrency_locked(principal)
 
 
 def _record_usage(kind: str, model: str, principal, account_id: str | None,
@@ -894,6 +900,31 @@ def _credit_weights() -> dict[str, int]:
 
 _SUBKEY_QUOTA_ALERT_LOCK = threading.Lock()
 _SUBKEY_QUOTA_ALERT_SENT: set[tuple[str, str, str, int]] = set()
+
+
+def _csv_safe_cell(val: Any) -> Any:
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        if re.match(r"^[+-]?\d+(?:\.\d+)?$", val):
+            return val
+        return "'" + val
+    return val
+
+
+def _parse_strict_int(raw: Any, field: str, default: int, *, min_val: int | None = None, max_val: int | None = None) -> int:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        val = default
+    elif isinstance(raw, bool):
+        raise HTTPException(400, f"{field} 必须是整数")
+    else:
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"{field} 必须是整数") from None
+    if min_val is not None:
+        val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
 
 
 def _maybe_alert_subkey_quota_low(kid: str) -> None:
@@ -925,8 +956,10 @@ def _maybe_alert_subkey_quota_low(kid: str) -> None:
             with _SUBKEY_QUOTA_ALERT_LOCK:
                 if sig in _SUBKEY_QUOTA_ALERT_SENT:
                     continue
-                if len(_SUBKEY_QUOTA_ALERT_SENT) >= 2000:
-                    _SUBKEY_QUOTA_ALERT_SENT.clear()
+                if len(_SUBKEY_QUOTA_ALERT_SENT) >= 500:
+                    stale_sigs = [item for item in _SUBKEY_QUOTA_ALERT_SENT if item[0] != today]
+                    for item in stale_sigs:
+                        _SUBKEY_QUOTA_ALERT_SENT.discard(item)
                 _SUBKEY_QUOTA_ALERT_SENT.add(sig)
             pct = int(round(ratio * 100))
             _emit_webhook("subkey_quota_low", {
@@ -1331,7 +1364,7 @@ def _check_task_key_access(principal, task: dict) -> None:
     if not isinstance(principal, dict) or principal.get("is_master"):
         return
     owner_kid = task.get("api_key_id")
-    if owner_kid and owner_kid != principal.get("id"):
+    if not owner_kid or owner_kid != principal.get("id"):
         raise HTTPException(403, "当前 API Key 无权访问该任务")
 
 
@@ -1521,9 +1554,13 @@ def _renew_and_persist(acc_id: str, wake_vm: bool = True, force: bool = False) -
             ot_tag = " · 免密续签30天" if res.get("one_tap_renewed") else ""
             store.touch_keepalive(acc_id, True, f"会话正常{ot_tag} (VM: {res.get('vm_state') or 'RUNNING'})")
     except MuseAuthError as exc:
+        if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+            _persist_session_cookies(acc_id, exc.cookies, getattr(exc, "cookies_exp", None))
         store.mark(acc_id, False, str(exc))
         raise
-    except MuseProxyError:
+    except MuseProxyError as exc:
+        if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+            _persist_session_cookies(acc_id, exc.cookies, getattr(exc, "cookies_exp", None))
         raise
     except MuseSessionUnavailable as exc:
         _persist_session_cookies(acc_id, exc.cookies, exc.cookies_exp)
@@ -1532,6 +1569,8 @@ def _renew_and_persist(acc_id: str, wake_vm: bool = True, force: bool = False) -
         log.warning("HTTP 预续签账号 %s 未分配工作区%s: %s", acc_id,
                     "（已保存轮换后的 cookie）" if exc.rotated else "", exc)
     except Exception as exc:
+        if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+            _persist_session_cookies(acc_id, exc.cookies, getattr(exc, "cookies_exp", None))
         log.warning("HTTP 预续签账号 %s 异常: %s", acc_id, exc)
     return store.get_account(acc_id)
 
@@ -3239,7 +3278,7 @@ async def enhance_prompt_endpoint(req: PromptEnhanceRequest, principal: dict = D
     return {"ok": True, "kind": kind, "original": orig, "enhanced": enhanced}
 
 
-def _s3_validate_endpoint(raw_url: str) -> str:
+def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
     import ipaddress
     import socket
     from urllib.parse import urlsplit
@@ -3249,20 +3288,37 @@ def _s3_validate_endpoint(raw_url: str) -> str:
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "S3 Endpoint 仅支持 http:// 或 https://")
-    if parsed.hostname.lower() in ("169.254.169.254", "metadata.google.internal"):
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        raise HTTPException(400, "URL 端口无效") from None
+    host_low = parsed.hostname.lower()
+    if host_low in ("169.254.169.254", "100.100.100.200", "fd00:ec2::254", "metadata.google.internal"):
         raise HTTPException(400, "禁止访问云元数据地址")
+    _nat64_wk = ipaddress.IPv6Network("64:ff9b::/96")
+    _nat64_loc = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+    def _bad_s3_ip(ip_val) -> bool:
+        if isinstance(ip_val, ipaddress.IPv6Address) and ip_val.ipv4_mapped is not None:
+            ip_val = ip_val.ipv4_mapped
+        return (
+            ip_val.is_link_local or ip_val.is_unspecified or ip_val.is_multicast
+            or str(ip_val) in ("169.254.169.254", "100.100.100.200", "fd00:ec2::254")
+            or (isinstance(ip_val, ipaddress.IPv6Address) and (ip_val in _nat64_wk or ip_val in _nat64_loc))
+        )
+
     try:
         ip_obj = ipaddress.ip_address(parsed.hostname)
-        if ip_obj.is_link_local or ip_obj.is_unspecified:
+        if _bad_s3_ip(ip_obj):
             raise HTTPException(400, "S3 Endpoint 地址无效")
     except ValueError:
         try:
-            for info in socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM):
-                ip_obj = ipaddress.ip_address(info[4][0])
-                if ip_obj.is_link_local or ip_obj.is_unspecified:
-                    raise HTTPException(400, "禁止访问链路本地/元数据地址")
+            for info in socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM):
+                if _bad_s3_ip(ipaddress.ip_address(info[4][0])):
+                    raise HTTPException(400, "禁止访问链路本地/元数据/组播地址")
         except OSError:
-            pass
+            if fail_on_dns:
+                raise HTTPException(400, f"无法解析目标域名: {parsed.hostname}") from None
     return url
 
 
@@ -3370,7 +3426,13 @@ def _forward_to_peer_sync(endpoint: str, payload: dict, timeout: int = 120) -> d
         raw_node = store.get_node(meta["id"])
         if not raw_node or not raw_node.get("api_key"):
             continue
-        url = str(raw_node["base_url"]).rstrip("/") + endpoint
+        raw_base = str(raw_node["base_url"]).rstrip("/")
+        try:
+            _s3_validate_endpoint(raw_base, fail_on_dns=True)
+        except HTTPException:
+            log.warning("联邦节点地址校验失败，跳过 (%s)", raw_node.get("name"))
+            continue
+        url = raw_base + endpoint
         try:
             resp = requests.post(
                 url, json=payload, timeout=timeout, allow_redirects=False,
@@ -3462,7 +3524,8 @@ def _prepare_reference_images(images: list[str]) -> list[str]:
 def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                  idempotency_key: str | None = None,
                  allowed_ids: set[str] | None = None,
-                 api_key_id: str | None = None):
+                 api_key_id: str | None = None,
+                 principal: dict | None = None):
     """Opt-in polling avoids reverse-proxy timeouts; no generation is repeated by polling."""
     if idempotency_key and len(idempotency_key) > 256:
         raise HTTPException(400, "Idempotency-Key too long")
@@ -3475,7 +3538,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
     if callback_url:
         callback_url = _validate_webhook_url(callback_url)
     with IMAGE_TASK_LOCK:
-        tasks = list(store.tasks.values())
+        tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
         if key_hash:
             for existing in tasks:
                 if existing.get("image_request_key") == key_hash:
@@ -3486,20 +3549,23 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                         "object": "image.task", "status": existing["status"],
                         "progress": existing.get("progress", 0),
                         "created_at": existing["created_at"]})
-        # ponytail: one Chromium worker; cap admission instead of adding a broker.
-        if sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing")
-               for t in tasks) >= 8:
-            raise HTTPException(429, "Image queue is full; retry later")
-        task = store.create_task("image", req.prompt)
-        tid = task["id"]
-        store.update_task(tid, api_prompt=prompt, size=req.size,
-                          model=resolve_model(req.model, default="muse-image"),
-                          n=max(1, min(int(req.n or 1), 4)),
-                          enhance_prompt=bool(req.enhance_prompt),
-                          callback_url=callback_url,
-                          response_format=req.response_format, progress=0, queue_elapsed=0.0,
-                          image_request_key=key_hash, image_request_hash=request_hash,
-                          api_key_id=api_key_id)
+        with _API_KEY_CONC_LOCK:
+            if principal is not None:
+                _check_apikey_queue_concurrency_locked(principal)
+            # ponytail: one Chromium worker; cap admission instead of adding a broker.
+            if sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing")
+                   for t in tasks) >= 8:
+                raise HTTPException(429, "Image queue is full; retry later")
+            task = store.create_task("image", req.prompt)
+            tid = task["id"]
+            store.update_task(tid, api_prompt=prompt, size=req.size,
+                              model=resolve_model(req.model, default="muse-image"),
+                              n=max(1, min(int(req.n or 1), 4)),
+                              enhance_prompt=bool(req.enhance_prompt),
+                              callback_url=callback_url,
+                              response_format=req.response_format, progress=0, queue_elapsed=0.0,
+                              image_request_key=key_hash, image_request_hash=request_hash,
+                              api_key_id=api_key_id)
 
     def worker():
         timing = TaskTiming(store, tid)
@@ -3572,7 +3638,6 @@ def create_image_task(req: ImageRequest,
                       idempotency_key: str | None = Header(default=None),
                       principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "image")
-    _check_apikey_queue_concurrency(principal)
     _enforce_model_access(principal, req.model, resolve_model(req.model, default="muse-image"))
     _charge_credits(principal, "image")
     allowed_ids = _principal_allowed_accounts(principal)
@@ -3581,7 +3646,8 @@ def create_image_task(req: ImageRequest,
     refs = _prepare_reference_images(_image_references(req))
     return _queue_image(req, build_image_prompt(req, _reference_kinds(refs)), refs, idempotency_key,
                         allowed_ids=allowed_ids,
-                        api_key_id=principal.get("id") if isinstance(principal, dict) else None)
+                        api_key_id=principal.get("id") if isinstance(principal, dict) else None,
+                        principal=principal)
 
 
 def _filter_tasks_for_principal(kind: str, principal: dict, limit: int = 20, status: str = "") -> list[dict]:
@@ -3681,11 +3747,11 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
     prompt = build_image_prompt(req, _reference_kinds(ref_images))
     timeout = req.timeout or CFG.image_timeout
     if req.async_:
-        _check_apikey_queue_concurrency(principal)
         return _queue_image(req, prompt, ref_images,
                             allowed_ids=allowed_ids,
-                            api_key_id=principal.get("id") if isinstance(principal, dict) else None)
-    if not any(a.get("enabled", True) and a.get("cookies") and (allowed_ids is None or a["id"] in allowed_ids) for a in store.accounts):
+                            api_key_id=principal.get("id") if isinstance(principal, dict) else None,
+                            principal=principal)
+    if allowed_ids is None and not any(a.get("enabled", True) and a.get("cookies") for a in store.accounts):
         peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/images/generations", req.model_dump(by_alias=True, exclude_none=True), timeout)
         if peer_res is not None:
             return peer_res
@@ -3828,10 +3894,7 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
         aspect_ratio = body.get("aspect_ratio")
         response_format = body.get("response_format") or "url"
         timeout = body.get("timeout")
-        try:
-            n_count = int(body.get("n") or 1)
-        except (TypeError, ValueError):
-            n_count = 1
+        n_count = _parse_strict_int(body.get("n"), "n", 1, min_val=1, max_val=4)
         raw_images = body.get("images")
         if raw_images is not None and not isinstance(raw_images, list):
             raise HTTPException(400, "images 必须是数组")
@@ -3861,7 +3924,7 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "image")
     resolved_model = resolve_model(req_obj.model, default="muse-image")
     _enforce_model_access(principal, req_obj.model, resolved_model)
-    _charge_credits(principal, "image", count=max(1, min(int(req_obj.n or 1), 4)))
+    _charge_credits(principal, "image", count=(1 if req_obj.async_ else max(1, min(int(req_obj.n or 1), 4))))
     allowed_ids = _principal_allowed_accounts(principal)
     if req_obj.enhance_prompt:
         req_obj.prompt = await asyncio.to_thread(_enhance_prompt_sync, req_obj.prompt, "image", allowed_ids)
@@ -3870,11 +3933,11 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     full_prompt = build_image_prompt(req_obj, _reference_kinds(ref_image_data))
     gen_timeout = req_obj.timeout or CFG.image_timeout
     if req_obj.async_:
-        _check_apikey_queue_concurrency(principal)
         return _queue_image(req_obj, full_prompt, ref_image_data,
                             allowed_ids=allowed_ids,
-                            api_key_id=principal.get("id") if isinstance(principal, dict) else None)
-    if not any(a.get("enabled", True) and a.get("cookies") and (allowed_ids is None or a["id"] in allowed_ids) for a in store.accounts):
+                            api_key_id=principal.get("id") if isinstance(principal, dict) else None,
+                            principal=principal)
+    if allowed_ids is None and not any(a.get("enabled", True) and a.get("cookies") for a in store.accounts):
         peer_res = await asyncio.to_thread(
             _forward_to_peer_sync, "/images/edits",
             req_obj.model_dump(by_alias=True, exclude_none=True), gen_timeout,
@@ -4067,9 +4130,10 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             detail = f"无可用渠道：当前可用账号的视频额度均在冷却中，最早于 {wake} 自动恢复"
         else:
             detail = "无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号"
-        peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/videos", req.model_dump(exclude_none=True), 30)
-        if peer_res is not None:
-            return peer_res
+        if allowed_ids is None:
+            peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/videos", req.model_dump(exclude_none=True), 30)
+            if peer_res is not None:
+                return peer_res
         raise HTTPException(503, detail=detail)
     if req.enhance_prompt:
         req.prompt = await asyncio.to_thread(_enhance_prompt_sync, req.prompt, "video", allowed_ids)
@@ -4084,22 +4148,23 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
     req_dur = req.duration if req.duration is not None else req.seconds
     timeout = req.timeout or default_video_timeout(req_dur, CFG.video_timeout)
     with VIDEO_TASK_LOCK:
-        _check_apikey_queue_concurrency(principal)
-        active_videos = sum(
-            t.get("kind") == "video" and t.get("status") in ("queued", "processing")
-            for t in store.list_tasks(500)
-        )
-        if active_videos >= MAX_VIDEO_QUEUE:
-            raise HTTPException(429, "Video queue is full; retry later")
-        task = store.create_task("video", req.prompt)
-        api_key_id = principal.get("id") if isinstance(principal, dict) else None
-        store.update_task(task["id"], api_prompt=prompt, model=resolved_model,
-                          size=req.size or req.aspect_ratio or req.ratio,
-                          duration=req.duration if req.duration is not None else req.seconds,
-                          video_mode=req.video_mode,
-                          enhance_prompt=bool(req.enhance_prompt),
-                          callback_url=callback_url,
-                          queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
+        with _API_KEY_CONC_LOCK:
+            _check_apikey_queue_concurrency_locked(principal)
+            active_videos = sum(
+                t.get("kind") == "video" and t.get("status") in ("queued", "processing")
+                for t in store.list_tasks(500)
+            )
+            if active_videos >= MAX_VIDEO_QUEUE:
+                raise HTTPException(429, "Video queue is full; retry later")
+            task = store.create_task("video", req.prompt)
+            api_key_id = principal.get("id") if isinstance(principal, dict) else None
+            store.update_task(task["id"], api_prompt=prompt, model=resolved_model,
+                              size=req.size or req.aspect_ratio or req.ratio,
+                              duration=req.duration if req.duration is not None else req.seconds,
+                              video_mode=req.video_mode,
+                              enhance_prompt=bool(req.enhance_prompt),
+                              callback_url=callback_url,
+                              queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
 
     def worker():
         timing = TaskTiming(store, task["id"])
@@ -4451,7 +4516,7 @@ async def chat_completions(req: ChatRequest, response: Response = None, principa
 
     acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
     if not acc:
-        if not req.stream and not images:
+        if allowed_ids is None and not req.stream and not images:
             peer_res = await asyncio.to_thread(
                 _forward_to_peer_sync, "/chat/completions",
                 req.model_dump(exclude_none=True), timeout,
@@ -4690,7 +4755,7 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
 
     acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
     if not acc:
-        if not req.stream and not images:
+        if allowed_ids is None and not req.stream and not images:
             peer_res = await asyncio.to_thread(
                 _forward_to_peer_sync, "/responses",
                 req.model_dump(exclude_none=True), timeout,
@@ -4918,7 +4983,7 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
             }
     acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
     if not acc:
-        if not req.stream and not images:
+        if allowed_ids is None and not req.stream and not images:
             peer_res = await asyncio.to_thread(
                 _forward_to_peer_sync, "/messages",
                 req.model_dump(exclude_none=True), timeout,
@@ -5040,7 +5105,7 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
 
 def _safe_media_path(name: str) -> str:
     if (not isinstance(name, str) or not name or "/" in name or "\\" in name
-            or name in (".", "..") or "\x00" in name or name.startswith(".")):
+            or ":" in name or name in (".", "..") or "\x00" in name or name.startswith(".")):
         raise HTTPException(400, "非法文件名")
     candidate = os.path.join(CFG.media_dir, name)
     if os.path.islink(candidate):
@@ -5229,23 +5294,32 @@ def _validate_webhook_url(raw_url: str) -> str:
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "Webhook URL 仅支持 http:// 或 https://")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        raise HTTPException(400, "URL 端口无效") from None
     if any(ch.isspace() or ord(ch) < 32 for ch in url):
         raise HTTPException(400, "Webhook URL 包含非法字符")
     if not getattr(CFG, "webhook_allow_private", False):
         host = parsed.hostname
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except OSError:
             raise HTTPException(400, f"无法解析 Webhook 域名: {host}") from None
+        _nat64_wk = ipaddress.IPv6Network("64:ff9b::/96")
+        _nat64_loc = ipaddress.IPv6Network("64:ff9b:1::/48")
         for info in infos:
             ip_str = info[4][0]
             try:
                 ip_obj = ipaddress.ip_address(ip_str)
+                if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+                    ip_obj = ip_obj.ipv4_mapped
             except ValueError:
                 raise HTTPException(400, "Webhook 目标地址无效") from None
-            if (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
-                    or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified):
-                raise HTTPException(400, "默认禁止向内网/回环地址发送 Webhook（可设 MUSE2API_WEBHOOK_ALLOW_PRIVATE=1 解除）")
+            if (not ip_obj.is_global or ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
+                    or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified
+                    or (isinstance(ip_obj, ipaddress.IPv6Address) and (ip_obj in _nat64_wk or ip_obj in _nat64_loc))):
+                raise HTTPException(400, "默认禁止向内网/回环/CGNAT/元数据地址发送 Webhook（可设 MUSE2API_WEBHOOK_ALLOW_PRIVATE=1 解除）")
     return url
 
 
@@ -5346,7 +5420,12 @@ def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
     from urllib.parse import urlsplit
     import requests
     url = _validate_webhook_url(cfg_obj.get("url") or "")
-    target_host = urlsplit(url).netloc or ""
+    parsed_u = urlsplit(url)
+    try:
+        p_port = parsed_u.port
+    except ValueError:
+        p_port = None
+    target_host = f"{parsed_u.hostname}:{p_port}" if p_port else (parsed_u.hostname or "")
     fmt = str(cfg_obj.get("format") or "generic")
     if fmt not in WEBHOOK_FORMATS:
         fmt = "generic"
@@ -5572,7 +5651,7 @@ def export_analytics(days: int = 7, format: str = "csv", _=Depends(auth_readonly
     writer = csv.DictWriter(buf, fieldnames=cols)
     writer.writeheader()
     for row in data.get("daily_series") or []:
-        writer.writerow({c: row.get(c, 0) for c in cols})
+        writer.writerow({c: _csv_safe_cell(row.get(c, 0)) for c in cols})
     return PlainTextResponse(
         "\ufeff" + buf.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -5779,7 +5858,8 @@ def prometheus_metrics(request: Request = None,
         "disabled": sum(1 for a in accs if not a.get("enabled", True)),
     }
     task_counts = {"queued": 0, "processing": 0, "completed": 0, "failed": 0}
-    for t in store.tasks.values():
+    _prom_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+    for t in _prom_tasks:
         st = str(t.get("status") or "").lower()
         if st in ("queued", "pending"):
             task_counts["queued"] += 1
@@ -6359,7 +6439,7 @@ def export_accounts_report(format: str = "csv", _=Depends(auth_readonly)):
     writer = csv.DictWriter(buf, fieldnames=cols)
     writer.writeheader()
     for r in rows:
-        writer.writerow(r)
+        writer.writerow({k: _csv_safe_cell(v) for k, v in r.items()})
     return PlainTextResponse(
         "\ufeff" + buf.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -6549,14 +6629,20 @@ def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(
             result.update(ok=True, session_ok=True, workspace_status=checked.get("status"),
                           message="代理出口与 Muse 会话检查通过；生成能力请使用账号测试和实际任务验证")
         except MuseAuthError as exc:
+            if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+                _persist_session_cookies(aid, exc.cookies, getattr(exc, "cookies_exp", None))
             result.update(session_ok=False,
                           message=f"代理可连接，但 Muse 会话认证失败: {str(exc)[:200]}")
         except MuseProxyError as exc:
+            if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+                _persist_session_cookies(aid, exc.cookies, getattr(exc, "cookies_exp", None))
             result["message"] = str(exc)
         except MuseSessionUnavailable as exc:
             _persist_session_cookies(aid, exc.cookies, exc.cookies_exp)
             result.update(session_ok=False, message=str(exc))
         except MuseGenerationError as exc:
+            if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+                _persist_session_cookies(aid, exc.cookies, getattr(exc, "cookies_exp", None))
             result.update(session_ok=False, message=str(exc))
         except (requests.RequestException, ValueError, KeyError, TypeError):
             result["message"] = "代理出口检测失败，请检查代理地址、认证和网络"
@@ -6902,7 +6988,7 @@ def export_apikeys_report(format: str = "csv", _=Depends(auth_readonly)):
     writer = csv.DictWriter(buf, fieldnames=cols)
     writer.writeheader()
     for r in rows:
-        writer.writerow(r)
+        writer.writerow({k: _csv_safe_cell(v) for k, v in r.items()})
     return PlainTextResponse(
         "\ufeff" + buf.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -7323,10 +7409,17 @@ def export_tasks_report(format: str = "csv", status: str = "", kind: str = "",
         err_val = str(t.get("error") or "").replace("\r", " ").replace("\n", " ")[:400]
         p_val = str(t.get("prompt") or "").replace("\r", " ").replace("\n", " ")[:400]
         writer.writerow([
-            t.get("id", ""), t.get("kind", ""), t.get("status", ""), t.get("model", ""),
-            t.get("account", ""), t.get("api_key_id", ""),
+            _csv_safe_cell(t.get("id", "")),
+            _csv_safe_cell(t.get("kind", "")),
+            _csv_safe_cell(t.get("status", "")),
+            _csv_safe_cell(t.get("model", "")),
+            _csv_safe_cell(t.get("account", "")),
+            _csv_safe_cell(t.get("api_key_id", "")),
             t.get("total_elapsed") if t.get("total_elapsed") is not None else t.get("elapsed", ""),
-            t.get("created_at", ""), url_val, err_val, p_val,
+            t.get("created_at", ""),
+            _csv_safe_cell(url_val),
+            _csv_safe_cell(err_val),
+            _csv_safe_cell(p_val),
         ])
     return Response(
         content=buf.getvalue().encode("utf-8-sig"),
@@ -7520,10 +7613,7 @@ async def sync_all_media_to_s3(payload: Any = Body(default=None), _=Depends(auth
     if not cfg_obj.get("enabled") or not cfg_obj.get("bucket"):
         raise HTTPException(400, "请先启用并保存 S3/R2 配置")
     body = payload if isinstance(payload, dict) else {}
-    try:
-        limit = max(1, min(200, int(body.get("limit") or 50)))
-    except (TypeError, ValueError):
-        limit = 50
+    limit = _parse_strict_int(body.get("limit"), "limit", 50, min_val=1, max_val=200)
     force = bool(body.get("force", False))
     entries, failures = _storage_entries(CFG.media_dir)
     if failures:
@@ -7620,7 +7710,8 @@ def create_federation_node(payload: dict = Body(...), _=Depends(auth)):
     if not api_key:
         raise HTTPException(400, "请填写节点 API Key")
     name = str(payload.get("name") or base_url).strip()
-    node = store.add_node(name, base_url, api_key, weight=int(payload.get("weight") or 1), enabled=bool(payload.get("enabled", True)))
+    weight = _parse_strict_int(payload.get("weight"), "weight", 1, min_val=1, max_val=100)
+    node = store.add_node(name, base_url, api_key, weight=weight, enabled=bool(payload.get("enabled", True)))
     return {"ok": True, "node": node}
 
 
@@ -7630,6 +7721,8 @@ def patch_federation_node(nid: str, payload: dict = Body(...), _=Depends(auth)):
         raise HTTPException(400, "请求体必须是对象")
     if payload.get("base_url"):
         payload["base_url"] = _s3_validate_endpoint(str(payload["base_url"]))
+    if "weight" in payload and payload["weight"] is not None:
+        payload["weight"] = _parse_strict_int(payload["weight"], "weight", 1, min_val=1, max_val=100)
     updated = store.update_node(nid, **payload)
     if not updated:
         raise HTTPException(404, "节点不存在")
@@ -7652,6 +7745,7 @@ def _test_node_sync(nid: str) -> dict:
     t0 = time.monotonic()
     st = {"ok": False, "latency_ms": 0, "models_count": 0, "checked_at": int(time.time()), "message": ""}
     try:
+        _s3_validate_endpoint(base, fail_on_dns=True)
         r = requests.get(f"{base}/models", timeout=10, allow_redirects=False,
                          headers={"Authorization": f"Bearer {node['api_key']}"})
         st["latency_ms"] = int((time.monotonic() - t0) * 1000)
@@ -7662,6 +7756,9 @@ def _test_node_sync(nid: str) -> dict:
             st["message"] = f"在线（{st['models_count']} 个模型）"
         else:
             st["message"] = f"HTTP {r.status_code}"
+    except HTTPException as exc:
+        st["latency_ms"] = int((time.monotonic() - t0) * 1000)
+        st["message"] = f"地址被拒绝: {exc.detail}"
     except Exception as exc:  # noqa: BLE001
         st["latency_ms"] = int((time.monotonic() - t0) * 1000)
         st["message"] = f"连接失败: {type(exc).__name__}"
@@ -7763,7 +7860,8 @@ def admin_media(_=Depends(auth_readonly)):
     if failures:
         raise HTTPException(503, "暂时无法完整读取媒体库")
     task_by_file: dict[str, dict] = {}
-    for t in store.tasks.values():
+    _media_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+    for t in _media_tasks:
         res = t.get("result")
         if isinstance(res, dict) and res.get("filename"):
             task_by_file[str(res["filename"])] = {
@@ -7876,7 +7974,9 @@ def toggle_media_favorite(payload: dict = Body(...), _=Depends(auth)):
     name = str(payload.get("name") or "").strip()
     p = _safe_media_path(name)
     if not os.path.isfile(p):
-        raise HTTPException(404, "文件不存在")
+        meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
+        if not (isinstance(meta, dict) and str(meta.get("external_url") or "").strip()):
+            raise HTTPException(404, "文件不存在")
     fav = bool(payload.get("favorite", True))
     return {"ok": True, **store.set_media_favorite(name, fav)}
 
@@ -8054,6 +8154,7 @@ pre{background:#080c15;border:1px solid #24314c;border-radius:8px;padding:12px;f
 </div></div>
 <script>
 const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let _lastBridge=null;
 function scriptFor(id){
   if(id==='muse-video-2.0')return 'openai-multimodal-video';
@@ -8069,13 +8170,13 @@ async function q(){
     const [uRes,mRes]=await Promise.all([fetch('/v1/usage',{headers:h}),fetch('/v1/models',{headers:h})]);
     if(!uRes.ok){const d=await uRes.json().catch(()=>({}));throw new Error(d.error?.message||d.detail||('HTTP '+uRes.status));}
     const u=await uRes.json(), m=await mRes.json();
-    const mk=(t,used,lim)=>{const pct=lim>0?Math.min(100,Math.round(used/lim*100)):0;return `<div class="kpi"><div class="k">${t}</div><div class="v">${used} / ${lim>0?lim:'∞'}</div>${lim>0?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div>`;};
+    const mk=(t,used,lim)=>{const pct=lim>0?Math.min(100,Math.round(used/lim*100)):0;return `<div class="kpi"><div class="k">${esc(t)}</div><div class="v">${esc(used)} / ${lim>0?esc(lim):'∞'}</div>${lim>0?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div>`;};
     $('kpis').innerHTML=mk('今日调用',u.used.daily,u.limits.daily)+mk('本月调用',u.used.monthly,u.limits.monthly)+mk('总调用',u.used.total,u.limits.total)+mk('积分用量',u.used.credits||0,u.limits.credits||0)+
-      `<div class="kpi"><div class="k">并发中 / 上限</div><div class="v">${u.used.in_flight} / ${u.limits.max_concurrency||'∞'}</div></div>`+
-      `<div class="kpi"><div class="k">有效期</div><div class="v" style="font-size:13px">${u.expires_at?new Date(u.expires_at*1000).toLocaleDateString():'永久'}</div></div>`;
+      `<div class="kpi"><div class="k">并发中 / 上限</div><div class="v">${esc(u.used.in_flight)} / ${esc(u.limits.max_concurrency||'∞')}</div></div>`+
+      `<div class="kpi"><div class="k">有效期</div><div class="v" style="font-size:13px">${u.expires_at?esc(new Date(u.expires_at*1000).toLocaleDateString()):'永久'}</div></div>`;
     const items=(m.data||[]);
     const list=items.map(x=>x.id);
-    $('models').innerHTML=items.length?items.map(x=>`<span class="badge">${x.id} · ${x.credit_cost??1}积分</span>`).join(''):'—';
+    $('models').innerHTML=items.length?items.map(x=>`<span class="badge">${esc(x.id)} · ${esc(x.credit_cost??1)}积分</span>`).join(''):'—';
     const base=location.origin+'/v1';
     const mapped=items.map(x=>({name:x.id,capability:x.type==='video'||x.id.includes('video')?'video':x.type==='image'||x.id.includes('image')?'image':'text',scriptId:x.recommended_script||scriptFor(x.id)}));
     _lastBridge={baseUrl:base,apiKey:key,keyName:u.name||'muse2api',models:list,updatedAt:Date.now()};
@@ -8090,7 +8191,9 @@ function openCanvasWithKey(){
   try{localStorage.setItem('muse2api_canvas_bridge',JSON.stringify(b));localStorage.removeItem('muse2api_canvas_synced_fp');}catch(_){}
   if(!window.indexedDB){location.href='/canvas';return;}
   var STORES=['app_state','projects_v1','works','device_preferences','image_files','image_previews','media_files','image_generation_logs','video_generation_logs','audio_generation_logs','create_agent_records','agent_chat','prompt_cache','workspace_config','channels','plugin_video_tasks','local-forage-detect-blob-support'];
-  var go=function(){location.href='/canvas';};
+  var _went=false;
+  var go=function(){if(_went)return;_went=true;clearTimeout(_timer);location.href='/canvas';};
+  var _timer=setTimeout(go,4000);
   var ensure=function(db){for(var i=0;i<STORES.length;i++){if(!db.objectStoreNames.contains(STORES[i]))db.createObjectStore(STORES[i]);}};
   var write=function(db){
     if(!db.objectStoreNames.contains('channels')){db.close();go();return;}
@@ -8108,12 +8211,14 @@ function openCanvasWithKey(){
     }catch(_){db.close();go();}
   };
   var req=indexedDB.open('infinite-canvas-v1');
+  req.onblocked=go;
   req.onupgradeneeded=function(){ensure(req.result);};
   req.onsuccess=function(){
     var db=req.result;
     if(!db.objectStoreNames.contains('channels')){
       var nv=db.version+1;db.close();
       var r2=indexedDB.open('infinite-canvas-v1',nv);
+      r2.onblocked=go;
       r2.onupgradeneeded=function(){ensure(r2.result);};
       r2.onsuccess=function(){write(r2.result);};r2.onerror=go;
       return;
@@ -8333,7 +8438,7 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
             elif name == "muse_estimate":
                 res = estimate_request(
                     EstimateRequest(model=str(args.get("model") or "muse-spark"),
-                                    n=int(args.get("n") or 1),
+                                    n=_parse_strict_int(args.get("n"), "n", 1, min_val=1, max_val=4),
                                     duration=args.get("duration")),
                     principal=principal,
                 )
@@ -8341,7 +8446,7 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
             elif name == "muse_list_tasks":
                 t_kind = "image" if str(args.get("kind") or "video").strip().lower() == "image" else "video"
                 res = {"data": _filter_tasks_for_principal(
-                    t_kind, principal, limit=int(args.get("limit") or 10), status=str(args.get("status") or ""),
+                    t_kind, principal, limit=_parse_strict_int(args.get("limit"), "limit", 10, min_val=1, max_val=100), status=str(args.get("status") or ""),
                 )}
                 txt = json.dumps(res, ensure_ascii=False)
             elif name == "muse_extract_frame":
@@ -8544,23 +8649,27 @@ _CANVAS_CONFIG_JS = r"""window.__RUNTIME_CONFIG__ = {
     { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" },
     { name: "muse-video", capability: "video", scriptId: "openai-video" }
   ];
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
   function syncChannel() {
     var bridge = null;
     try {
-      var raw = localStorage.getItem("muse2api_canvas_bridge");
+      var raw = lsGet("muse2api_canvas_bridge");
       if (raw) bridge = JSON.parse(raw);
     } catch (_) {}
-    var apiKey = (bridge && bridge.apiKey) || localStorage.getItem("muse2api_key") || "";
+    var savedRole = lsGet("muse2api_role") || "";
+    var fallbackKey = (savedRole === "viewer" || (bridge && bridge.viewerBlocked)) ? "" : (lsGet("muse2api_key") || "");
+    var apiKey = (bridge && !bridge.viewerBlocked && bridge.apiKey) || fallbackKey || "";
     var baseUrl = ((bridge && bridge.baseUrl) || (location.origin + "/v1")).replace(/\/+$/, "");
     var allowed = (bridge && Array.isArray(bridge.models) && bridge.models.length) ? bridge.models : null;
     if (!apiKey) return;
     var models = allowed ? ALL_MODELS.filter(function (m) { return allowed.indexOf(m.name) >= 0; }) : ALL_MODELS;
     if (!models.length) models = ALL_MODELS;
     var fp = baseUrl + "|" + apiKey + "|" + models.map(function (m) { return m.name; }).join(",");
-    if (localStorage.getItem("muse2api_canvas_synced_fp") === fp) return;
+    if (lsGet("muse2api_canvas_synced_fp") === fp) return;
     if (!window.indexedDB) return;
     function upsert(db) {
-      if (!db.objectStoreNames.contains("channels")) return;
+      if (!db.objectStoreNames.contains("channels")) { db.close(); return; }
       try {
         var tx = db.transaction(["channels"], "readwrite");
         var st = tx.objectStore("channels");
@@ -8742,6 +8851,8 @@ def _probe_account_sync(aid: str, check_quota: bool = False) -> dict:
     except HTTPException as exc:
         return {"ok": False, "id": aid, "busy": exc.status_code == 409, "error": str(exc.detail)}
     except MuseAuthError as exc:
+        if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+            _persist_session_cookies(aid, exc.cookies, getattr(exc, "cookies_exp", None))
         store.touch_keepalive(aid, False, f"保活认证失败: {str(exc)[:200]}")
         return {"ok": False, "id": aid, "error": str(exc)}
     except MuseSessionUnavailable as exc:
@@ -8749,6 +8860,8 @@ def _probe_account_sync(aid: str, check_quota: bool = False) -> dict:
         store.touch_keepalive(aid, None, f"保活未确认（保留账号状态）: {str(exc)[:200]}")
         return {"ok": False, "id": aid, "error": str(exc), "cookies_rotated": exc.rotated}
     except Exception as exc:
+        if isinstance(getattr(exc, "cookies", None), dict) and exc.cookies:
+            _persist_session_cookies(aid, exc.cookies, getattr(exc, "cookies_exp", None))
         store.touch_keepalive(aid, None, f"保活未确认（保留账号状态）: {str(exc)[:200]}")
         return {"ok": False, "id": aid, "error": str(exc)}
 
@@ -9010,7 +9123,8 @@ async def _keepalive_loop():
                     _record_audit("account_disable_expired", f"auto disabled={dis['disabled']}")
             lt = time.localtime()
             today = time.strftime("%Y-%m-%d", lt)
-            trigger_hour = int(mt.get("daily_digest_hour") or 9)
+            raw_h = mt.get("daily_digest_hour")
+            trigger_hour = int(raw_h) if raw_h is not None and str(raw_h).strip() != "" else 9
             if (mt.get("daily_quota_refresh")
                     and lt.tm_hour >= trigger_hour
                     and mt.get("last_quota_refresh_date") != today):
@@ -9032,6 +9146,9 @@ async def _keepalive_loop():
                 aid = acc["id"]
                 if (acc.get("enabled", True) and exp_at and 0 < exp_at - now_s < 24 * 3600
                         and not acc.get("one_tap_ready") and _EXPIRY_ALERTED.get(aid) != today):
+                    if len(_EXPIRY_ALERTED) > 500:
+                        for old_aid in [k for k, d in _EXPIRY_ALERTED.items() if d != today]:
+                            _EXPIRY_ALERTED.pop(old_aid, None)
                     _EXPIRY_ALERTED[aid] = today
                     hrs = max(1, int((exp_at - now_s) // 3600))
                     _emit_webhook("account_expiring", {

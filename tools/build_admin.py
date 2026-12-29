@@ -54,11 +54,15 @@ def build_html() -> str:
         # Merge consecutive @style or @script directives into a single tag
         tag = "style" if kind == "style" else "script"
         parts: list[str] = []
+        close_re = re.compile(rf"</{tag}", re.IGNORECASE)
         while i < n:
             m2 = DIRECTIVE_RE.match(lines[i])
             if not m2 or m2.group(1) != kind:
                 break
-            parts.append(_read_part(m2.group(2)))
+            part = _read_part(m2.group(2))
+            if close_re.search(part):
+                raise ValueError(f"Inline {tag} part contains closing </{tag} sequence: {m2.group(2)}")
+            parts.append(part)
             i += 1
         out.append(f"<{tag}>")
         out.append("\n\n".join(parts))
@@ -81,7 +85,7 @@ def main() -> int:
         print("OK: admin.html is up to date.")
         return 0
 
-    OUTPUT.write_text(rendered, encoding="utf-8")
+    OUTPUT.write_text(rendered, encoding="utf-8", newline="\n")
     print(f"Built {OUTPUT.relative_to(ROOT)} ({len(rendered.encode('utf-8'))} bytes)")
     return 0
 

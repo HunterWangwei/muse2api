@@ -1,6 +1,6 @@
 /* ================= 官方仓库实时更新检测、弹窗通知与一键升级 ================= */
-let _notifiedSha = localStorage.getItem('muse2api_notified_sha') || '';
-let _dismissedSha = localStorage.getItem('muse2api_dismissed_sha') || '';
+let _notifiedSha = _lsGet('muse2api_notified_sha') || '';
+let _dismissedSha = _lsGet('muse2api_dismissed_sha') || '';
 let _lastRepoStatus = null;
 
 function toggleRepoPanel(){
@@ -14,7 +14,7 @@ function toggleRepoPanel(){
 function dismissUpdateBanner(){
   if (_lastRepoStatus && _lastRepoStatus.remote_sha){
     _dismissedSha = _lastRepoStatus.remote_sha;
-    localStorage.setItem('muse2api_dismissed_sha', _dismissedSha);
+    _lsSet('muse2api_dismissed_sha', _dismissedSha);
   }
   $('updateBanner').classList.remove('show');
   $('btnRepoTop').classList.remove('updpill-alert');
@@ -168,7 +168,13 @@ async function loadWebhook(){
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
     loadWebhookDeliveries();
-  }catch(_){}
+  }catch(_){
+    if ($('whEnabled')) $('whEnabled').checked = false;
+    if ($('whUrl')) $('whUrl').value = '';
+    if ($('whChatId')) $('whChatId').value = '';
+    if ($('whSecret')) $('whSecret').value = '';
+    if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  }
 }
 
 async function loadWebhookDeliveries(){
@@ -399,6 +405,17 @@ async function loadStatus(){
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
     $('pBr').innerHTML = `<span class="led"></span>浏览器 <b>${d.browser_running ? '运行中' : '空闲'}</b>`;
+    const prevRole = typeof currentRole !== 'undefined' ? currentRole : 'admin';
+    const nextRole = d.role === 'viewer' ? 'viewer' : 'admin';
+    if (typeof currentRole !== 'undefined') currentRole = nextRole;
+    if (typeof _lsSet === 'function') _lsSet('muse2api_role', nextRole);
+    if (nextRole === 'viewer' && prevRole !== 'viewer') {
+      if (typeof _lsRemove === 'function') {
+        _lsRemove('muse2api_canvas_bridge');
+        _lsRemove('muse2api_canvas_synced_fp');
+      }
+      if (typeof clearMuse2apiFromCanvasIdb === 'function') clearMuse2apiFromCanvasIdb();
+    }
     if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
@@ -590,7 +607,16 @@ async function loadS3Config(){
     if ($('s3PublicBase')) $('s3PublicBase').value = d.public_url_base || '';
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
     if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
-  }catch(_){}
+  }catch(_){
+    if ($('s3Enabled')) $('s3Enabled').checked = false;
+    if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
+    if ($('s3Endpoint')) $('s3Endpoint').value = '';
+    if ($('s3Bucket')) $('s3Bucket').value = '';
+    if ($('s3AccessKey')) $('s3AccessKey').value = '';
+    if ($('s3SecretKey')) $('s3SecretKey').value = '';
+    if ($('s3PublicBase')) $('s3PublicBase').value = '';
+    if ($('s3SecretState')) $('s3SecretState').textContent = '';
+  }
 }
 async function saveS3Config(){
   const payload = {
@@ -682,10 +708,18 @@ async function loadNodes(){
         : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
         : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
       return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
-        `<td><button type="button" class="ghost mini" onclick="testNode('${sid}')">测试</button> <button type="button" class="danger mini" onclick="delNode('${sid}')">删除</button></td></tr>`;
+        `<td><button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button></td></tr>`;
     }).join('');
   }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
+
+$('nodesBody')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-node-act]');
+  if (!btn) return;
+  const nid = btn.dataset.nodeId || '';
+  if (btn.dataset.nodeAct === 'test') testNode(nid);
+  else if (btn.dataset.nodeAct === 'del') delNode(nid);
+});
 async function addNode(){
   const payload = {
     name: ($('ndName')?.value || '').trim(),
@@ -762,13 +796,15 @@ function stopAdminEventStream(){
   if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
 }
 function startAdminEventStream(){
-  if (!KEY || authOK === false) return;
+  if (!KEY && authOK !== true) return;
+  if (authOK === false) return;
   if (_adminEventAbort) return;
   if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
   const ctrl = new AbortController();
   _adminEventAbort = ctrl;
   const liveEl = $('live');
-  fetch('/admin/events', {headers: {Authorization: 'Bearer ' + KEY}, signal: ctrl.signal})
+  const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
+  fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       _adminEventRetryMs = 5000;
@@ -801,6 +837,12 @@ function startAdminEventStream(){
       if (!document.hidden && authOK !== false) _adminEventTimer = setTimeout(startAdminEventStream, wait);
     });
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && authOK !== false) {
+    _adminEventRetryMs = 5000;
+    startAdminEventStream();
+  }
+});
 
 function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
 

@@ -35,10 +35,13 @@ def clear_thumbnail(cache_dir: str, name: str):
 
 
 def video_thumbnail(media_dir: str, cache_dir: str, name: str) -> Path:
-    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name:
+    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
         raise ValueError("Invalid media name")
-    source = Path(media_dir).resolve() / name
-    if source.is_symlink() or not source.is_file():
+    media_root = Path(media_dir).resolve()
+    source = (media_root / name).resolve()
+    if source.parent != media_root:
+        raise ValueError("Invalid media name")
+    if (media_root / name).is_symlink() or not source.is_file():
         raise FileNotFoundError(name)
     fmt = VIDEO_FORMATS.get(source.suffix.lower())
     if fmt is None:
@@ -84,14 +87,16 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
                         at_sec: float | None = None) -> Path:
     """Extract first, last, or specific-second video frame into media_dir as PNG."""
     import secrets
-    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name:
+    if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
         raise ValueError("Invalid media name")
     mode_norm = (mode or "last").strip().lower()
     if mode_norm not in ("first", "last", "at"):
         raise ValueError("mode must be first, last, or at")
     media_root = Path(media_dir).resolve()
-    source = media_root / name
-    if source.is_symlink() or not source.is_file():
+    source = (media_root / name).resolve()
+    if source.parent != media_root:
+        raise ValueError("Invalid media name")
+    if (media_root / name).is_symlink() or not source.is_file():
         raise FileNotFoundError(name)
     fmt = VIDEO_FORMATS.get(source.suffix.lower())
     if fmt is None:
@@ -110,14 +115,14 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
                 sec = max(0.0, min(float(at_sec or 0.0), 3600.0))
                 cmd_opts = ["-ss", f"{sec:.2f}", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-frames:v", "1"]
             else:
-                cmd_opts = ["-sseof", "-0.5", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-update", "1", "-frames:v", "1"]
+                cmd_opts = ["-sseof", "-0.5", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-update", "1"]
             base_cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                         "-protocol_whitelist", "file", "-threads", "1"]
             proc = subprocess.run([*base_cmd, *cmd_opts, str(temporary)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
             if (proc.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0) and mode_norm == "last":
                 for fallback_opts in (
-                    ["-sseof", "-1.5", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-update", "1", "-frames:v", "1"],
+                    ["-sseof", "-1.5", "-f", fmt, "-i", str(source), "-map", "0:v:0", "-update", "1"],
                     ["-f", fmt, "-i", str(source), "-map", "0:v:0", "-frames:v", "1"],
                 ):
                     proc = subprocess.run([*base_cmd, *fallback_opts, str(temporary)],

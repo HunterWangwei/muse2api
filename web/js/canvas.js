@@ -48,6 +48,15 @@ function _selectedCanvasCreds(){
       };
     }
   }
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer') {
+    return {
+      baseUrl: base,
+      apiKey: '',
+      keyName: '只读观察者（不可调用 /v1）',
+      allowedModels: null,
+      viewerBlocked: true,
+    };
+  }
   return {
     baseUrl: base,
     apiKey: String((typeof realKey !== 'undefined' && realKey) || KEY || ''),
@@ -80,8 +89,18 @@ function syncMuse2apiToCanvasIdb(creds){
   const fp = baseUrl + '|' + apiKey + '|' + finalModels.map(m => m.name).join(',');
 
   return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const done = ok => {
+      if (!settled) {
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(ok);
+      }
+    };
+    timer = setTimeout(() => done(false), 5000);
     function upsert(db){
-      if (!db.objectStoreNames.contains('channels')) { db.close(); resolve(false); return; }
+      if (!db.objectStoreNames.contains('channels')) { db.close(); done(false); return; }
       try {
         const tx = db.transaction(['channels'], 'readwrite');
         const st = tx.objectStore('channels');
@@ -107,10 +126,11 @@ function syncMuse2apiToCanvasIdb(creds){
         tx.oncomplete = () => {
           try { localStorage.setItem('muse2api_canvas_synced_fp', fp); } catch (_) {}
           db.close();
-          resolve(true);
+          done(true);
         };
-        tx.onerror = () => { db.close(); resolve(false); };
-      } catch (_) { db.close(); resolve(false); }
+        tx.onerror = () => { db.close(); done(false); };
+        tx.onabort = () => { db.close(); done(false); };
+      } catch (_) { db.close(); done(false); }
     }
     const ensureStores = db => {
       for (const name of MUSE2API_CANVAS_FIXED_STORES) {
@@ -118,6 +138,7 @@ function syncMuse2apiToCanvasIdb(creds){
       }
     };
     const req = indexedDB.open('infinite-canvas-v1');
+    req.onblocked = () => done(false);
     req.onupgradeneeded = () => ensureStores(req.result);
     req.onsuccess = () => {
       const db = req.result;
@@ -125,14 +146,51 @@ function syncMuse2apiToCanvasIdb(creds){
         const nextVer = db.version + 1;
         db.close();
         const req2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        req2.onblocked = () => done(false);
         req2.onupgradeneeded = () => ensureStores(req2.result);
         req2.onsuccess = () => upsert(req2.result);
-        req2.onerror = () => resolve(false);
+        req2.onerror = () => done(false);
         return;
       }
       upsert(db);
     };
-    req.onerror = () => resolve(false);
+    req.onerror = () => done(false);
+  });
+}
+
+function clearMuse2apiFromCanvasIdb(){
+  if (!window.indexedDB) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let settled = false;
+    const done = ok => { if (!settled) { settled = true; resolve(ok); } };
+    const timer = setTimeout(() => done(false), 5000);
+    const req = indexedDB.open('infinite-canvas-v1');
+    req.onblocked = () => { clearTimeout(timer); done(false); };
+    req.onerror = () => { clearTimeout(timer); done(false); };
+    req.onupgradeneeded = () => {
+      // Do not create an empty database just to clear it.
+      try { req.transaction && req.transaction.abort(); } catch (_) {}
+      clearTimeout(timer);
+      done(false);
+    };
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      const db = req.result;
+      if (!db.objectStoreNames.contains('channels')) { db.close(); done(false); return; }
+      try {
+        const tx = db.transaction(['channels'], 'readwrite');
+        const st = tx.objectStore('channels');
+        const getReq = st.get('channels');
+        getReq.onsuccess = () => {
+          if (!Array.isArray(getReq.result)) return;
+          const next = getReq.result.filter(item => !(item && item.id === 'muse2api'));
+          if (next.length !== getReq.result.length) st.put(next, 'channels');
+        };
+        tx.oncomplete = () => { db.close(); done(true); };
+        tx.onerror = () => { db.close(); done(false); };
+        tx.onabort = () => { db.close(); done(false); };
+      } catch (_) { db.close(); done(false); }
+    };
   });
 }
 
@@ -147,25 +205,35 @@ async function loadCanvasInfo(autoMount){
     if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
     return;
   }
+  const extBox = $('canvasExternalBox');
+  const extLink = $('canvasExternalLink');
   if (_canvasInfo.mode === 'embedded') {
     if (badge) { badge.className = 'badge ok'; badge.textContent = '已内置就绪'; }
     if (wrap) wrap.style.display = '';
     if (miss) miss.style.display = 'none';
+    if (extBox) extBox.style.display = 'none';
     if (autoMount && !_canvasMounted) await syncAndLoadCanvas(false);
   } else if (_canvasInfo.mode === 'external') {
     if (badge) { badge.className = 'badge info'; badge.textContent = '外接模式'; }
     if (wrap) wrap.style.display = 'none';
-    if (miss) miss.style.display = '';
+    if (miss) miss.style.display = 'none';
+    if (extBox) extBox.style.display = '';
+    if (extLink) extLink.href = safeUrl(_canvasInfo.canvas_url);
   } else {
     if (badge) { badge.className = 'badge warn'; badge.textContent = '未挂载'; }
     if (wrap) wrap.style.display = 'none';
     if (miss) miss.style.display = '';
+    if (extBox) extBox.style.display = 'none';
   }
 }
 
 async function syncAndLoadCanvas(reloadFrame){
   if (!_canvasInfo) await loadCanvasInfo(false);
   const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     openCanvasFullscreen();
     return;
@@ -187,13 +255,18 @@ async function syncAndLoadCanvas(reloadFrame){
 
 async function openCanvasRoute(route){
   if (!_canvasInfo) await loadCanvasInfo(false);
+  const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   const target = (route && route.startsWith('/')) ? route : '/canvas';
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
-    if (ext && ext !== '#') window.open(ext, '_blank', 'noopener');
+    if (ext && ext !== '#') window.open(ext, '_blank', 'noopener,noreferrer');
     return;
   }
-  await syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
+  await syncMuse2apiToCanvasIdb(creds);
   const frame = $('canvasFrame');
   if (frame && _canvasInfo && _canvasInfo.mode === 'embedded') {
     frame.src = target + '?_m2a=' + Date.now();
@@ -204,16 +277,20 @@ async function openCanvasRoute(route){
 async function openCanvasFullscreen(){
   if (!_canvasInfo) await loadCanvasInfo(false);
   const creds = _selectedCanvasCreds();
+  if (creds.viewerBlocked) {
+    toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
+    return;
+  }
   await syncMuse2apiToCanvasIdb(creds);
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
     if (ext && ext !== '#') {
-      const sep = ext.includes('?') ? '&' : '?';
-      window.open(`${ext}${sep}baseUrl=${encodeURIComponent(creds.baseUrl)}&apiKey=${encodeURIComponent(creds.apiKey)}`, '_blank', 'noopener');
+      window.open(ext, '_blank', 'noopener,noreferrer');
+      toast('已打开外接画布（出于安全考虑，未在 URL 参数中传递 API Key）', 'ok');
       return;
     }
   }
-  window.open('/canvas', '_blank', 'noopener');
+  window.open('/canvas', '_blank', 'noopener,noreferrer');
 }
 
 function pushMediaAssetsToCanvasIdb(items){
@@ -225,7 +302,7 @@ function pushMediaAssetsToCanvasIdb(items){
   };
   const nowIso = new Date().toISOString();
   const buildAsset = m => {
-    const rawUrl = String(m.external_url || m.url || '');
+    const rawUrl = safeUrl(String(m.external_url || m.url || ''));
     const fullUrl = rawUrl.startsWith('/') ? (location.origin + rawUrl) : rawUrl;
     const isVid = m.kind === 'video';
     const ext = String(m.name || '').split('.').pop().toLowerCase();
@@ -233,10 +310,11 @@ function pushMediaAssetsToCanvasIdb(items){
       ? (ext === 'webm' ? 'video/webm' : 'video/mp4')
       : (ext === 'webp' ? 'image/webp' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
     const safeId = 'm2a_' + String(m.name || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    const thumbSafe = m.thumbnail_url ? safeUrl(String(m.thumbnail_url)) : '';
     return {
       id: safeId,
       title: String(m.prompt || m.name || 'muse2api').slice(0, 60),
-      coverUrl: isVid && m.thumbnail_url ? (m.thumbnail_url.startsWith('/') ? location.origin + m.thumbnail_url : m.thumbnail_url) : '',
+      coverUrl: isVid && thumbSafe && thumbSafe !== '#' ? (thumbSafe.startsWith('/') ? location.origin + thumbSafe : thumbSafe) : '',
       createdAt: nowIso,
       updatedAt: nowIso,
       source: 'muse2api 媒体库',
@@ -247,8 +325,18 @@ function pushMediaAssetsToCanvasIdb(items){
     };
   };
   return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const done = val => {
+      if (!settled) {
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(val);
+      }
+    };
+    timer = setTimeout(() => done(0), 5000);
     function write(db){
-      if (!db.objectStoreNames.contains('app_state')) { db.close(); resolve(0); return; }
+      if (!db.objectStoreNames.contains('app_state')) { db.close(); done(0); return; }
       let added = 0;
       try {
         const tx = db.transaction(['app_state'], 'readwrite');
@@ -274,11 +362,13 @@ function pushMediaAssetsToCanvasIdb(items){
           doc.version = 0;
           st.put(JSON.stringify(doc), key);
         };
-        tx.oncomplete = () => { db.close(); resolve(added); };
-        tx.onerror = () => { db.close(); resolve(0); };
-      } catch (_) { db.close(); resolve(0); }
+        tx.oncomplete = () => { db.close(); done(added); };
+        tx.onerror = () => { db.close(); done(0); };
+        tx.onabort = () => { db.close(); done(0); };
+      } catch (_) { db.close(); done(0); }
     }
     const openReq = indexedDB.open('infinite-canvas-v1');
+    openReq.onblocked = () => done(0);
     openReq.onupgradeneeded = () => ensureStores(openReq.result);
     openReq.onsuccess = () => {
       const db = openReq.result;
@@ -286,40 +376,51 @@ function pushMediaAssetsToCanvasIdb(items){
         const nextVer = db.version + 1;
         db.close();
         const r2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        r2.onblocked = () => done(0);
         r2.onupgradeneeded = () => ensureStores(r2.result);
         r2.onsuccess = () => write(r2.result);
-        r2.onerror = () => resolve(0);
+        r2.onerror = () => done(0);
         return;
       }
       write(db);
     };
-    openReq.onerror = () => resolve(0);
+    openReq.onerror = () => done(0);
   });
 }
 
 async function sendMediaToCanvas(name){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
+    return;
+  }
   const item = (typeof _allMedia !== 'undefined' && Array.isArray(_allMedia))
     ? _allMedia.find(m => m.name === name) : null;
   if (!item) return toast('未找到该媒体文件', 'warn');
   const n = await pushMediaAssetsToCanvasIdb([item]);
   if (n > 0) {
     toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
-    goTab('canvas');
-    openCanvasRoute('/assets');
+    goTab('canvas', {skipAutoMount: true});
+    await openCanvasRoute('/assets');
   } else {
     toast('推送到画布素材库失败', 'bad');
   }
 }
 
 async function batchSendMediaToCanvas(){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
+    return;
+  }
   const names = Array.from(_selectedMedia);
   if (!names.length) return toast('请先选择媒体文件', 'warn');
   const items = _allMedia.filter(m => names.includes(m.name));
   const n = await pushMediaAssetsToCanvasIdb(items);
   if (n > 0) {
     toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
-    goTab('canvas');
-    openCanvasRoute('/assets');
+    goTab('canvas', {skipAutoMount: true});
+    await openCanvasRoute('/assets');
   } else {
     toast('推送到画布素材库失败', 'bad');
   }

@@ -5,6 +5,24 @@
     --accent:#4f8cff; --accent2:#2563eb; --acc:var(--accent);
     --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --purple:#a78bfa;
     --radius:12px; --shadow:0 8px 28px rgba(0,0,0,.26);
+    --header-bg:rgba(8,12,21,.84);
+    --sidebar-bg:linear-gradient(180deg,rgba(12,18,32,.92) 0%,rgba(9,14,25,.97) 100%);
+    --sidebar-mobile-bg:rgba(12,18,32,.9);
+    --notice-bg:linear-gradient(90deg,rgba(251,191,36,.11) 0%,rgba(17,25,43,.92) 55%);
+    --subtab-bg:rgba(8,12,21,.45);
+    --code-bg:rgba(8,12,21,.7);
+    --code-fg:#93c5fd;
+    --bg-glow:rgba(29,51,102,.72);
+    --pill-hover:#162036;
+    --menu-bg:#131d33;
+    --toast-bg:rgba(17,25,43,.92);
+    --th-bg:rgba(13,19,34,.94);
+    --tbl-bg:rgba(8,12,21,.35);
+    --readonly-bg:rgba(13,19,34,.68);
+    --readonly-fg:#cbd5e1;
+    --secondary-fg:#93c5fd;
+    --secondary-hover-fg:#dbeafe;
+    --step-visual-bg:rgba(8,12,21,.65);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -13,6 +31,24 @@
     --accent:#2563eb; --accent2:#1d4ed8; --acc:var(--accent);
     --ok:#059669; --bad:#dc2626; --warn:#b45309; --purple:#7c3aed;
     --shadow:0 8px 24px rgba(15,23,42,.08);
+    --header-bg:rgba(255,255,255,.88);
+    --sidebar-bg:linear-gradient(180deg,rgba(255,255,255,.96) 0%,rgba(244,246,251,.98) 100%);
+    --sidebar-mobile-bg:rgba(255,255,255,.96);
+    --notice-bg:linear-gradient(90deg,rgba(251,191,36,.14) 0%,rgba(255,255,255,.96) 55%);
+    --subtab-bg:rgba(238,242,248,.92);
+    --code-bg:rgba(226,232,240,.85);
+    --code-fg:#1d4ed8;
+    --bg-glow:rgba(147,197,253,.35);
+    --pill-hover:#e2e8f0;
+    --menu-bg:#ffffff;
+    --toast-bg:rgba(255,255,255,.96);
+    --th-bg:rgba(238,242,248,.96);
+    --tbl-bg:rgba(255,255,255,.85);
+    --readonly-bg:rgba(238,242,248,.9);
+    --readonly-fg:#334155;
+    --secondary-fg:#1d4ed8;
+    --secondary-hover-fg:#1e3a8a;
+    --step-visual-bg:rgba(238,242,248,.88);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
@@ -21,7 +57,7 @@
   *::-webkit-scrollbar-thumb:hover{background:#3b4d71;background-clip:content-box}
   body{
     margin:0;
-    background:radial-gradient(1200px 620px at 14% -10%,rgba(29,51,102,.72) 0%,var(--bg) 56%) no-repeat,var(--bg);
+    background:radial-gradient(1200px 620px at 14% -10%,var(--bg-glow) 0%,var(--bg) 56%) no-repeat,var(--bg);
     color:var(--text);
     font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;

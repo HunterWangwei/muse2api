@@ -93,9 +93,11 @@ class WS:
             if not chunk:
                 raise ConnectionError("WebSocket 握手被断开")
             buf += chunk
-        status = buf.split(b"\r\n", 1)[0]
+        head_bytes, _, remainder = buf.partition(b"\r\n\r\n")
+        status = head_bytes.split(b"\r\n", 1)[0]
         if b" 101" not in status:
             raise ConnectionError(f"WebSocket 握手失败: {status!r}")
+        self._recv_buf = remainder
         self._id = 0
 
     # --- 发送 ---
@@ -120,17 +122,24 @@ class WS:
 
     # --- 接收 ---
     def _read(self, n: int) -> bytes:
-        out = b""
+        out = bytearray()
+        if getattr(self, "_recv_buf", b""):
+            take = min(n, len(self._recv_buf))
+            out.extend(self._recv_buf[:take])
+            self._recv_buf = self._recv_buf[take:]
         while len(out) < n:
             chunk = self.sock.recv(n - len(out))
             if not chunk:
                 raise ConnectionError("连接已关闭")
-            out += chunk
-        return out
+            out.extend(chunk)
+        return bytes(out)
 
     def recv_text(self) -> str:
+        frag_buf = bytearray()
+        in_text_frag = False
         while True:
             h = self._read(2)
+            fin = bool(h[0] & 0x80)
             opcode = h[0] & 0x0F
             masked = h[1] & 0x80
             ln = h[1] & 0x7F
@@ -142,13 +151,19 @@ class WS:
             data = self._read(ln) if ln else b""
             if mk:
                 data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
-            if opcode == 0x1:
-                return data.decode("utf-8", "replace")
             if opcode == 0x9:                       # ping -> pong
                 self._frame(0xA, data)
             elif opcode == 0x8:
                 raise ConnectionError("服务端关闭了连接")
-            # 其它（pong / 二进制 / 分片）直接忽略
+            elif opcode == 0x1:
+                if fin:
+                    return data.decode("utf-8", "replace")
+                frag_buf = bytearray(data)
+                in_text_frag = True
+            elif opcode == 0x0 and in_text_frag:
+                frag_buf.extend(data)
+                if fin:
+                    return bytes(frag_buf).decode("utf-8", "replace")
 
     def call(self, method: str, params: dict | None = None,
              timeout: float = 20.0) -> dict:
@@ -252,10 +267,11 @@ def wait_cdp(port: int, timeout: float = 30.0) -> str:
     """等 DevTools 端口起来，返回浏览器级 WebSocket 地址。"""
     deadline = time.time() + timeout
     url = f"http://127.0.0.1:{port}/json/version"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last = None
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as r:
+            with opener.open(url, timeout=2) as r:
                 return json.load(r)["webSocketDebuggerUrl"]
         except Exception as exc:                       # noqa: BLE001
             last = exc
@@ -272,8 +288,8 @@ def read_cookies(ws: WS) -> dict[str, dict]:
     res = ws.call("Storage.getCookies", {}, timeout=20)
     out: dict[str, dict] = {}
     for c in res.get("cookies", []):
-        domain = (c.get("domain") or "").lstrip(".")
-        if DOMAIN_HINT not in domain:
+        domain = (c.get("domain") or "").lstrip(".").lower()
+        if domain != DOMAIN_HINT and not domain.endswith("." + DOMAIN_HINT):
             continue
         name = c.get("name")
         if not name:
@@ -397,14 +413,20 @@ def main() -> int:
         got: dict[str, dict] = {}
         last_note = 0.0
         while time.time() < deadline:
+            if proc.poll() is not None:
+                say("\n✗ 浏览器已提前退出。")
+                return 4
             try:
                 got = read_cookies(ws)
+            except ConnectionError:
+                say("\n✗ 浏览器调试连接已断开。")
+                return 4
             except Exception as exc:                    # noqa: BLE001
                 say(f"  读取 cookie 出错，重试中…（{exc}）")
                 time.sleep(2)
                 continue
 
-            have = [n for n in ESSENTIAL if n in got]
+            have = [n for n in ESSENTIAL if got.get(n, {}).get("value")]
             if len(have) == len(ESSENTIAL):
                 break
 
@@ -457,6 +479,11 @@ def main() -> int:
         return 0
 
     finally:
+        if ws and not args.keep_open:
+            try:
+                ws.call("Browser.close", {}, timeout=3)
+            except Exception:
+                pass
         if ws:
             ws.close()
         if not args.keep_open:
