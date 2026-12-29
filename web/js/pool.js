@@ -425,6 +425,17 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function deduplicateAccounts(){
+  if (!confirm(LANG === 'en' ? 'Disable redundant accounts sharing identical hatch_sess cookies (keeping the highest-ranked copy)?' : '确定检测并禁用重复 hatch_sess 会话的冗余账号？（每组将自动保留状态最好的一份）')) return;
+  try{
+    const r = await api('/admin/accounts/deduplicate', {method:'POST', body: JSON.stringify({mode: 'disable'})});
+    toast(LANG === 'en'
+      ? `Found ${r.duplicate_groups || 0} duplicate group(s), disabled ${r.affected || 0} account(s)`
+      : `检测到 ${r.duplicate_groups || 0} 组重复会话，已禁用 ${r.affected || 0} 个冗余账号`, r.affected > 0 ? 'ok' : 'warn');
+    loadPool();
+  }catch(e){ toast('去重失败：' + e.message, 'bad'); }
+}
+
 async function deleteDisabledAccounts(){
   const disCnt = accounts.filter(a => !a.enabled).length;
   if (!disCnt) return toast('当前没有已禁用账号', 'warn');

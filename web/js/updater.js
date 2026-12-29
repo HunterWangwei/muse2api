@@ -189,6 +189,15 @@ async function loadWebhookDeliveries(){
   }catch(_){}
 }
 
+async function clearWebhookDeliveries(){
+  if (!confirm('确定清空 Webhook 投递历史？')) return;
+  try{
+    const r = await api('/admin/webhook/deliveries/clear', {method:'POST'});
+    toast(`已清空 ${r.cleared || 0} 条投递记录`, 'ok');
+    loadWebhookDeliveries();
+  }catch(e){ toast('清空失败：' + e.message, 'bad'); }
+}
+
 async function saveWebhook(){
   const btn = $('btnSaveWebhook');
   if (btn) btn.disabled = true;

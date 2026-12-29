@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.14.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.15.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -70,9 +70,14 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.14.0
+## 当前版本：v1.15.0
 
-> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.14.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.14.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.15.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.15.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+
+### v1.15.0 S3 兼容打包下载、Webhook 重试与新渠道、全量任务导出、会话去重与文档补全
+- **缺陷修复**：修复 `POST /admin/media/download-zip` 混合勾选 S3 已卸载外链文件时 404 中断（自动写入 `s3_links.txt` 并返回 `X-Muse2api-S3-Skipped` 计数，纯 S3 返回 400）；`_emit_webhook` 后台推送遇瞬态 502 自动延迟 `1.5s` 重试一次。
+- **Webhook 与任务导出**：新增企业微信（`wecom`）、钉钉（`dingtalk`）与 Discord（`discord`）机器人通知格式，新增 `POST /admin/webhook/deliveries/clear`；新增服务端全量任务导出接口 `GET /admin/tasks/export?format=csv|json` 及任务页「导出 CSV」按钮。
+- **会话去重与文档同步**：新增 `POST /admin/accounts/deduplicate`（支持 `disable`/`delete` 模式）及账号池「重复会话去重」按钮，全站体检 `hygiene` 新增重复 `hatch_sess` 告警；管理台「接入文档」补齐预检、模板、润色、抽帧、取消/删除、MCP v2.2 与监控快照说明。
 
 ### v1.14.0 备份合并崩溃修复、多图计费修正、S3 媒体目录、任务删除/取消与综合运营快照
 - **关键缺陷修复**：修复 `import_backup(mode="merge")` 合并联邦节点时 `KeyError: 'nodes'` 崩溃；修正 `/v1/images/generations` 与 `/v1/images/edits` 同步多图请求的积分倍增计费（异步单图保持 1 倍）；媒体库补齐 S3 `delete_local` 外链展示与 `S3` 标识并支持直接清理元数据；存储清理新增孤立 `media_meta` 自动回收（保留 S3 外链记录）。
@@ -322,7 +327,7 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hetun925/muse2api:1.14.0`
+默认镜像：`ghcr.io/hetun925/muse2api:1.15.0`
 
 > **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u hetun925`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。关联仓库的 CI 已配置 `GHCR_TOKEN`：推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release。
 >
@@ -371,7 +376,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.14.0}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.15.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-hetun925/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -398,7 +403,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.14.0
+MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.15.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -768,7 +773,7 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.14.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.15.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |

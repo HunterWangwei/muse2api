@@ -217,12 +217,12 @@ def test_feature3_summary_and_readyz_detail():
     s = json.loads(raw)
     for k in ("version", "uptime_sec", "browser_running", "accounts", "tasks", "api_keys", "federation", "analytics_24h", "cache", "self_check"):
         assert k in s, f"missing summary key: {k}"
-    assert s["version"] == "1.14.0"
+    assert s["version"] == app._runtime_app_version()
 
     r_plain = app.readyz()
     assert set(r_plain.keys()) == {"status", "accounts", "browser_running"}
     r_det = app.readyz(detail=1)
-    assert r_det["status"] == "ready" and r_det["version"] == "1.14.0" and "active_tasks" in r_det
+    assert r_det["status"] == "ready" and r_det["version"] == app._runtime_app_version() and "active_tasks" in r_det
     print("PASS: Feature 3 - GET /admin/summary (viewer) & GET /readyz?detail=1")
 
 

@@ -877,6 +877,7 @@
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
           <button class="ghost" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
           <button class="ghost" id="btnDeleteDisabledAccs" onclick="deleteDisabledAccounts()" style="font-size:12px;padding:6px 12px">清理已禁用</button>
+          <button class="ghost" id="btnDeduplicateAccs" onclick="deduplicateAccounts()" style="font-size:12px;padding:6px 12px">重复会话去重</button>
           <button class="ghost" id="btnExportAccountsCsv" onclick="exportAccountsCsv()" style="font-size:12px;padding:6px 12px">导出 CSV</button>
           <button class="ghost" id="btnBatchGroupAccs" onclick="batchGroupFilteredAccounts()" style="font-size:12px;padding:6px 12px">批量分组</button>
           <button class="ghost" id="btnClearAllCircuits" onclick="clearAllCircuits()" style="display:none;font-size:12px;padding:6px 12px">解除全部熔断</button>
@@ -1231,6 +1232,7 @@
             <span>刷新</span>
           </button>
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
+          <button class="ghost mini" id="btnExportTasksCsv" onclick="exportTasksCsv()">导出 CSV</button>
           <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
           <button type="button" class="ghost mini" onclick="retryFailedTasks()">重试失败任务</button>
           <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
@@ -1696,6 +1698,26 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         客户端若强行带上 <code>tools</code> 字段，接口不会报错，会忽略工具声明、按普通对话正常回答。
       </div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <h3>进阶接口、MCP 协议与运维端点</h3>
+      <div class="tblwrap"><table>
+        <thead><tr><th>端点 / 协议</th><th>用途</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">POST /v1/estimate</td><td>费用与容量预检</td><td>不扣配额，校验模型/端点权限、日/月/总配额、剩余积分、可用账号数与预计超时</td></tr>
+          <tr><td class="mono">GET /v1/templates</td><td>提示词模板库</td><td>读取内置与自定义模板（支持 <code>?kind=chat|image|video</code>）</td></tr>
+          <tr><td class="mono">POST /v1/prompts/enhance</td><td>提示词 AI 润色</td><td>使用 <code>muse-spark</code> 扩展简短生图/生视频提示词（支持可选 LRU 缓存）</td></tr>
+          <tr><td class="mono">POST /v1/videos/{task_id}/frame</td><td>视频抽帧续拍</td><td>从已完成视频抽取 <code>first</code> / <code>last</code> / <code>at</code> 帧图片用于衔接续拍</td></tr>
+          <tr><td class="mono">POST /v1/images/tasks/{task_id}/cancel</td><td>取消异步生图</td><td>按子密钥归属隔离取消排队/处理中的图片任务</td></tr>
+          <tr><td class="mono">DELETE /v1/images/tasks/{task_id}<br>DELETE /v1/videos/{task_id}</td><td>删除已结束任务</td><td>按子密钥归属隔离删除历史任务（运行中任务返回 409）</td></tr>
+          <tr><td class="mono">GET /mcp &amp; POST /mcp</td><td>MCP v2.2（10 工具）</td><td>供 Claude Desktop / Cursor / 智能体调用对话、生图、生视频、抽帧、润色、模板与取消任务</td></tr>
+          <tr><td class="mono">GET /admin/summary<br>GET /readyz?detail=1</td><td>外部监控与看板</td><td>只读综合运维快照（账号、任务、子密钥、联邦节点、24h 用量、缓存命中率与体检分）</td></tr>
+        </tbody>
+      </table></div>
+      <div class="hint" style="margin-top:8px">
+        MCP 接入示例（Bearer 鉴权）：<code>{"mcpServers":{"muse2api":{"url":"&lt;BASE URL 无 /v1&gt;/mcp","headers":{"Authorization":"Bearer &lt;API Key&gt;"}}}}</code>
+      </div>
+    </div>
   </section>
 
   <!-- ==================== 系统设置 ==================== -->
@@ -1840,6 +1862,9 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <select id="whFormat" onchange="onWebhookFormatChange()">
               <option value="generic">通用 JSON</option>
               <option value="feishu">飞书机器人</option>
+              <option value="wecom">企业微信机器人</option>
+              <option value="dingtalk">钉钉机器人</option>
+              <option value="discord">Discord Webhook</option>
               <option value="telegram">Telegram Bot</option>
             </select>
           </div>
@@ -1872,6 +1897,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
           <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
+          <button type="button" class="ghost mini" onclick="clearWebhookDeliveries()">清空投递历史</button>
         </div>
         <div class="tblwrap" style="margin-top:10px"><table>
           <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
@@ -4647,6 +4673,17 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function deduplicateAccounts(){
+  if (!confirm(LANG === 'en' ? 'Disable redundant accounts sharing identical hatch_sess cookies (keeping the highest-ranked copy)?' : '确定检测并禁用重复 hatch_sess 会话的冗余账号？（每组将自动保留状态最好的一份）')) return;
+  try{
+    const r = await api('/admin/accounts/deduplicate', {method:'POST', body: JSON.stringify({mode: 'disable'})});
+    toast(LANG === 'en'
+      ? `Found ${r.duplicate_groups || 0} duplicate group(s), disabled ${r.affected || 0} account(s)`
+      : `检测到 ${r.duplicate_groups || 0} 组重复会话，已禁用 ${r.affected || 0} 个冗余账号`, r.affected > 0 ? 'ok' : 'warn');
+    loadPool();
+  }catch(e){ toast('去重失败：' + e.message, 'bad'); }
+}
+
 async function deleteDisabledAccounts(){
   const disCnt = accounts.filter(a => !a.enabled).length;
   if (!disCnt) return toast('当前没有已禁用账号', 'warn');
@@ -5310,6 +5347,28 @@ function exportTasksJson(){
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
   toast(`已导出 ${list.length} 条任务记录`, 'ok');
+}
+
+async function exportTasksCsv(){
+  const st = $('taskStatusFilter')?.value || '';
+  const kind = $('taskKindFilter')?.value || '';
+  const qs = new URLSearchParams({format: 'csv'});
+  if (st) qs.set('status', st);
+  if (kind) qs.set('kind', kind);
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/tasks/export?' + qs.toString(), {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-tasks-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('已导出服务端完整任务 CSV', 'ok');
+  }catch(e){ toast('导出 CSV 失败：' + e.message, 'bad'); }
 }
 
 $('taskBody')?.addEventListener('click', (e) => {
@@ -7153,6 +7212,15 @@ async function loadWebhookDeliveries(){
       `<td class="mono">${r.latency_ms || 0}ms</td><td class="mono">${esc(r.error || '—')}</td></tr>`
     ).join('');
   }catch(_){}
+}
+
+async function clearWebhookDeliveries(){
+  if (!confirm('确定清空 Webhook 投递历史？')) return;
+  try{
+    const r = await api('/admin/webhook/deliveries/clear', {method:'POST'});
+    toast(`已清空 ${r.cleared || 0} 条投递记录`, 'ok');
+    loadWebhookDeliveries();
+  }catch(e){ toast('清空失败：' + e.message, 'bad'); }
 }
 
 async function saveWebhook(){

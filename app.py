@@ -178,9 +178,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.14.0")
+            return str(json.load(handle).get("version") or "1.15.0")
     except Exception:
-        return "1.14.0"
+        return "1.15.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -5216,7 +5216,7 @@ def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth_re
 
 
 WEBHOOK_EVENTS = ("task_completed", "task_failed", "account_error", "account_expiring", "subkey_quota_low", "daily_digest")
-WEBHOOK_FORMATS = ("generic", "feishu", "telegram")
+WEBHOOK_FORMATS = ("generic", "feishu", "telegram", "wecom", "dingtalk", "discord")
 
 
 def _validate_webhook_url(raw_url: str) -> str:
@@ -5290,6 +5290,10 @@ def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "",
     headers = {"Content-Type": "application/json", "User-Agent": "muse2api-webhook"}
     if fmt == "feishu":
         payload = {"msg_type": "text", "content": {"text": summary}}
+    elif fmt in ("wecom", "dingtalk"):
+        payload = {"msgtype": "text", "text": {"content": summary}}
+    elif fmt == "discord":
+        payload = {"content": summary[:1900]}
     elif fmt == "telegram":
         payload = {"chat_id": chat_id, "text": summary}
     else:
@@ -5327,6 +5331,15 @@ def list_webhook_deliveries(limit: int = 20, _=Depends(auth_readonly)):
     with _WEBHOOK_DELIVERIES_LOCK:
         items = list(reversed(_WEBHOOK_DELIVERIES))
     return {"deliveries": items[:safe_limit], "total": len(items)}
+
+
+@app.post("/admin/webhook/deliveries/clear")
+def clear_webhook_deliveries(_=Depends(auth)):
+    with _WEBHOOK_DELIVERIES_LOCK:
+        cleared = len(_WEBHOOK_DELIVERIES)
+        _WEBHOOK_DELIVERIES.clear()
+    _record_audit("webhook_deliveries_cleared", f"cleared={cleared}")
+    return {"ok": True, "cleared": cleared}
 
 
 def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
@@ -5369,10 +5382,19 @@ def _emit_webhook(event: str, data: dict) -> None:
         return
 
     def _run():
-        try:
-            _send_webhook_sync(cfg_obj, event, data)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Webhook 通知发送失败 (%s): %s", event, type(exc).__name__)
+        for attempt in range(2):
+            try:
+                _send_webhook_sync(cfg_obj, event, data)
+                return
+            except HTTPException as exc:
+                if attempt == 0 and exc.status_code == 502:
+                    time.sleep(1.5)
+                    continue
+                log.warning("Webhook 通知发送失败 (%s): HTTP %s", event, exc.status_code)
+                return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Webhook 通知发送失败 (%s): %s", event, type(exc).__name__)
+                return
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -5700,10 +5722,25 @@ def admin_self_check(_=Depends(auth_readonly)):
         for tn in os.listdir(thumb_dir):
             if tn.lower().endswith(".jpg") and tn not in valid_thumbs:
                 orphan_thumbs += 1
-    if exp_keys > 0 or orphan_thumbs > 0:
-        _add("hygiene", "密钥与缓存卫生", "warn", f"过期未禁用子密钥 {exp_keys} 个；孤立缩略图 {orphan_thumbs} 张")
+    dup_sess = 0
+    if hasattr(store, "list_accounts") and hasattr(store, "get_account"):
+        sess_counts: dict[str, int] = {}
+        for a in store.list_accounts():
+            if not a.get("enabled", True):
+                continue
+            raw_a = store.get_account(str(a.get("id") or "")) or {}
+            ck = raw_a.get("cookies") if isinstance(raw_a.get("cookies"), dict) else {}
+            sv = str(ck.get("hatch_sess") or "").strip()
+            if sv:
+                sess_counts[sv] = sess_counts.get(sv, 0) + 1
+        dup_sess = sum(c - 1 for c in sess_counts.values() if c > 1)
+    if exp_keys > 0 or orphan_thumbs > 0 or dup_sess > 0:
+        detail = f"过期未禁用子密钥 {exp_keys} 个；孤立缩略图 {orphan_thumbs} 张"
+        if dup_sess > 0:
+            detail += f"；重复会话账号 {dup_sess} 个"
+        _add("hygiene", "密钥与缓存卫生", "warn", detail)
     else:
-        _add("hygiene", "密钥与缓存卫生", "ok", "无过期未禁用子密钥，无孤立缩略图")
+        _add("hygiene", "密钥与缓存卫生", "ok", "无过期未禁用子密钥，无孤立缩略图，无重复会话账号")
 
     pts = sum(100 if c["status"] == "ok" else (60 if c["status"] == "warn" else 0) for c in checks)
     score = int(round(pts / max(1, len(checks))))
@@ -6156,6 +6193,64 @@ def disable_expired_accounts(_=Depends(auth)):
     _record_audit("account_disable_expired", f"disabled={res['disabled']},skipped_busy={res['skipped_busy']}")
     _publish_admin_event("account_updated", {"action": "disable_expired", "disabled": res["disabled"]})
     return {"ok": True, **res}
+
+
+@app.post("/admin/accounts/deduplicate")
+def deduplicate_accounts(payload: Any = Body(default=None), _=Depends(auth)):
+    body = payload if isinstance(payload, dict) else {}
+    mode = str(body.get("mode") or "disable").strip().lower()
+    if mode not in ("disable", "delete"):
+        raise HTTPException(400, "mode 仅支持 disable 或 delete")
+    groups: dict[str, list[dict]] = {}
+    for a in store.list_accounts():
+        aid = str(a.get("id") or "")
+        if not aid:
+            continue
+        raw_a = store.get_account(aid) or {}
+        ck = raw_a.get("cookies") if isinstance(raw_a.get("cookies"), dict) else {}
+        sv = str(ck.get("hatch_sess") or "").strip()
+        if not sv:
+            continue
+        groups.setdefault(sv, []).append(raw_a)
+    dup_groups = 0
+    kept_ids: list[str] = []
+    affected_ids: list[str] = []
+    for _, items in groups.items():
+        if len(items) < 2:
+            continue
+        dup_groups += 1
+        ranked = sorted(
+            items,
+            key=lambda x: (
+                bool(x.get("enabled", True)),
+                bool(x.get("ok") is True),
+                int(x.get("priority") or 0),
+                int(x.get("expires_at") or 0),
+                int(x.get("created_at") or 0),
+            ),
+            reverse=True,
+        )
+        kept_ids.append(str(ranked[0]["id"]))
+        for dup in ranked[1:]:
+            did = str(dup["id"])
+            if mode == "delete":
+                if store.delete_account(did):
+                    affected_ids.append(did)
+            else:
+                if dup.get("enabled", True):
+                    store.update_account(did, enabled=False)
+                    affected_ids.append(did)
+    if affected_ids:
+        _record_audit("accounts_deduplicated", f"mode={mode}, groups={dup_groups}, affected={len(affected_ids)}")
+        _publish_admin_event("account_updated", {"action": "deduplicate", "mode": mode, "affected": len(affected_ids)})
+    return {
+        "ok": True,
+        "mode": mode,
+        "duplicate_groups": dup_groups,
+        "affected": len(affected_ids),
+        "kept_ids": kept_ids,
+        "affected_ids": affected_ids,
+    }
 
 
 @app.post("/admin/accounts/delete-disabled")
@@ -7189,6 +7284,57 @@ def admin_tasks(limit: int = 50, _=Depends(auth_readonly)):
     return {"tasks": tasks, "total": total, "truncated": total > len(tasks)}
 
 
+@app.get("/admin/tasks/export")
+def export_tasks_report(format: str = "csv", status: str = "", kind: str = "",
+                        limit: int = 5000, _=Depends(auth_readonly)):
+    fmt = str(format or "csv").strip().lower()
+    if fmt not in ("csv", "json"):
+        raise HTTPException(400, "format 仅支持 csv 或 json")
+    safe_limit = max(1, min(int(limit or 5000), 5000))
+    st_want = str(status or "").strip().lower()
+    if st_want in ("succeeded", "success", "done"):
+        st_want = "completed"
+    elif st_want == "running":
+        st_want = "processing"
+    elif st_want == "pending":
+        st_want = "queued"
+    elif st_want == "error":
+        st_want = "failed"
+    kind_want = str(kind or "").strip().lower()
+    rows = []
+    for t in store.list_tasks(safe_limit):
+        cur_st = str(t.get("status") or "").lower()
+        norm_st = "completed" if cur_st in ("succeeded", "success", "done") else cur_st
+        if st_want and norm_st != st_want:
+            continue
+        if kind_want and str(t.get("kind") or "").lower() != kind_want:
+            continue
+        rows.append(t)
+    if fmt == "json":
+        return {"count": len(rows), "tasks": rows}
+    import csv
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "kind", "status", "model", "account", "api_key_id",
+                     "elapsed", "created_at", "url", "error", "prompt"])
+    for t in rows:
+        res_obj = t.get("result") if isinstance(t.get("result"), dict) else {}
+        url_val = str(t.get("url") or res_obj.get("url") or "")
+        err_val = str(t.get("error") or "").replace("\r", " ").replace("\n", " ")[:400]
+        p_val = str(t.get("prompt") or "").replace("\r", " ").replace("\n", " ")[:400]
+        writer.writerow([
+            t.get("id", ""), t.get("kind", ""), t.get("status", ""), t.get("model", ""),
+            t.get("account", ""), t.get("api_key_id", ""),
+            t.get("total_elapsed") if t.get("total_elapsed") is not None else t.get("elapsed", ""),
+            t.get("created_at", ""), url_val, err_val, p_val,
+        ])
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="muse2api-tasks.csv"'},
+    )
+
+
 async def _retry_single_task(tid: str) -> dict:
     task = store.get_task(tid)
     if not task:
@@ -7750,12 +7896,19 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
     max_total_bytes = 512 * 1024 * 1024
     total_bytes = 0
     files: list[tuple[str, str]] = []
+    s3_links: list[tuple[str, str]] = []
     seen_names: set[str] = set()
     for name in names:
         p = _safe_media_path(name)
         if name in seen_names:
             continue
         if os.path.islink(p) or not os.path.isfile(p):
+            meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
+            ext_u = str((meta or {}).get("external_url") or "").strip()
+            if ext_u.lower().startswith(("http://", "https://")):
+                seen_names.add(name)
+                s3_links.append((name, ext_u))
+                continue
             raise HTTPException(404, f"文件不存在: {name}")
         size = os.stat(p).st_size
         total_bytes += size
@@ -7763,12 +7916,17 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
             raise HTTPException(413, "所选文件总大小超过 512 MiB 上限")
         seen_names.add(name)
         files.append((name, p))
+    if not files and s3_links:
+        raise HTTPException(400, "所选文件均仅存于对象存储 S3，请直接通过外链下载")
     tmp_fd, tmp_path = tempfile.mkstemp(prefix="m2a-media-", suffix=".zip")
     os.close(tmp_fd)
     try:
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED) as zf:
             for arc_name, full_path in files:
                 zf.write(full_path, arcname=arc_name)
+            if s3_links:
+                lines = [f"{nm}\t{url}" for nm, url in s3_links]
+                zf.writestr("s3_links.txt", "\n".join(lines).encode("utf-8"))
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -7783,10 +7941,12 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
             pass
 
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    resp_headers = {"X-Muse2api-S3-Skipped": str(len(s3_links))} if s3_links else None
     return FileResponse(
         tmp_path,
         media_type="application/zip",
         filename=f"muse2api-media-{stamp}.zip",
+        headers=resp_headers,
         background=BackgroundTask(_cleanup_zip, tmp_path),
     )
 

@@ -193,6 +193,28 @@ function exportTasksJson(){
   toast(`已导出 ${list.length} 条任务记录`, 'ok');
 }
 
+async function exportTasksCsv(){
+  const st = $('taskStatusFilter')?.value || '';
+  const kind = $('taskKindFilter')?.value || '';
+  const qs = new URLSearchParams({format: 'csv'});
+  if (st) qs.set('status', st);
+  if (kind) qs.set('kind', kind);
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/tasks/export?' + qs.toString(), {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-tasks-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('已导出服务端完整任务 CSV', 'ok');
+  }catch(e){ toast('导出 CSV 失败：' + e.message, 'bad'); }
+}
+
 $('taskBody')?.addEventListener('click', (e) => {
   const detailBtn = e.target.closest('button[data-detail-task]');
   if (detailBtn) {

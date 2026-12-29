@@ -1,15 +1,15 @@
 {
-  "version": "1.14.0",
+  "version": "1.15.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.14.0 版本：修复合并导入备份含联邦节点时的 KeyError 崩溃、修正同步多图请求的积分计费倍增、在媒体库展示并允许删除 S3 已卸载外链文件，并在存储清理中自动回收孤立媒体元数据。",
-    "任务生命周期与 MCP v2.2：新增公开异步生图取消与任务删除接口（POST /v1/images/tasks/{task_id}/cancel、DELETE /v1/videos/{task_id}、DELETE /v1/images/tasks/{task_id}）；MCP 扩展至 10 个工具（新增 muse_cancel_task）。",
-    "运营总览与批量治理：新增只读综合快照 GET /admin/summary 与 GET /readyz?detail=1；新增 POST /admin/accounts/delete-disabled 及账号池「清理已禁用」按钮；管理台子密钥表新增复选框与批量启停/重置/删除工具栏。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.15.0 版本：修复媒体库混合勾选 S3 已卸载外链文件时批量打包 ZIP 报错 404 的问题（自动生成 s3_links.txt 并附带 X-Muse2api-S3-Skipped 响应头），并为后台 Webhook 增加瞬态 502 失败自动重试一次。",
+    "Webhook 通道与全量导出增强：新增企业微信（wecom）、钉钉（dingtalk）与 Discord（discord）三种机器人通知格式，新增清空投递历史接口 POST /admin/webhook/deliveries/clear；新增服务端全量任务导出接口 GET /admin/tasks/export?format=csv|json 及任务页「导出 CSV」按钮。",
+    "账号会话去重与文档补全：新增 POST /admin/accounts/deduplicate 重复 hatch_sess 账号去重及账号池按钮，全站体检 hygiene 新增重复会话告警；管理台「接入文档」补齐预检、模板、润色、抽帧、取消/删除、MCP v2.2 与运维快照说明。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.14.0 release: fixes KeyError('nodes') crash in import_backup(merge), fixes multi-image credit billing multiplier on sync generations/edits, surfaces S3-offloaded media items in the Media Library with clean metadata deletion, and prunes orphan media_meta during storage cleanup.",
-    "Task lifecycle & MCP v2.2: adds POST /v1/images/tasks/{task_id}/cancel, DELETE /v1/videos/{task_id}, DELETE /v1/images/tasks/{task_id}, and expands MCP to 10 tools with muse_cancel_task.",
-    "Ops summary & bulk governance: adds viewer-accessible GET /admin/summary and GET /readyz?detail=1, adds POST /admin/accounts/delete-disabled with Pool cleanup button, and adds multi-select batch toolbar to the Sub-Key table. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.15.0 release: fixes batch ZIP download failing with 404 when S3-offloaded items are mixed with local files (writes s3_links.txt and sets X-Muse2api-S3-Skipped), and adds single transient 502 retry to background webhook delivery.",
+    "Webhook channels & full task export: adds WeCom (wecom), DingTalk (dingtalk), and Discord (discord) webhook formats plus POST /admin/webhook/deliveries/clear; adds server-side GET /admin/tasks/export?format=csv|json with Tasks CSV button.",
+    "Session deduplication & docs sync: adds POST /admin/accounts/deduplicate with Pool button and duplicate-session warning in /admin/self-check hygiene; updates Admin Docs tab with estimate, templates, enhance, frame, cancel/delete, MCP v2.2, and summary endpoints. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

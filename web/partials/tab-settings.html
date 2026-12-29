@@ -140,6 +140,9 @@
             <select id="whFormat" onchange="onWebhookFormatChange()">
               <option value="generic">通用 JSON</option>
               <option value="feishu">飞书机器人</option>
+              <option value="wecom">企业微信机器人</option>
+              <option value="dingtalk">钉钉机器人</option>
+              <option value="discord">Discord Webhook</option>
               <option value="telegram">Telegram Bot</option>
             </select>
           </div>
@@ -172,6 +175,7 @@
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
           <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
+          <button type="button" class="ghost mini" onclick="clearWebhookDeliveries()">清空投递历史</button>
         </div>
         <div class="tblwrap" style="margin-top:10px"><table>
           <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>

@@ -169,4 +169,24 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         客户端若强行带上 <code>tools</code> 字段，接口不会报错，会忽略工具声明、按普通对话正常回答。
       </div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <h3>进阶接口、MCP 协议与运维端点</h3>
+      <div class="tblwrap"><table>
+        <thead><tr><th>端点 / 协议</th><th>用途</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">POST /v1/estimate</td><td>费用与容量预检</td><td>不扣配额，校验模型/端点权限、日/月/总配额、剩余积分、可用账号数与预计超时</td></tr>
+          <tr><td class="mono">GET /v1/templates</td><td>提示词模板库</td><td>读取内置与自定义模板（支持 <code>?kind=chat|image|video</code>）</td></tr>
+          <tr><td class="mono">POST /v1/prompts/enhance</td><td>提示词 AI 润色</td><td>使用 <code>muse-spark</code> 扩展简短生图/生视频提示词（支持可选 LRU 缓存）</td></tr>
+          <tr><td class="mono">POST /v1/videos/{task_id}/frame</td><td>视频抽帧续拍</td><td>从已完成视频抽取 <code>first</code> / <code>last</code> / <code>at</code> 帧图片用于衔接续拍</td></tr>
+          <tr><td class="mono">POST /v1/images/tasks/{task_id}/cancel</td><td>取消异步生图</td><td>按子密钥归属隔离取消排队/处理中的图片任务</td></tr>
+          <tr><td class="mono">DELETE /v1/images/tasks/{task_id}<br>DELETE /v1/videos/{task_id}</td><td>删除已结束任务</td><td>按子密钥归属隔离删除历史任务（运行中任务返回 409）</td></tr>
+          <tr><td class="mono">GET /mcp &amp; POST /mcp</td><td>MCP v2.2（10 工具）</td><td>供 Claude Desktop / Cursor / 智能体调用对话、生图、生视频、抽帧、润色、模板与取消任务</td></tr>
+          <tr><td class="mono">GET /admin/summary<br>GET /readyz?detail=1</td><td>外部监控与看板</td><td>只读综合运维快照（账号、任务、子密钥、联邦节点、24h 用量、缓存命中率与体检分）</td></tr>
+        </tbody>
+      </table></div>
+      <div class="hint" style="margin-top:8px">
+        MCP 接入示例（Bearer 鉴权）：<code>{"mcpServers":{"muse2api":{"url":"&lt;BASE URL 无 /v1&gt;/mcp","headers":{"Authorization":"Bearer &lt;API Key&gt;"}}}}</code>
+      </div>
+    </div>
   </section>
