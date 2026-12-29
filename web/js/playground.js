@@ -116,6 +116,34 @@ async function runChat(){
 }
 
 /* ================= 在线测试 ================= */
+function onPlayRefChange(inputId, infoId){
+  const el = $(inputId), info = $(infoId);
+  if (!el || !info) return;
+  const n = el.files ? el.files.length : 0;
+  info.textContent = n > 0 ? (n > 10 ? `已选 ${n} 张（将仅使用前 10 张）` : `已选 ${n} 张`) : '';
+}
+function clearPlayRefs(inputId, infoId){
+  const el = $(inputId), info = $(infoId);
+  if (el) el.value = '';
+  if (info) info.textContent = '';
+}
+async function _readFilesAsDataUrls(inputId, maxCount = 10){
+  const el = $(inputId);
+  if (!el || !el.files || !el.files.length) return [];
+  const files = Array.from(el.files).slice(0, maxCount);
+  const out = [];
+  for (const f of files) {
+    const url = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(new Error(`读取文件失败: ${f.name}`));
+      fr.readAsDataURL(f);
+    });
+    if (url) out.push(url);
+  }
+  return out;
+}
+
 async function runImage(){
   const btn = $('imgBtn'), box = $('imgRes');
   const prompt = $('imgPrompt').value.trim();
@@ -125,8 +153,11 @@ async function runImage(){
   box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
+    const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+    const imgPayload = {model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600};
+    if (refImgs.length) imgPayload.images = refImgs;
     let r = await _playApi('/v1/images/tasks', {method:'POST',
-      body: JSON.stringify({model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600})});
+      body: JSON.stringify(imgPayload)});
     const taskId = r.id;
     const deadline = Date.now() + 15 * 60 * 1000;
     let failures = 0;
@@ -163,8 +194,10 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify({
-      model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value})});
+    const refImgs = await _readFilesAsDataUrls('vidRefs', 10);
+    const vidPayload = {model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
+    if (refImgs.length) vidPayload.images = refImgs;
+    const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
     while (true){

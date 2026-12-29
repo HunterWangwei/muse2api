@@ -129,6 +129,12 @@ async function loadPool(){
       bar.style.display = 'none';
     }
 
+    const disabledReadyCount = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
+    const enAllBtn = $('btnEnableAllAccs');
+    if (enAllBtn) {
+      enAllBtn.style.display = disabledReadyCount > 0 ? '' : 'none';
+      enAllBtn.textContent = (LANG === 'en' ? `Enable all (${disabledReadyCount})` : `启用全部 (${disabledReadyCount})`);
+    }
     const errorCount = accounts.filter(a => a.enabled && a.ok === false).length;
     const disErrBtn = $('btnDisableErrorAccs');
     if (disErrBtn) {
@@ -171,6 +177,7 @@ function bindPoolActions(){
       else if (act === 'quota') queryQuota(id, btn);
       else if (act === 'proxy') openProxy(id);
       else if (act === 'rename') renameAcc(id, label);
+      else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'del') delAcc(id, label);
@@ -361,6 +368,17 @@ $('proxyForm').addEventListener('submit', event => { event.preventDefault(); sav
 $('proxyRemove').addEventListener('click', () => saveProxy(true));
 $('proxyTest').addEventListener('click', testProxy);
 
+async function enableAllAccounts(){
+  const cnt = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
+  if (!cnt) return toast('当前没有可启用的账号', 'warn');
+  if (!confirm(LANG === 'en' ? `Enable all ${cnt} disabled account(s)?` : `确定批量启用当前 ${cnt} 个已禁用账号？`)) return;
+  try{
+    const r = await api('/admin/accounts/enable-all', {method:'POST'});
+    toast(LANG === 'en' ? `Enabled ${r.enabled || 0} account(s)` : `已启用 ${r.enabled || 0} 个账号`, 'ok');
+    loadPool();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
 async function disableErrorAccounts(){
   const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
   if (!errCnt) return toast('当前没有异常账号', 'warn');
@@ -433,6 +451,7 @@ function renderPool(){
           <div class="more-menu" role="menu">
             <button type="button" role="menuitem" data-pool-act="proxy" data-aid="${safeId}">代理</button>
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
+            <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}
             <div class="menu-sep"></div>
@@ -537,6 +556,15 @@ async function renameAcc(id, old){
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({label: label.trim()})});
     toast('标签已更新', 'ok'); loadPool();
   }catch(e){ toast('改名失败：' + e.message, 'bad'); }
+}
+
+async function editNote(id, oldNote){
+  const note = prompt('输入账号备注（留空可清空）：', oldNote || '');
+  if (note === null) return;
+  try{
+    await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({note: note.trim()})});
+    toast('备注已更新', 'ok'); loadPool();
+  }catch(e){ toast('更新备注失败：' + e.message, 'bad'); }
 }
 
 async function updateCookies(id){

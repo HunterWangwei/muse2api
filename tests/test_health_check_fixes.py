@@ -864,6 +864,74 @@ class HealthCheckRegressionTests(unittest.TestCase):
         for needle in ("auditLogPanel", "loadAuditLog", "auditBody"):
             self.assertIn(needle, admin_html)
 
+    def test_server_logs_endpoint_redacts_secrets_and_filters(self):
+        with app._LOG_BUFFER_LOCK:
+            app._LOG_BUFFER.clear()
+        try:
+            app.log.info("token=m2a_secretkey123456789 Bearer abcdefghijkl hatch_sess=sess_secret_999 http://user:pass@proxy:8080")
+            app.log.warning("warning marker alpha")
+            app.log.error("error marker beta")
+            st, _, body = asyncio.run(_asgi_request(
+                "GET", "/admin/logs?limit=20",
+                headers={"Authorization": "Bearer hc-test-key"},
+            ))
+            self.assertEqual(st, 200)
+            text = body.decode("utf-8")
+            for secret in ("m2a_secretkey123456789", "abcdefghijkl", "sess_secret_999", "user:pass@"):
+                self.assertNotIn(secret, text)
+            st_w, _, body_w = asyncio.run(_asgi_request(
+                "GET", "/admin/logs?level=WARNING&q=alpha",
+                headers={"Authorization": "Bearer hc-test-key"},
+            ))
+            self.assertEqual(st_w, 200)
+            logs_w = json.loads(body_w)["logs"]
+            self.assertEqual(len(logs_w), 1)
+            self.assertIn("alpha", logs_w[0]["message"])
+        finally:
+            with app._LOG_BUFFER_LOCK:
+                app._LOG_BUFFER.clear()
+
+    def test_account_note_patch_and_enable_all_endpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+            })()
+            st = Store(cfg)
+            a1 = st.add_account({"hatch_sess": "s1"}, "a1")
+            a2 = st.add_account({}, "empty")
+            st.update_account(a1["id"], enabled=False)
+            st.update_account(a2["id"], enabled=False)
+            with patch.object(app, "store", st):
+                st_p, _, body_p = asyncio.run(_asgi_request(
+                    "PATCH", f"/admin/accounts/{a1['id']}",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"note": "US proxy node 1"}).encode(),
+                ))
+                self.assertEqual(st_p, 200)
+                self.assertEqual(json.loads(body_p)["note"], "US proxy node 1")
+                st_e, _, body_e = asyncio.run(_asgi_request(
+                    "POST", "/admin/accounts/enable-all",
+                    headers={"Authorization": "Bearer hc-test-key"},
+                ))
+                self.assertEqual(st_e, 200)
+                self.assertEqual(json.loads(body_e), {"ok": True, "enabled": 1})
+                self.assertTrue(st.get_account(a1["id"])["enabled"])
+                self.assertFalse(st.get_account(a2["id"])["enabled"])
+
+    def test_round12_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in (
+            "serverLogPanel",
+            "loadServerLogs",
+            "imgRefs",
+            "vidRefs",
+            "auditCategoryFilter",
+            "btnEnableAllAccs",
+            "editNote",
+        ):
+            self.assertIn(needle, admin_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

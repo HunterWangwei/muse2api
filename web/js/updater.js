@@ -149,26 +149,77 @@ function taskDuration(task) {
 }
 
 
+let _lastAuditEvents = [];
+let _lastServerLogs = [];
+
 async function loadAuditLog(){
   const body = $('auditBody');
   if (!body) return;
   try{
-    const d = await api('/admin/audit?limit=50');
+    const cat = $('auditCategoryFilter')?.value || '';
+    const qs = cat ? `?limit=100&category=${encodeURIComponent(cat)}` : '?limit=100';
+    const d = await api('/admin/audit' + qs);
     const events = d.events || [];
+    _lastAuditEvents = events;
     if ($('auditCount')) $('auditCount').textContent = d.total ?? events.length;
     if (!events.length){
       body.innerHTML = '<tr><td colspan="4" class="empty">暂无审计记录</td></tr>';
       return;
     }
+    const clsFor = ev => {
+      if (/rate_limited|deleted/.test(ev)) return 'bad';
+      if (/rotated|updated|created|reset_usage/.test(ev)) return 'info';
+      return 'ok';
+    };
     body.innerHTML = events.map(ev =>
       `<tr><td class="mono">${fmtTime(ev.ts)}</td>` +
-      `<td class="mono">${esc(ev.event)}</td>` +
+      `<td><span class="badge ${clsFor(ev.event || '')} mono">${esc(ev.event)}</span></td>` +
       `<td class="mono">${esc(ev.target || '—')}</td>` +
       `<td>${esc(ev.detail || '—')}</td></tr>`
     ).join('');
   }catch(e){
     body.innerHTML = `<tr><td colspan="4" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
+}
+
+function exportAuditLog(){
+  if (!_lastAuditEvents.length) return toast('暂无审计记录', 'warn');
+  const blob = new Blob([JSON.stringify(_lastAuditEvents, null, 2)], {type: 'application/json;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `muse2api-audit-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
+}
+
+async function loadServerLogs(){
+  const box = $('serverLogBox');
+  if (!box) return;
+  try{
+    const lvl = $('logLevelFilter')?.value || 'ALL';
+    const q = ($('logSearch')?.value || '').trim();
+    const params = new URLSearchParams({limit: '150'});
+    if (lvl && lvl !== 'ALL') params.set('level', lvl);
+    if (q) params.set('q', q);
+    const d = await api('/admin/logs?' + params.toString());
+    const logs = d.logs || [];
+    _lastServerLogs = logs;
+    if ($('serverLogCount')) $('serverLogCount').textContent = d.total ?? logs.length;
+    if (!logs.length){
+      box.textContent = '暂无符合条件的运行日志';
+      return;
+    }
+    box.textContent = logs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
+  }catch(e){
+    box.textContent = `加载失败：${e.message}`;
+  }
+}
+
+function copyServerLogs(){
+  if (!_lastServerLogs.length) return toast('暂无运行日志', 'warn');
+  const text = _lastServerLogs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
+  copyText(text);
 }
 
 async function copyDiagnostics(){
@@ -264,7 +315,7 @@ async function loadStatus(){
   }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

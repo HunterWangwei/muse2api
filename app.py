@@ -76,6 +76,44 @@ from thumbnails import (VIDEO_FORMATS, ThumbnailUnavailable, clear_thumbnail,
 import sys
 log = logging.getLogger("muse2api")
 
+_LOG_BUFFER_LOCK = threading.Lock()
+_LOG_BUFFER: deque[dict[str, Any]] = deque(maxlen=300)
+_LOG_SECRET_RES = (
+    (re.compile(r"\bm2a_[A-Za-z0-9_-]{8,}"), "m2a_***"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]{8,}"), r"\1***"),
+    (re.compile(r"(hatch_sess|hatch_vml|__Host-hatch_one_tap)=[^;\s'\"&]+"), r"\1=***"),
+    (re.compile(r"x-access-token:[^@\s]+@"), "x-access-token:***@"),
+    (re.compile(r"(://[^:@/\s]+):([^@/\s]+)@"), r"\1:***@"),
+)
+
+
+def _redact_log_text(text: str) -> str:
+    out = str(text or "")
+    for pat, repl in _LOG_SECRET_RES:
+        out = pat.sub(repl, out)
+    return out[:600]
+
+
+class _RingBufferLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = record.getMessage()
+            if record.exc_info:
+                msg = f"{msg} ({record.exc_info[0].__name__})"
+            entry = {
+                "ts": int(record.created),
+                "level": record.levelname,
+                "message": _redact_log_text(msg),
+            }
+            with _LOG_BUFFER_LOCK:
+                _LOG_BUFFER.append(entry)
+        except Exception:
+            pass
+
+
+if not any(isinstance(h, _RingBufferLogHandler) for h in log.handlers):
+    log.addHandler(_RingBufferLogHandler())
+
 # Muse media-backend outages ("视频服务过载（503）") are retried; see _run_generation_locked.
 BUSY_RETRIES = max(0, int(os.environ.get("MUSE2API_BUSY_RETRIES", "3")))
 QUOTA_RETRIES = max(1, int(os.environ.get("MUSE2API_QUOTA_RETRIES", "4")))
@@ -138,9 +176,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.37")
+            return str(json.load(handle).get("version") or "1.6.38")
     except Exception:
-        return "1.6.37"
+        return "1.6.38"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -1271,6 +1309,7 @@ class AccountRequest(BaseModel):
 class AccountPatch(BaseModel):
     label: str | None = None
     enabled: bool | None = None
+    note: str | None = None
     proxy: AccountProxy | None = None
 
 
@@ -3409,12 +3448,49 @@ def admin_status(_=Depends(auth)):
     }
 
 
+_AUDIT_CATEGORIES = {
+    "security": {"master_key_rotated", "master_key_updated", "subkey_created", "subkey_updated",
+                 "subkey_deleted", "subkey_rotated", "subkey_reset_usage", "auth_rate_limited"},
+    "account": {"account_added", "account_deleted", "account_cookies_updated",
+                "account_disable_error", "account_enable_all"},
+    "system": {"tasks_cleared", "storage_cleanup", "online_upgrade"},
+}
+
+
 @app.get("/admin/audit")
-def admin_audit(limit: int = 50, _=Depends(auth)):
+def admin_audit(limit: int = 50, category: str = "", q: str = "", _=Depends(auth)):
     safe_limit = max(1, min(int(limit or 50), 200))
+    cat = (category or "").strip().lower()
+    allowed_events = _AUDIT_CATEGORIES.get(cat)
+    kw = (q or "").strip().lower()
     with _AUDIT_LOCK:
         items = list(reversed(_AUDIT_LOG))
+    if allowed_events is not None:
+        items = [e for e in items if e.get("event") in allowed_events]
+    if kw:
+        items = [
+            e for e in items
+            if kw in str(e.get("event") or "").lower()
+            or kw in str(e.get("target") or "").lower()
+            or kw in str(e.get("detail") or "").lower()
+        ]
     return {"events": items[:safe_limit], "total": len(items)}
+
+
+@app.get("/admin/logs")
+def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth)):
+    safe_limit = max(1, min(int(limit or 100), 300))
+    lvl = (level or "").strip().upper()
+    if lvl in ("", "ALL"):
+        lvl = ""
+    kw = (q or "").strip().lower()
+    with _LOG_BUFFER_LOCK:
+        items = list(reversed(_LOG_BUFFER))
+    if lvl:
+        items = [x for x in items if x.get("level") == lvl]
+    if kw:
+        items = [x for x in items if kw in str(x.get("message") or "").lower()]
+    return {"logs": items[:safe_limit], "total": len(items)}
 
 
 @app.get("/admin/diagnostics")
@@ -3527,6 +3603,17 @@ def disable_error_accounts(_=Depends(auth)):
     return {"ok": True, "disabled": disabled}
 
 
+@app.post("/admin/accounts/enable-all")
+def enable_all_accounts(_=Depends(auth)):
+    enabled = 0
+    for a in store.list_accounts():
+        if not a.get("enabled", True) and (a.get("cookie_count") or 0) > 0:
+            store.update_account(a["id"], enabled=True)
+            enabled += 1
+    _record_audit("account_enable_all", f"已批量启用 {enabled} 个账号")
+    return {"ok": True, "enabled": enabled}
+
+
 @app.post("/admin/accounts")
 def add_account(req: AccountRequest, _=Depends(auth)):
     proxy = req.proxy.configuration() if req.proxy else None
@@ -3582,6 +3669,8 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
         if not existing:
             raise HTTPException(404, "账号不存在")
         changes = {"label": req.label, "enabled": req.enabled}
+        if req.note is not None:
+            changes["note"] = str(req.note).strip()[:300]
         if "proxy" in req.model_fields_set:
             if aid in ACCOUNT_POOL.busy_accounts:
                 raise HTTPException(409, "账号正在执行任务或检测，请稍后再修改代理")

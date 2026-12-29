@@ -112,7 +112,14 @@
               安全与操作审计日志 <span class="tag" id="auditCount">0</span>
             </h3>
           </div>
-          <div class="card-bar-right">
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="auditCategoryFilter" onchange="loadAuditLog()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部事件</option>
+              <option value="security">密钥与安全</option>
+              <option value="account">账号管理</option>
+              <option value="system">任务与存储</option>
+            </select>
+            <button type="button" class="ghost mini" onclick="exportAuditLog()">导出 JSON</button>
             <button type="button" class="ghost mini" onclick="loadAuditLog()">刷新</button>
           </div>
         </div>
@@ -121,6 +128,30 @@
           <thead><tr><th>时间</th><th>事件</th><th>对象</th><th>详情</th></tr></thead>
           <tbody id="auditBody"><tr><td colspan="4" class="empty">暂无审计记录</td></tr></tbody>
         </table></div>
+      </div>
+
+      <div class="card" id="serverLogPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              实时运行日志 <span class="tag" id="serverLogCount">0</span>
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="logLevelFilter" onchange="loadServerLogs()" style="padding:4px 8px;font-size:12px">
+              <option value="ALL">ALL</option>
+              <option value="INFO">INFO</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <input type="search" id="logSearch" placeholder="搜索日志关键字…" oninput="loadServerLogs()" style="width:160px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="copyServerLogs()">复制</button>
+            <button type="button" class="ghost mini" onclick="loadServerLogs()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">自动脱敏 API Key、Cookie 与代理密码，仅内存保留最近 300 条服务日志，便于在线排障。</div>
+        <pre id="serverLogBox" class="out" style="max-height:260px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap">暂无运行日志</pre>
       </div>
     </div>
   </section>

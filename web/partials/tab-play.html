@@ -33,6 +33,12 @@
         <div style="max-width:140px"><label>比例</label>
           <select id="imgSize"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option></select></div>
       </div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;font-size:12px;color:var(--muted)" for="imgRefs">参考图（可选，最多 10 张，支持图生图/编辑）</label>
+        <input type="file" id="imgRefs" accept="image/*" multiple onchange="onPlayRefChange('imgRefs','imgRefsInfo')" style="font-size:12px;max-width:240px">
+        <span id="imgRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
+        <button type="button" class="ghost mini" onclick="clearPlayRefs('imgRefs','imgRefsInfo')">清除</button>
+      </div>
       <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
       <div class="result" id="imgRes"></div>
     </div>
@@ -49,6 +55,12 @@
           <input type="number" id="vidDur" value="5" min="4" max="30"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="vidSize"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考图（可选，最多 10 张，支持图生视频）</label>
+        <input type="file" id="vidRefs" accept="image/*" multiple onchange="onPlayRefChange('vidRefs','vidRefsInfo')" style="font-size:12px;max-width:240px">
+        <span id="vidRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
+        <button type="button" class="ghost mini" onclick="clearPlayRefs('vidRefs','vidRefsInfo')">清除</button>
       </div>
       <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
       <div class="result" id="vidRes"></div>

@@ -851,6 +851,7 @@
             <option value="cooling">冷却中</option>
             <option value="disabled">已禁用</option>
           </select>
+          <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
           <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
           <button class="ghost" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
@@ -1320,6 +1321,12 @@
         <div style="max-width:140px"><label>比例</label>
           <select id="imgSize"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option></select></div>
       </div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;font-size:12px;color:var(--muted)" for="imgRefs">参考图（可选，最多 10 张，支持图生图/编辑）</label>
+        <input type="file" id="imgRefs" accept="image/*" multiple onchange="onPlayRefChange('imgRefs','imgRefsInfo')" style="font-size:12px;max-width:240px">
+        <span id="imgRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
+        <button type="button" class="ghost mini" onclick="clearPlayRefs('imgRefs','imgRefsInfo')">清除</button>
+      </div>
       <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
       <div class="result" id="imgRes"></div>
     </div>
@@ -1336,6 +1343,12 @@
           <input type="number" id="vidDur" value="5" min="4" max="30"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="vidSize"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考图（可选，最多 10 张，支持图生视频）</label>
+        <input type="file" id="vidRefs" accept="image/*" multiple onchange="onPlayRefChange('vidRefs','vidRefsInfo')" style="font-size:12px;max-width:240px">
+        <span id="vidRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
+        <button type="button" class="ghost mini" onclick="clearPlayRefs('vidRefs','vidRefsInfo')">清除</button>
       </div>
       <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
       <div class="result" id="vidRes"></div>
@@ -1614,7 +1627,14 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
               安全与操作审计日志 <span class="tag" id="auditCount">0</span>
             </h3>
           </div>
-          <div class="card-bar-right">
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="auditCategoryFilter" onchange="loadAuditLog()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部事件</option>
+              <option value="security">密钥与安全</option>
+              <option value="account">账号管理</option>
+              <option value="system">任务与存储</option>
+            </select>
+            <button type="button" class="ghost mini" onclick="exportAuditLog()">导出 JSON</button>
             <button type="button" class="ghost mini" onclick="loadAuditLog()">刷新</button>
           </div>
         </div>
@@ -1623,6 +1643,30 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <thead><tr><th>时间</th><th>事件</th><th>对象</th><th>详情</th></tr></thead>
           <tbody id="auditBody"><tr><td colspan="4" class="empty">暂无审计记录</td></tr></tbody>
         </table></div>
+      </div>
+
+      <div class="card" id="serverLogPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              实时运行日志 <span class="tag" id="serverLogCount">0</span>
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="logLevelFilter" onchange="loadServerLogs()" style="padding:4px 8px;font-size:12px">
+              <option value="ALL">ALL</option>
+              <option value="INFO">INFO</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <input type="search" id="logSearch" placeholder="搜索日志关键字…" oninput="loadServerLogs()" style="width:160px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="copyServerLogs()">复制</button>
+            <button type="button" class="ghost mini" onclick="loadServerLogs()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">自动脱敏 API Key、Cookie 与代理密码，仅内存保留最近 300 条服务日志，便于在线排障。</div>
+        <pre id="serverLogBox" class="out" style="max-height:260px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap">暂无运行日志</pre>
       </div>
     </div>
   </section>
@@ -1771,6 +1815,17 @@ const I18N_EN = {
   "事件": "Event",
   "对象": "Target",
   "暂无审计记录": "No audit events yet",
+  "实时运行日志": "Live Server Logs",
+  "搜索日志关键字…": "Filter log keyword…",
+  "全部事件": "All events",
+  "密钥与安全": "Keys & Security",
+  "账号管理": "Accounts",
+  "任务与存储": "Tasks & Storage",
+  "启用全部": "Enable all",
+  "编辑备注": "Edit note",
+  "清除": "Clear",
+  "参考图（可选，最多 10 张，支持图生图/编辑）": "Reference images (optional, up to 10, image-to-image/edit)",
+  "参考图（可选，最多 10 张，支持图生视频）": "Reference images (optional, up to 10, image-to-video)",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -2674,7 +2729,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); }
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
 });
@@ -3184,6 +3239,12 @@ async function loadPool(){
       bar.style.display = 'none';
     }
 
+    const disabledReadyCount = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
+    const enAllBtn = $('btnEnableAllAccs');
+    if (enAllBtn) {
+      enAllBtn.style.display = disabledReadyCount > 0 ? '' : 'none';
+      enAllBtn.textContent = (LANG === 'en' ? `Enable all (${disabledReadyCount})` : `启用全部 (${disabledReadyCount})`);
+    }
     const errorCount = accounts.filter(a => a.enabled && a.ok === false).length;
     const disErrBtn = $('btnDisableErrorAccs');
     if (disErrBtn) {
@@ -3226,6 +3287,7 @@ function bindPoolActions(){
       else if (act === 'quota') queryQuota(id, btn);
       else if (act === 'proxy') openProxy(id);
       else if (act === 'rename') renameAcc(id, label);
+      else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'del') delAcc(id, label);
@@ -3416,6 +3478,17 @@ $('proxyForm').addEventListener('submit', event => { event.preventDefault(); sav
 $('proxyRemove').addEventListener('click', () => saveProxy(true));
 $('proxyTest').addEventListener('click', testProxy);
 
+async function enableAllAccounts(){
+  const cnt = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
+  if (!cnt) return toast('当前没有可启用的账号', 'warn');
+  if (!confirm(LANG === 'en' ? `Enable all ${cnt} disabled account(s)?` : `确定批量启用当前 ${cnt} 个已禁用账号？`)) return;
+  try{
+    const r = await api('/admin/accounts/enable-all', {method:'POST'});
+    toast(LANG === 'en' ? `Enabled ${r.enabled || 0} account(s)` : `已启用 ${r.enabled || 0} 个账号`, 'ok');
+    loadPool();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
 async function disableErrorAccounts(){
   const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
   if (!errCnt) return toast('当前没有异常账号', 'warn');
@@ -3488,6 +3561,7 @@ function renderPool(){
           <div class="more-menu" role="menu">
             <button type="button" role="menuitem" data-pool-act="proxy" data-aid="${safeId}">代理</button>
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
+            <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}
             <div class="menu-sep"></div>
@@ -3592,6 +3666,15 @@ async function renameAcc(id, old){
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({label: label.trim()})});
     toast('标签已更新', 'ok'); loadPool();
   }catch(e){ toast('改名失败：' + e.message, 'bad'); }
+}
+
+async function editNote(id, oldNote){
+  const note = prompt('输入账号备注（留空可清空）：', oldNote || '');
+  if (note === null) return;
+  try{
+    await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({note: note.trim()})});
+    toast('备注已更新', 'ok'); loadPool();
+  }catch(e){ toast('更新备注失败：' + e.message, 'bad'); }
 }
 
 async function updateCookies(id){
@@ -4330,6 +4413,34 @@ async function runChat(){
 }
 
 /* ================= 在线测试 ================= */
+function onPlayRefChange(inputId, infoId){
+  const el = $(inputId), info = $(infoId);
+  if (!el || !info) return;
+  const n = el.files ? el.files.length : 0;
+  info.textContent = n > 0 ? (n > 10 ? `已选 ${n} 张（将仅使用前 10 张）` : `已选 ${n} 张`) : '';
+}
+function clearPlayRefs(inputId, infoId){
+  const el = $(inputId), info = $(infoId);
+  if (el) el.value = '';
+  if (info) info.textContent = '';
+}
+async function _readFilesAsDataUrls(inputId, maxCount = 10){
+  const el = $(inputId);
+  if (!el || !el.files || !el.files.length) return [];
+  const files = Array.from(el.files).slice(0, maxCount);
+  const out = [];
+  for (const f of files) {
+    const url = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(new Error(`读取文件失败: ${f.name}`));
+      fr.readAsDataURL(f);
+    });
+    if (url) out.push(url);
+  }
+  return out;
+}
+
 async function runImage(){
   const btn = $('imgBtn'), box = $('imgRes');
   const prompt = $('imgPrompt').value.trim();
@@ -4339,8 +4450,11 @@ async function runImage(){
   box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
+    const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
+    const imgPayload = {model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600};
+    if (refImgs.length) imgPayload.images = refImgs;
     let r = await _playApi('/v1/images/tasks', {method:'POST',
-      body: JSON.stringify({model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600})});
+      body: JSON.stringify(imgPayload)});
     const taskId = r.id;
     const deadline = Date.now() + 15 * 60 * 1000;
     let failures = 0;
@@ -4377,8 +4491,10 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify({
-      model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value})});
+    const refImgs = await _readFilesAsDataUrls('vidRefs', 10);
+    const vidPayload = {model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
+    if (refImgs.length) vidPayload.images = refImgs;
+    const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
     while (true){
@@ -4568,26 +4684,77 @@ function taskDuration(task) {
 }
 
 
+let _lastAuditEvents = [];
+let _lastServerLogs = [];
+
 async function loadAuditLog(){
   const body = $('auditBody');
   if (!body) return;
   try{
-    const d = await api('/admin/audit?limit=50');
+    const cat = $('auditCategoryFilter')?.value || '';
+    const qs = cat ? `?limit=100&category=${encodeURIComponent(cat)}` : '?limit=100';
+    const d = await api('/admin/audit' + qs);
     const events = d.events || [];
+    _lastAuditEvents = events;
     if ($('auditCount')) $('auditCount').textContent = d.total ?? events.length;
     if (!events.length){
       body.innerHTML = '<tr><td colspan="4" class="empty">暂无审计记录</td></tr>';
       return;
     }
+    const clsFor = ev => {
+      if (/rate_limited|deleted/.test(ev)) return 'bad';
+      if (/rotated|updated|created|reset_usage/.test(ev)) return 'info';
+      return 'ok';
+    };
     body.innerHTML = events.map(ev =>
       `<tr><td class="mono">${fmtTime(ev.ts)}</td>` +
-      `<td class="mono">${esc(ev.event)}</td>` +
+      `<td><span class="badge ${clsFor(ev.event || '')} mono">${esc(ev.event)}</span></td>` +
       `<td class="mono">${esc(ev.target || '—')}</td>` +
       `<td>${esc(ev.detail || '—')}</td></tr>`
     ).join('');
   }catch(e){
     body.innerHTML = `<tr><td colspan="4" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
+}
+
+function exportAuditLog(){
+  if (!_lastAuditEvents.length) return toast('暂无审计记录', 'warn');
+  const blob = new Blob([JSON.stringify(_lastAuditEvents, null, 2)], {type: 'application/json;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `muse2api-audit-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
+}
+
+async function loadServerLogs(){
+  const box = $('serverLogBox');
+  if (!box) return;
+  try{
+    const lvl = $('logLevelFilter')?.value || 'ALL';
+    const q = ($('logSearch')?.value || '').trim();
+    const params = new URLSearchParams({limit: '150'});
+    if (lvl && lvl !== 'ALL') params.set('level', lvl);
+    if (q) params.set('q', q);
+    const d = await api('/admin/logs?' + params.toString());
+    const logs = d.logs || [];
+    _lastServerLogs = logs;
+    if ($('serverLogCount')) $('serverLogCount').textContent = d.total ?? logs.length;
+    if (!logs.length){
+      box.textContent = '暂无符合条件的运行日志';
+      return;
+    }
+    box.textContent = logs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
+  }catch(e){
+    box.textContent = `加载失败：${e.message}`;
+  }
+}
+
+function copyServerLogs(){
+  if (!_lastServerLogs.length) return toast('暂无运行日志', 'warn');
+  const text = _lastServerLogs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
+  copyText(text);
 }
 
 async function copyDiagnostics(){
@@ -4683,7 +4850,7 @@ async function loadStatus(){
   }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {
