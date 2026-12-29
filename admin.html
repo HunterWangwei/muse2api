@@ -1771,6 +1771,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
+          <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
           <button type="button" class="ghost mini" onclick="copyText((location.origin || '') + '/metrics')">复制 /metrics 地址</button>
         </div>
         <div class="hint">默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。</div>
@@ -1785,6 +1786,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             </h3>
           </div>
           <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" onclick="exportApiKeysCsv()" style="font-size:12px;padding:6px 12px">导出报表</button>
             <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
             <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
@@ -1848,7 +1850,12 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+          <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
         </div>
+        <div class="tblwrap" style="margin-top:10px"><table>
+          <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
+          <tbody id="whDeliveriesBody"><tr><td colspan="6" class="empty">暂无投递记录</td></tr></tbody>
+        </table></div>
       </div>
 
       <div class="card" id="analyticsPanel" style="grid-column:1 / -1">
@@ -2007,8 +2014,8 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </div>
         <div class="hint">仅内存保留最近 100 条 <code>/v1/*</code> 接口调用（脱敏密钥前缀与耗时），便于排查无限画布或第三方客户端接入问题。</div>
         <div class="tblwrap"><table>
-          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th></tr></thead>
-          <tbody id="reqBody"><tr><td colspan="7" class="empty">暂无请求记录</td></tr></tbody>
+          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th><th>请求 ID</th></tr></thead>
+          <tbody id="reqBody"><tr><td colspan="8" class="empty">暂无请求记录</td></tr></tbody>
         </table></div>
       </div>
 
@@ -2474,6 +2481,14 @@ const I18N_EN = {
   "提示词模板库管理": "Prompt Templates Manager",
   "+ 新建模板": "+ New template",
   "内置": "Built-in",
+  "实时连接": "Live SSE",
+  "导出报表": "Export CSV",
+  "下载诊断包": "Download diagnostics",
+  "刷新投递历史": "Refresh deliveries",
+  "试用": "Try",
+  "目标域名": "Target host",
+  "请求 ID": "Request ID",
+  "暂无投递记录": "No webhook deliveries yet",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -3614,6 +3629,23 @@ $('apiKeyBody')?.addEventListener('change', (e) => {
   const kid = decodeURIComponent(cb.dataset.akToggle || '');
   toggleApiKey(kid, cb.checked);
 });
+
+async function exportApiKeysCsv(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/apikeys/export?format=csv', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-apikeys-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('子密钥报表 CSV 已导出（不含明文密钥）', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
 
 function openBatchApiKeyDialog(){
   const dlg = $('batchApiKeyDialog');
@@ -6118,11 +6150,46 @@ function renderTemplatesTable(){
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const act = t.builtin
-      ? '<span class="badge mute">内置</span>'
-      : `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+      ? `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> <span class="badge mute">内置</span>`
+      : `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> ` +
+        `<button type="button" class="ghost mini" onclick="editTemplateItem('${esc(t.id)}')">编辑</button> ` +
+        `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
+}
+
+function useTemplateInPlay(tid){
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  if (tpl.kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = tpl.prompt || '';
+  } else if (tpl.kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = tpl.prompt || '';
+    if ($('imgModel') && tpl.model) $('imgModel').value = tpl.model;
+    if ($('imgSize') && tpl.size) $('imgSize').value = tpl.size;
+  } else if (tpl.kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = tpl.prompt || '';
+    if ($('vidModel') && tpl.model) $('vidModel').value = tpl.model;
+    if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
+    if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
+  }
+  goTab('play');
+  toast(`已载入模板：${tpl.name}`, 'ok');
+}
+
+async function editTemplateItem(tid){
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  const newName = (prompt('修改模板名称：', tpl.name || '') || '').trim();
+  if (!newName) return;
+  const newPrompt = (prompt('修改提示词内容：', tpl.prompt || '') || '').trim();
+  if (!newPrompt) return;
+  try{
+    await api('/admin/templates/' + encodeURIComponent(tid), {method: 'PATCH', body: JSON.stringify({name: newName, prompt: newPrompt})});
+    toast('✓ 模板已更新', 'ok');
+    loadTemplates();
+  }catch(e){ toast('更新失败：' + e.message, 'bad'); }
 }
 
 async function createTemplatePrompt(){
@@ -6843,6 +6910,25 @@ async function loadWebhook(){
     const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
+    loadWebhookDeliveries();
+  }catch(_){}
+}
+
+async function loadWebhookDeliveries(){
+  const body = $('whDeliveriesBody');
+  if (!body) return;
+  try{
+    const d = await api('/admin/webhook/deliveries?limit=20');
+    const rows = d.deliveries || [];
+    if (!rows.length){
+      body.innerHTML = '<tr><td colspan="6" class="empty">暂无投递记录</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(r =>
+      `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.event)}</td><td class="mono">${esc(r.target_host || '—')}</td>` +
+      `<td><span class="badge ${r.ok ? 'ok' : 'bad'} mono">${r.ok ? 'OK' : 'FAIL'} ${r.status_code || ''}</span></td>` +
+      `<td class="mono">${r.latency_ms || 0}ms</td><td class="mono">${esc(r.error || '—')}</td></tr>`
+    ).join('');
   }catch(_){}
 }
 
@@ -6875,8 +6961,10 @@ async function testWebhook(){
   try{
     const r = await api('/admin/webhook/test', {method: 'POST'});
     toast(`✓ 测试通知发送成功 (HTTP ${r.status_code || 200})`, 'ok');
+    loadWebhookDeliveries();
   }catch(e){
     toast('测试通知失败：' + e.message, 'bad');
+    loadWebhookDeliveries();
   }finally{
     if (btn) btn.disabled = false;
   }
@@ -6966,6 +7054,23 @@ async function copyDiagnostics(){
   }finally{
     if (btn) btn.disabled = false;
   }
+}
+
+async function downloadDiagnostics(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/diagnostics?download=1', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-diagnostics-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('诊断快照已下载', 'ok');
+  }catch(e){ toast('下载失败：' + e.message, 'bad'); }
 }
 
 async function runStorageCleanup(){
@@ -7315,19 +7420,61 @@ async function loadRequests(){
     const rows = d.requests || [];
     if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
     if (!rows.length){
-      body.innerHTML = '<tr><td colspan="7" class="empty">暂无请求记录</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="empty">暂无请求记录</td></tr>';
       return;
     }
     body.innerHTML = rows.map(r => {
       const cls = r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : 'ok';
       return `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.method)}</td><td class="mono">${esc(r.path)}</td>` +
         `<td><span class="badge ${cls} mono">${r.status}</span></td><td class="mono">${r.latency_ms}ms</td>` +
-        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td></tr>`;
+        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td>` +
+        `<td class="mono" style="font-size:11px;color:var(--muted)">${esc(r.request_id || '—')}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){ body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+let _adminEventAbort = null;
+let _adminEventRetryMs = 5000;
+function startAdminEventStream(){
+  if (!KEY || authOK === false) return;
+  if (_adminEventAbort) return;
+  const ctrl = new AbortController();
+  _adminEventAbort = ctrl;
+  const liveEl = $('live');
+  fetch('/admin/events', {headers: {Authorization: 'Bearer ' + KEY}, signal: ctrl.signal})
+    .then(async res => {
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      _adminEventRetryMs = 5000;
+      if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, {stream: true});
+        const frames = buf.split('\n\n');
+        buf = frames.pop() || '';
+        for (const frame of frames) {
+          const evMatch = frame.match(/^event:\s*(\S+)/m);
+          const evType = evMatch ? evMatch[1] : '';
+          if (evType === 'task_updated' && typeof loadTasks === 'function' && $('tab-tasks')?.classList.contains('active')) loadTasks();
+          else if (evType === 'account_updated' && typeof loadPool === 'function') loadPool();
+          else if (evType === 'audit' && typeof loadAuditLog === 'function' && $('tab-settings')?.classList.contains('active')) loadAuditLog();
+        }
+      }
+      throw new Error('SSE closed');
+    })
+    .catch(() => {
+      if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
+      const wait = _adminEventRetryMs;
+      _adminEventRetryMs = Math.min(30000, _adminEventRetryMs * 1.5);
+      _adminEventAbort = null;
+      if (!document.hidden && authOK !== false) setTimeout(startAdminEventStream, wait);
+    });
+}
+
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
 
 refreshAll();
 setInterval(() => {

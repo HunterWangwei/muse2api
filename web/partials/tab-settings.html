@@ -82,6 +82,7 @@
           <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
           <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
+          <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
           <button type="button" class="ghost mini" onclick="copyText((location.origin || '') + '/metrics')">复制 /metrics 地址</button>
         </div>
         <div class="hint">默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。</div>
@@ -96,6 +97,7 @@
             </h3>
           </div>
           <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" onclick="exportApiKeysCsv()" style="font-size:12px;padding:6px 12px">导出报表</button>
             <button class="ghost mini" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
             <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
@@ -159,7 +161,12 @@
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+          <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
         </div>
+        <div class="tblwrap" style="margin-top:10px"><table>
+          <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
+          <tbody id="whDeliveriesBody"><tr><td colspan="6" class="empty">暂无投递记录</td></tr></tbody>
+        </table></div>
       </div>
 
       <div class="card" id="analyticsPanel" style="grid-column:1 / -1">
@@ -318,8 +325,8 @@
         </div>
         <div class="hint">仅内存保留最近 100 条 <code>/v1/*</code> 接口调用（脱敏密钥前缀与耗时），便于排查无限画布或第三方客户端接入问题。</div>
         <div class="tblwrap"><table>
-          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th></tr></thead>
-          <tbody id="reqBody"><tr><td colspan="7" class="empty">暂无请求记录</td></tr></tbody>
+          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th><th>请求 ID</th></tr></thead>
+          <tbody id="reqBody"><tr><td colspan="8" class="empty">暂无请求记录</td></tr></tbody>
         </table></div>
       </div>
 

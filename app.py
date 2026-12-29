@@ -177,9 +177,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.10.0")
+            return str(json.load(handle).get("version") or "1.11.0")
     except Exception:
-        return "1.10.0"
+        return "1.11.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -219,11 +219,49 @@ def _scope_header(scope, name: bytes) -> str:
     return ""
 
 
+def _sanitize_request_id(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "", str(raw or "").strip())[:64]
+    return cleaned or ("req_" + uuid.uuid4().hex[:12])
+
+
+def _is_canvas_spa_path(path: str) -> bool:
+    return path in ("/canvas", "/create", "/prompts", "/assets") or path.startswith(
+        ("/canvas/", "/create/", "/prompts/", "/extensions/")
+    )
+
+
+def _client_ip_from_scope(scope) -> str:
+    import ipaddress
+    client_tup = scope.get("client")
+    peer = str(client_tup[0]) if client_tup else ""
+    trusted = _trusted_proxy_networks()
+    if not trusted or not peer or not _ip_in_networks(peer, trusted):
+        return peer
+    for hdr_name in (b"cf-connecting-ip", b"x-real-ip"):
+        val = _scope_header(scope, hdr_name).strip()
+        if val:
+            try:
+                return str(ipaddress.ip_address(val))
+            except ValueError:
+                pass
+    xff = _scope_header(scope, b"x-forwarded-for").strip()
+    if xff:
+        for cand in reversed([p.strip() for p in xff.split(",") if p.strip()]):
+            try:
+                ip_str = str(ipaddress.ip_address(cand))
+            except ValueError:
+                continue
+            if not _ip_in_networks(ip_str, trusted):
+                return ip_str
+    return peer
+
+
 def _record_req_trace(method: str, path: str, status: int, latency_ms: int,
-                      client_ip: str, key_hint: str) -> None:
+                      client_ip: str, key_hint: str, request_id: str = "") -> None:
     with _REQ_TRACE_LOCK:
         _REQ_TRACE.append({
             "ts": int(time.time()),
+            "request_id": request_id[:64],
             "method": method[:10],
             "path": path[:160],
             "status": int(status),
@@ -243,9 +281,11 @@ class _SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
+        req_id = _sanitize_request_id(_scope_header(scope, b"x-request-id"))
         track = path.startswith("/v1/") and not path.startswith("/v1/media/")
         t0 = time.monotonic() if track else 0.0
         status_holder = [200]
+        is_canvas = _is_canvas_spa_path(path)
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -259,9 +299,15 @@ class _SecurityHeadersMiddleware:
                         headers.append((k, v))
                         existing.add(k.lower())
 
+                setdefault(b"x-request-id", req_id.encode("ascii"))
                 setdefault(b"x-content-type-options", b"nosniff")
                 setdefault(b"referrer-policy", b"no-referrer")
-                setdefault(b"x-frame-options", b"DENY")
+                if is_canvas:
+                    # Built-in Infinite Canvas is embedded in a same-origin iframe on /admin.
+                    setdefault(b"x-frame-options", b"SAMEORIGIN")
+                    setdefault(b"content-security-policy", b"frame-ancestors 'self'")
+                else:
+                    setdefault(b"x-frame-options", b"DENY")
                 setdefault(b"permissions-policy", b"camera=(), microphone=(), geolocation=()")
                 if path.startswith("/admin/"):
                     setdefault(b"cache-control", b"no-store")
@@ -278,8 +324,7 @@ class _SecurityHeadersMiddleware:
                 raw_auth = _scope_header(scope, b"authorization") or _scope_header(scope, b"x-api-key")
                 tok = raw_auth.split(None, 1)[1].strip() if raw_auth.lower().startswith("bearer ") and " " in raw_auth else raw_auth.strip()
                 hint = (tok[:4] + "••" + tok[-3:]) if len(tok) > 8 else ("key" if tok else "anon")
-                client_tup = scope.get("client")
-                cip = str(client_tup[0]) if client_tup else ""
+                cip = _client_ip_from_scope(scope)
                 _record_req_trace(
                     str(scope.get("method") or "GET"),
                     path,
@@ -287,6 +332,7 @@ class _SecurityHeadersMiddleware:
                     int((time.monotonic() - t0) * 1000),
                     cip,
                     hint,
+                    request_id=req_id,
                 )
 
 
@@ -2942,6 +2988,63 @@ def get_v1_templates(kind: str = "", principal: dict = Depends(api_auth_readonly
     return {"object": "list", "data": store.list_templates(kind=kind or None)}
 
 
+class EstimateRequest(BaseModel):
+    model: str = "muse-spark"
+    kind: str = ""
+    n: int = Field(default=1, ge=1, le=4)
+    duration: int | None = None
+
+
+@app.post("/v1/estimate")
+def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_readonly)):
+    resolved = resolve_model(req.model, default="muse-spark")
+    m_item = _MODEL_MAP.get(resolved) or _MODEL_MAP.get(str(req.model or "").lower()) or {}
+    raw_kind = str(req.kind or m_item.get("type") or "").strip().lower()
+    if raw_kind not in ("chat", "image", "video"):
+        raw_kind = "video" if "video" in resolved else ("image" if "image" in resolved else "chat")
+    unit_cost = _credit_weights().get(raw_kind, 1)
+    total_credits = unit_cost * int(req.n or 1) if raw_kind == "image" else unit_cost
+    allowed_ids = _principal_allowed_accounts(principal)
+    now_s = int(time.time())
+    avail_accs = 0
+    for a in store.list_accounts():
+        if not a.get("enabled", True) or a.get("ok") is False or (a.get("cookie_count") or 0) <= 0:
+            continue
+        if allowed_ids is not None and a["id"] not in allowed_ids:
+            continue
+        if (a.get("circuit_open_left") or 0) > 0:
+            continue
+        if raw_kind == "video" and (a.get("video_cooldown_left") or 0) > 0:
+            continue
+        if a.get("expires_at") and int(a["expires_at"]) <= now_s:
+            continue
+        avail_accs += 1
+    credits_remaining = None
+    can_afford = True
+    if isinstance(principal, dict) and not principal.get("is_master"):
+        rec = store.get_api_key(str(principal.get("id") or "")) or {}
+        lim = int(rec.get("credit_limit") or 0)
+        if lim > 0:
+            credits_remaining = max(0, lim - int(rec.get("credits_used") or 0))
+            can_afford = credits_remaining >= total_credits
+    est_timeout = (
+        default_video_timeout(req.duration, CFG.video_timeout) if raw_kind == "video"
+        else CFG.image_timeout if raw_kind == "image"
+        else CFG.chat_timeout
+    )
+    return {
+        "model": resolved,
+        "kind": raw_kind,
+        "unit_credit_cost": unit_cost,
+        "total_credits": total_credits,
+        "credits_remaining": credits_remaining,
+        "can_afford": can_afford,
+        "available_accounts": avail_accs,
+        "estimated_timeout_sec": est_timeout,
+        "recommended_script": _recommended_canvas_script(req.model or resolved, raw_kind),
+    }
+
+
 @app.get("/v1/usage")
 @app.get("/v1/dashboard/billing/usage")
 def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
@@ -3380,6 +3483,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                           {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
             _emit_webhook("task_completed", {"task_id": tid, "kind": "image", "account": acc_id,
                                              "url": img_url, "prompt": req.prompt[:160]})
+            _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "completed"})
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "image", "status": "completed",
                                                "url": img_url, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
@@ -3394,6 +3498,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                           {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
             _emit_webhook("task_failed", {"task_id": tid, "kind": "image",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+            _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "failed"})
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "image", "status": "failed",
                                                "error": str(exc)[:300]})
         finally:
@@ -3931,6 +4036,7 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
             _emit_webhook("task_completed", {"task_id": tid, "kind": "video", "account": acc_id,
                                              "url": vurl, "prompt": req.prompt[:160]})
+            _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "completed"})
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "video", "status": "completed",
                                                "url": vurl, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
@@ -3944,6 +4050,7 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
             _emit_webhook("task_failed", {"task_id": tid, "kind": "video",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+            _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "failed"})
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "video", "status": "failed",
                                                "error": str(exc)[:300]})
         finally:
@@ -3967,6 +4074,7 @@ def _cancel_task(tid: str) -> dict:
         if ev is not None:
             ev.set()
     updated = store.update_task(tid, status="cancelled", error="任务已手动取消")
+    _publish_admin_event("task_updated", {"task_id": tid, "kind": task.get("kind") or "", "status": "cancelled"})
     return updated or task
 
 
@@ -4611,13 +4719,43 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
         prompt = "请描述并分析这些图片"
 
     allowed_ids = _principal_allowed_accounts(principal)
+    timeout = int(req.timeout or CFG.chat_timeout)
+    msg_id = "msg_" + uuid.uuid4().hex[:24]
+    cache_ttl = _effective_chat_cache_ttl() if (not req.stream and not images) else 0
+    cache_key = _chat_cache_key("anthropic", model, prompt) if cache_ttl > 0 else ""
+    if cache_key:
+        cached_text = _chat_cache_get(cache_key)
+        if cached_text is not None:
+            _record_usage("chat", model, principal, None, True)
+            if response is not None:
+                response.headers.update(_usage_headers())
+                response.headers["X-Muse2api-Cache"] = "HIT"
+            usage = _chat_usage(prompt, cached_text)
+            return {
+                "id": msg_id,
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": cached_text}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": usage["prompt_tokens"],
+                    "output_tokens": usage["completion_tokens"],
+                },
+            }
     acc = store.pick_account(rotate=True, **({"allowed_ids": allowed_ids} if allowed_ids is not None else {}))
     if not acc:
+        if not req.stream and not images:
+            peer_res = await asyncio.to_thread(
+                _forward_to_peer_sync, "/messages",
+                req.model_dump(exclude_none=True), timeout,
+            )
+            if peer_res is not None:
+                return peer_res
         raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
 
-    msg_id = "msg_" + uuid.uuid4().hex[:24]
     acc_id, cookies, expires = acc["id"], acc["cookies"], acc.get("cookies_exp")
-    timeout = int(req.timeout or CFG.chat_timeout)
     stream_kw: dict[str, Any] = {"account_id": acc_id}
     if images:
         stream_kw["reference_images"] = images
@@ -4707,8 +4845,12 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
         raise HTTPException(502, str(exc))
 
     usage = _chat_usage(prompt, text)
+    if cache_key and text:
+        _chat_cache_put(cache_key, text, cache_ttl)
     if response is not None:
         response.headers.update(_usage_headers())
+        if cache_key:
+            response.headers["X-Muse2api-Cache"] = "MISS"
     return {
         "id": msg_id,
         "type": "message",
@@ -4748,7 +4890,7 @@ def get_media(name: str):
         raise HTTPException(404, "文件不存在")
     if os.path.splitext(name)[1].lower() in (".svg", ".html", ".htm", ".xml"):
         return FileResponse(p, media_type="application/octet-stream", filename=name)
-    return FileResponse(p)
+    return FileResponse(p, headers={"Cache-Control": "public, max-age=604800"})
 
 
 @app.get("/admin/generation-queue")
@@ -4958,9 +5100,38 @@ def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "",
     return payload, headers
 
 
+_WEBHOOK_DELIVERIES_LOCK = threading.Lock()
+_WEBHOOK_DELIVERIES: deque[dict[str, Any]] = deque(maxlen=50)
+
+
+def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code: int | None,
+                             ok: bool, latency_ms: int, error: str = "") -> None:
+    with _WEBHOOK_DELIVERIES_LOCK:
+        _WEBHOOK_DELIVERIES.append({
+            "ts": int(time.time()),
+            "event": str(event)[:40],
+            "format": str(fmt)[:20],
+            "target_host": str(target_host)[:120],
+            "status_code": int(status_code) if status_code is not None else 0,
+            "ok": bool(ok),
+            "latency_ms": max(0, int(latency_ms)),
+            "error": str(error)[:160],
+        })
+
+
+@app.get("/admin/webhook/deliveries")
+def list_webhook_deliveries(limit: int = 20, _=Depends(auth_readonly)):
+    safe_limit = max(1, min(int(limit or 20), 50))
+    with _WEBHOOK_DELIVERIES_LOCK:
+        items = list(reversed(_WEBHOOK_DELIVERIES))
+    return {"deliveries": items[:safe_limit], "total": len(items)}
+
+
 def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
+    from urllib.parse import urlsplit
     import requests
     url = _validate_webhook_url(cfg_obj.get("url") or "")
+    target_host = urlsplit(url).netloc or ""
     fmt = str(cfg_obj.get("format") or "generic")
     if fmt not in WEBHOOK_FORMATS:
         fmt = "generic"
@@ -4969,12 +5140,18 @@ def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
         raise HTTPException(400, "Telegram 格式需填写 Chat ID")
     payload, headers = _format_webhook_payload(fmt, event, data, chat_id=chat_id, secret=str(cfg_obj.get("secret") or ""))
     raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    t0 = time.monotonic()
     try:
         resp = requests.post(url, data=raw_bytes, headers=headers, timeout=10, allow_redirects=False)
     except requests.RequestException as exc:
+        lat = int((time.monotonic() - t0) * 1000)
+        _record_webhook_delivery(event, fmt, target_host, 0, False, lat, type(exc).__name__)
         raise HTTPException(502, f"Webhook 推送失败: {type(exc).__name__}") from None
+    lat = int((time.monotonic() - t0) * 1000)
     if resp.status_code >= 400:
+        _record_webhook_delivery(event, fmt, target_host, resp.status_code, False, lat, f"HTTP {resp.status_code}")
         raise HTTPException(502, f"Webhook 目标返回 HTTP {resp.status_code}")
+    _record_webhook_delivery(event, fmt, target_host, resp.status_code, True, lat, "")
     return {"ok": True, "status_code": resp.status_code}
 
 
@@ -5056,7 +5233,7 @@ async def test_webhook_config(_=Depends(auth)):
 
 
 @app.get("/admin/diagnostics")
-def admin_diagnostics(_=Depends(auth_readonly)):
+def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
     """返回不含任何密钥/Cookie 的系统诊断快照，便于排障或提交反馈。"""
     import platform as _plat
     now = int(time.time())
@@ -5110,7 +5287,11 @@ def admin_diagnostics(_=Depends(auth_readonly)):
             task_counts["completed"] += 1
         elif st in ("failed", "error"):
             task_counts["failed"] += 1
-    return {
+    with _WEBHOOK_DELIVERIES_LOCK:
+        wh_fails = sum(1 for d in _WEBHOOK_DELIVERIES if not d.get("ok"))
+    c_avail = _canvas_available()
+    c_ext = _safe_canvas_url(getattr(CFG, "canvas_url", ""))
+    snap = {
         "version": _runtime_app_version(),
         "uptime_sec": max(0, now - int(_SERVER_STARTED_AT)),
         "python_version": sys.version.split()[0],
@@ -5128,6 +5309,8 @@ def admin_diagnostics(_=Depends(auth_readonly)):
             "thumb_items": thumb_items,
         },
         "cache": _chat_cache_info(),
+        "canvas": {"available": c_avail or bool(c_ext), "mode": "embedded" if c_avail else ("external" if c_ext else "unavailable")},
+        "webhook_recent_failures": wh_fails,
         "config": {
             "image_timeout": CFG.image_timeout,
             "video_timeout": CFG.video_timeout,
@@ -5139,6 +5322,13 @@ def admin_diagnostics(_=Depends(auth_readonly)):
             "keepalive_disabled_accounts": bool(getattr(CFG, "keepalive_disabled_accounts", False)),
         },
     }
+    if download:
+        return Response(
+            json.dumps(snap, ensure_ascii=False, indent=2),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="muse2api-diagnostics.json"'},
+        )
+    return snap
 
 
 @app.get("/admin/analytics")
@@ -5585,6 +5775,7 @@ def _disable_expired_accounts_sync() -> dict:
 def disable_expired_accounts(_=Depends(auth)):
     res = _disable_expired_accounts_sync()
     _record_audit("account_disable_expired", f"disabled={res['disabled']},skipped_busy={res['skipped_busy']}")
+    _publish_admin_event("account_updated", {"action": "disable_expired", "disabled": res["disabled"]})
     return {"ok": True, **res}
 
 
@@ -5653,6 +5844,7 @@ def clear_all_cooldowns(_=Depends(auth)):
 def clear_all_circuits(_=Depends(auth)):
     cleared = store.clear_all_circuit_breakers()
     _record_audit("circuit_cleared", f"批量解除 {cleared} 个账号熔断")
+    _publish_admin_event("account_updated", {"action": "clear_circuits", "cleared": cleared})
     return {"ok": True, "cleared": cleared}
 
 
@@ -5675,6 +5867,7 @@ def disable_error_accounts(_=Depends(auth)):
             store.update_account(a["id"], enabled=False)
             disabled += 1
     _record_audit("account_disable_error", f"已禁用 {disabled} 个异常账号")
+    _publish_admin_event("account_updated", {"action": "disable_error", "disabled": disabled})
     return {"ok": True, "disabled": disabled}
 
 
@@ -5692,6 +5885,7 @@ async def recover_error_accounts(_=Depends(auth)):
         else:
             still_failed += 1
     _record_audit("account_recover_errors", f"tested={len(targets)},recovered={recovered},failed={still_failed}")
+    _publish_admin_event("account_updated", {"action": "recover_errors", "recovered": recovered})
     return {"ok": True, "tested": len(targets), "recovered": recovered, "still_failed": still_failed, "results": results}
 
 
@@ -6138,6 +6332,49 @@ def list_apikeys(_=Depends(auth)):
         "api_keys": [_public_apikey(k) for k in store.list_api_keys()],
         "models": MODELS,
     }
+
+
+@app.get("/admin/apikeys/export")
+def export_apikeys_report(format: str = "csv", _=Depends(auth_readonly)):
+    now = int(time.time())
+    fmt = str(format or "csv").strip().lower()
+    rows = []
+    for k in store.list_api_keys():
+        rows.append({
+            "id": str(k.get("id") or ""),
+            "name": str(k.get("name") or ""),
+            "enabled": bool(k.get("enabled", True)),
+            "allowed_models": ",".join(k.get("allowed_models") or []),
+            "allowed_endpoints": ",".join(k.get("allowed_endpoints") or []),
+            "rpm_limit": int(k.get("rpm_limit") or 0),
+            "daily_count": int(k.get("daily_count") or 0),
+            "daily_limit": int(k.get("daily_limit") or 0),
+            "monthly_count": int(k.get("monthly_count") or 0),
+            "monthly_limit": int(k.get("monthly_limit") or 0),
+            "use_count": int(k.get("use_count") or 0),
+            "total_limit": int(k.get("total_limit") or 0),
+            "credits_used": int(k.get("credits_used") or 0),
+            "credit_limit": int(k.get("credit_limit") or 0),
+            "expires_at": int(k["expires_at"]) if k.get("expires_at") else "",
+            "last_used": int(k["last_used"]) if k.get("last_used") else "",
+            "note": str(k.get("note") or "")[:200],
+        })
+    if fmt == "json":
+        return {"api_keys": rows, "count": len(rows), "exported_at": now}
+    import csv
+    buf = io.StringIO()
+    cols = ["id", "name", "enabled", "allowed_models", "allowed_endpoints", "rpm_limit",
+            "daily_count", "daily_limit", "monthly_count", "monthly_limit", "use_count",
+            "total_limit", "credits_used", "credit_limit", "expires_at", "last_used", "note"]
+    writer = csv.DictWriter(buf, fieldnames=cols)
+    writer.writeheader()
+    for r in rows:
+        writer.writerow(r)
+    return PlainTextResponse(
+        "\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="muse2api-apikeys.csv"'},
+    )
 
 
 @app.post("/admin/apikeys")

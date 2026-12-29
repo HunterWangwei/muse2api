@@ -167,6 +167,25 @@ async function loadWebhook(){
     const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
+    loadWebhookDeliveries();
+  }catch(_){}
+}
+
+async function loadWebhookDeliveries(){
+  const body = $('whDeliveriesBody');
+  if (!body) return;
+  try{
+    const d = await api('/admin/webhook/deliveries?limit=20');
+    const rows = d.deliveries || [];
+    if (!rows.length){
+      body.innerHTML = '<tr><td colspan="6" class="empty">暂无投递记录</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(r =>
+      `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.event)}</td><td class="mono">${esc(r.target_host || '—')}</td>` +
+      `<td><span class="badge ${r.ok ? 'ok' : 'bad'} mono">${r.ok ? 'OK' : 'FAIL'} ${r.status_code || ''}</span></td>` +
+      `<td class="mono">${r.latency_ms || 0}ms</td><td class="mono">${esc(r.error || '—')}</td></tr>`
+    ).join('');
   }catch(_){}
 }
 
@@ -199,8 +218,10 @@ async function testWebhook(){
   try{
     const r = await api('/admin/webhook/test', {method: 'POST'});
     toast(`✓ 测试通知发送成功 (HTTP ${r.status_code || 200})`, 'ok');
+    loadWebhookDeliveries();
   }catch(e){
     toast('测试通知失败：' + e.message, 'bad');
+    loadWebhookDeliveries();
   }finally{
     if (btn) btn.disabled = false;
   }
@@ -290,6 +311,23 @@ async function copyDiagnostics(){
   }finally{
     if (btn) btn.disabled = false;
   }
+}
+
+async function downloadDiagnostics(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/diagnostics?download=1', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-diagnostics-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('诊断快照已下载', 'ok');
+  }catch(e){ toast('下载失败：' + e.message, 'bad'); }
 }
 
 async function runStorageCleanup(){
@@ -639,19 +677,61 @@ async function loadRequests(){
     const rows = d.requests || [];
     if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
     if (!rows.length){
-      body.innerHTML = '<tr><td colspan="7" class="empty">暂无请求记录</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="empty">暂无请求记录</td></tr>';
       return;
     }
     body.innerHTML = rows.map(r => {
       const cls = r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : 'ok';
       return `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.method)}</td><td class="mono">${esc(r.path)}</td>` +
         `<td><span class="badge ${cls} mono">${r.status}</span></td><td class="mono">${r.latency_ms}ms</td>` +
-        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td></tr>`;
+        `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td>` +
+        `<td class="mono" style="font-size:11px;color:var(--muted)">${esc(r.request_id || '—')}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){ body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+let _adminEventAbort = null;
+let _adminEventRetryMs = 5000;
+function startAdminEventStream(){
+  if (!KEY || authOK === false) return;
+  if (_adminEventAbort) return;
+  const ctrl = new AbortController();
+  _adminEventAbort = ctrl;
+  const liveEl = $('live');
+  fetch('/admin/events', {headers: {Authorization: 'Bearer ' + KEY}, signal: ctrl.signal})
+    .then(async res => {
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      _adminEventRetryMs = 5000;
+      if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, {stream: true});
+        const frames = buf.split('\n\n');
+        buf = frames.pop() || '';
+        for (const frame of frames) {
+          const evMatch = frame.match(/^event:\s*(\S+)/m);
+          const evType = evMatch ? evMatch[1] : '';
+          if (evType === 'task_updated' && typeof loadTasks === 'function' && $('tab-tasks')?.classList.contains('active')) loadTasks();
+          else if (evType === 'account_updated' && typeof loadPool === 'function') loadPool();
+          else if (evType === 'audit' && typeof loadAuditLog === 'function' && $('tab-settings')?.classList.contains('active')) loadAuditLog();
+        }
+      }
+      throw new Error('SSE closed');
+    })
+    .catch(() => {
+      if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
+      const wait = _adminEventRetryMs;
+      _adminEventRetryMs = Math.min(30000, _adminEventRetryMs * 1.5);
+      _adminEventAbort = null;
+      if (!document.hidden && authOK !== false) setTimeout(startAdminEventStream, wait);
+    });
+}
+
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
 
 refreshAll();
 setInterval(() => {

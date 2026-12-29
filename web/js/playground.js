@@ -49,11 +49,46 @@ function renderTemplatesTable(){
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const act = t.builtin
-      ? '<span class="badge mute">内置</span>'
-      : `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
+      ? `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> <span class="badge mute">内置</span>`
+      : `<button type="button" class="ghost mini" onclick="useTemplateInPlay('${esc(t.id)}')">试用</button> ` +
+        `<button type="button" class="ghost mini" onclick="editTemplateItem('${esc(t.id)}')">编辑</button> ` +
+        `<button type="button" class="danger mini" onclick="deleteTemplateItem('${esc(t.id)}')">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
+}
+
+function useTemplateInPlay(tid){
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  if (tpl.kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = tpl.prompt || '';
+  } else if (tpl.kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = tpl.prompt || '';
+    if ($('imgModel') && tpl.model) $('imgModel').value = tpl.model;
+    if ($('imgSize') && tpl.size) $('imgSize').value = tpl.size;
+  } else if (tpl.kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = tpl.prompt || '';
+    if ($('vidModel') && tpl.model) $('vidModel').value = tpl.model;
+    if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
+    if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
+  }
+  goTab('play');
+  toast(`已载入模板：${tpl.name}`, 'ok');
+}
+
+async function editTemplateItem(tid){
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  const newName = (prompt('修改模板名称：', tpl.name || '') || '').trim();
+  if (!newName) return;
+  const newPrompt = (prompt('修改提示词内容：', tpl.prompt || '') || '').trim();
+  if (!newPrompt) return;
+  try{
+    await api('/admin/templates/' + encodeURIComponent(tid), {method: 'PATCH', body: JSON.stringify({name: newName, prompt: newPrompt})});
+    toast('✓ 模板已更新', 'ok');
+    loadTemplates();
+  }catch(e){ toast('更新失败：' + e.message, 'bad'); }
 }
 
 async function createTemplatePrompt(){

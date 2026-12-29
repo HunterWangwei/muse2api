@@ -434,6 +434,23 @@ $('apiKeyBody')?.addEventListener('change', (e) => {
   toggleApiKey(kid, cb.checked);
 });
 
+async function exportApiKeysCsv(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/apikeys/export?format=csv', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-apikeys-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('子密钥报表 CSV 已导出（不含明文密钥）', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
+
 function openBatchApiKeyDialog(){
   const dlg = $('batchApiKeyDialog');
   if (!dlg) return;

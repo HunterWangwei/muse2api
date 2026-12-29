@@ -1,15 +1,15 @@
 {
-  "version": "1.10.0",
+  "version": "1.11.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.10.0 版本：修复门户脚本 ID、只读观察者 4 处权限误拦截、主密钥轮换画布同步与 2.0 模型默认排序等 7 项问题，并新增媒体库一键推入画布素材库、调用方隔离的任务列表接口、批量生成子密钥、异常账号一键恢复探测、SSE 实时事件流、模板管理面板与门户 v2。",
-    "无限画布联动升级：媒体库支持单条与批量「发到画布」（直写 infinite-canvas-v1 IndexedDB 素材库）；/v1/models 透出 recommended_script；内置画布默认优先选中 muse-image-2.0 与 muse-video-2.0；主密钥自定义/轮换自动同步画布桥接；/portal 修复 openai-chat 缺陷并支持一键以此密钥打开内置画布与展示积分单价。",
-    "API 与运维增强：新增 GET /v1/videos 与 GET /v1/images/tasks 调用方隔离任务列表接口；/v1/responses 补齐可选 LRU 缓存（X-Muse2api-Cache: HIT/MISS）与联邦节点溢出转发；新增 POST /admin/apikeys/batch 批量生成子密钥与弹窗；新增 POST /admin/accounts/recover-errors 一键恢复异常账号；新增 GET /admin/events SSE 实时事件总线；设置页新增提示词模板库管理面板。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.11.0 关键修复与运维增强版本：修复内置无限画布 iframe 被 X-Frame-Options: DENY 拦截的严重问题（画布 SPA 路由改为 SAMEORIGIN + frame-ancestors 'self'），补齐 X-Request-Id 全链路追踪、真实客户端 IP 解析与 Anthropic /v1/messages 缓存/联邦溢出。",
+    "实时与可观测升级：管理台正式接入 GET /admin/events 实时 SSE（状态徽章自动切换「实时连接」并推送任务/账号/审计变更）；新增 Webhook 投递历史环形记录（GET /admin/webhook/deliveries，脱敏目标域名与耗时）；诊断快照支持 ?download=1 下载且包含画布状态与近期 Webhook 失败计数；普通媒体响应新增 7 天浏览器强缓存。",
+    "成本预检与管理效率：新增免配额预检接口 POST /v1/estimate（返回积分费用、余额可用性、可用账号数与预估超时）；新增脱敏子密钥报表导出 GET /admin/apikeys/export?format=csv|json；提示词模板管理表支持「试用」直达测试页与「编辑」弹窗更新。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.10.0 release: fixes 7 audit issues (portal scriptId bug, 4 viewer-key GET permissions, master-key rotation canvas sync, 2.0 default model ordering) and adds Media-to-Canvas Asset Sync, caller-scoped task list endpoints, batch sub-key generation, error account recovery, live SSE event bus, template manager UI, and Portal v2.",
-    "Infinite Canvas synergy: Media Library can push single or selected files straight into infinite-canvas-v1 IndexedDB asset store; /v1/models exposes recommended_script; built-in Canvas defaults to muse-image-2.0 and muse-video-2.0; rotating/setting master key syncs the canvas bridge; /portal fixes the openai-chat bug, displays credit costs, and adds one-click Open Canvas with this key.",
-    "API & ops upgrades: adds caller-scoped GET /v1/videos and GET /v1/images/tasks; adds opt-in LRU cache and peer overflow to POST /v1/responses; adds POST /admin/apikeys/batch plus modal UI; adds POST /admin/accounts/recover-errors; adds GET /admin/events SSE stream; adds Prompt Templates Manager panel in Settings. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.11.0 critical fix & ops release: fixes built-in Infinite Canvas iframe being blocked by X-Frame-Options: DENY (Canvas SPA paths now return SAMEORIGIN + frame-ancestors 'self'), adds X-Request-Id tracing with trusted-proxy client IP in Request Inspector, and brings opt-in LRU cache + peer overflow to POST /v1/messages.",
+    "Realtime & observability: connects the admin console live to GET /admin/events SSE (Live SSE indicator + instant task/account/audit refreshes); adds redacted Webhook delivery history (GET /admin/webhook/deliveries); adds GET /admin/diagnostics?download=1 including canvas mode and recent webhook failures; adds 7-day Cache-Control on normal /v1/media/{name} files.",
+    "Preflight & ops UX: adds quota-free POST /v1/estimate dry-run cost/capacity check; adds redacted GET /admin/apikeys/export?format=csv|json report export; adds Try and Edit actions to the Prompt Templates Manager table. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }
