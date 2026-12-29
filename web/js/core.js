@@ -335,6 +335,8 @@ async function setCustomMasterKey(){
 let _apiKeys = [];
 let _apiKeyModels = [];
 
+let _selectedApiKeys = new Set();
+
 async function loadApiKeys(){
   const body = $('apiKeyBody');
   if (!body) return;
@@ -342,20 +344,64 @@ async function loadApiKeys(){
     const d = await api('/admin/apikeys');
     _apiKeys = d.api_keys || [];
     _apiKeyModels = d.models || [];
+    const aliveIds = new Set(_apiKeys.map(k => String(k.id)));
+    for (const sid of Array.from(_selectedApiKeys)) {
+      if (!aliveIds.has(sid)) _selectedApiKeys.delete(sid);
+    }
     if ($('apiKeyCount')) $('apiKeyCount').textContent = _apiKeys.length;
     renderApiKeys();
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
     if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
-    body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
+}
+
+function updateApiKeyBatchBar(){
+  const bar = $('akBatchBar');
+  const cntEl = $('akSelectedCount');
+  const allCb = $('akSelectAll');
+  const cnt = _selectedApiKeys.size;
+  if (cntEl) cntEl.textContent = cnt;
+  if (bar) bar.style.display = cnt > 0 ? 'flex' : 'none';
+  if (allCb) {
+    allCb.checked = _apiKeys.length > 0 && _apiKeys.every(k => _selectedApiKeys.has(String(k.id)));
+  }
+}
+
+function toggleSelectAllApiKeys(checked){
+  if (checked) {
+    _apiKeys.forEach(k => _selectedApiKeys.add(String(k.id)));
+  } else {
+    _selectedApiKeys.clear();
+  }
+  document.querySelectorAll('#apiKeyBody input[data-ak-sel]').forEach(cb => { cb.checked = !!checked; });
+  updateApiKeyBatchBar();
+}
+
+async function batchApiKeyAction(action){
+  const ids = Array.from(_selectedApiKeys);
+  if (!ids.length) return toast('请先勾选至少一个子密钥', 'warn');
+  const labels = {enable:'批量启用', disable:'批量禁用', reset_daily:'重置今日配额', delete:'批量删除'};
+  const lbl = labels[action] || action;
+  if (!confirm(`确定对已选的 ${ids.length} 个子密钥执行「${lbl}」？`)) return;
+  try{
+    const r = await api('/admin/apikeys/batch-action', {
+      method: 'POST',
+      body: JSON.stringify({ids, action}),
+    });
+    toast(`✓ ${lbl}完成（影响 ${r.affected || 0} 个）`, 'ok');
+    if (action === 'delete') _selectedApiKeys.clear();
+    loadApiKeys();
+  }catch(e){ toast(`${lbl}失败：` + e.message, 'bad'); }
 }
 
 function renderApiKeys(){
   const body = $('apiKeyBody');
   if (!body) return;
   if (!_apiKeys.length){
-    body.innerHTML = '<tr><td colspan="7" class="empty">还没有子 API Key。点击右上角「+ 新建 API Key」创建并分配模型/账号权限。</td></tr>';
+    body.innerHTML = '<tr><td colspan="8" class="empty">还没有子 API Key。点击右上角「+ 新建 API Key」创建并分配模型/账号权限。</td></tr>';
+    updateApiKeyBatchBar();
     return;
   }
   const accList = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
@@ -392,7 +438,9 @@ function renderApiKeys(){
     const limitsHtml = limits.length
       ? `<div style="font-size:11px;margin-top:2px;color:${k.expired ? 'var(--bad)' : 'var(--muted)'}">${esc(limits.join(' · '))}</div>`
       : '';
+    const isChecked = _selectedApiKeys.has(String(k.id));
     return `<tr>
+      <td><input type="checkbox" data-ak-sel="${safeId}" ${isChecked ? 'checked' : ''} aria-label="选择 ${esc(k.name)}"></td>
       <td><b>${esc(k.name)}</b>${k.note ? `<div style="font-size:11px;color:var(--muted)">${esc(k.note)}</div>` : ''}${limitsHtml}</td>
       <td class="mono">${esc(k.masked_key || '')} <button type="button" class="ghost mini" data-ak-act="copy" data-ak-id="${safeId}">复制</button> <button type="button" class="ghost mini" data-ak-act="copycfg" data-ak-id="${safeId}">配置</button></td>
       <td>${modelsTxt}</td>
@@ -409,6 +457,7 @@ function renderApiKeys(){
       </td>
     </tr>`;
   }).join('');
+  updateApiKeyBatchBar();
 }
 
 $('apiKeyBody')?.addEventListener('click', (e) => {
@@ -438,6 +487,14 @@ $('apiKeyBody')?.addEventListener('click', (e) => {
 });
 
 $('apiKeyBody')?.addEventListener('change', (e) => {
+  const sel = e.target.closest('input[data-ak-sel]');
+  if (sel) {
+    const kid = decodeURIComponent(sel.dataset.akSel || '');
+    if (sel.checked) _selectedApiKeys.add(kid);
+    else _selectedApiKeys.delete(kid);
+    updateApiKeyBatchBar();
+    return;
+  }
   const cb = e.target.closest('input[data-ak-toggle]');
   if (!cb) return;
   const kid = decodeURIComponent(cb.dataset.akToggle || '');

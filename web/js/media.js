@@ -380,7 +380,7 @@ function renderMedia(){
       <div class="meta">
         <div class="nm" title="${esc(m.prompt || m.name)}">${m.favorite ? '★ ' : ''}${esc(m.name)}</div>
         ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
-        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
+        <div style="margin-top:3px">${m.storage === 's3' ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">S3</span>` : ''}${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${m.storage === 's3' ? '云端外链' : fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
           <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">

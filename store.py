@@ -1863,6 +1863,25 @@ class Store:
                 _write(self._media_meta_file, self.media_meta)
         return updated
 
+    def all_media_meta(self) -> dict[str, dict]:
+        with _LOCK:
+            return {k: dict(v) for k, v in self.media_meta.items() if isinstance(v, dict)}
+
+    def prune_orphan_media_meta(self, existing_names: set[str], *, dry_run: bool = False) -> int:
+        with _LOCK:
+            stale = []
+            for k, v in self.media_meta.items():
+                if k in existing_names:
+                    continue
+                if isinstance(v, dict) and str(v.get("external_url") or "").strip():
+                    continue
+                stale.append(k)
+            if not dry_run and stale:
+                for k in stale:
+                    self.media_meta.pop(k, None)
+                _write(self._media_meta_file, self.media_meta)
+            return len(stale)
+
     def remove_media_meta(self, name: str) -> None:
         with _LOCK:
             if name in self.media_meta:
@@ -1906,7 +1925,7 @@ class Store:
             raise ValueError("mode 仅支持 merge 或 replace")
         if mode == "replace" and bundle.get("include_secrets") is False:
             raise ValueError("脱敏备份不含 Cookie 与密钥，禁止使用覆盖模式 (replace)，请改用合并模式 (merge) 或导出含凭据的完整备份")
-        counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0}
+        counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0, "templates": 0, "s3": 0, "nodes": 0}
         with _LOCK:
             if isinstance(bundle.get("accounts"), list):
                 incoming_accs = [a for a in bundle["accounts"] if isinstance(a, dict) and a.get("id")]

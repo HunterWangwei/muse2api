@@ -178,9 +178,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.13.0")
+            return str(json.load(handle).get("version") or "1.14.0")
     except Exception:
-        return "1.13.0"
+        return "1.14.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -1014,13 +1014,13 @@ def _chat_cache_info() -> dict:
         }
 
 
-def _charge_credits(principal, kind: str) -> None:
+def _charge_credits(principal, kind: str, count: int = 1) -> None:
     if not isinstance(principal, dict) or principal.get("is_master"):
         return
     kid = principal.get("id")
     if not kid or not hasattr(store, "consume_api_key_credits"):
         return
-    cost = _credit_weights().get(kind, 1)
+    cost = _credit_weights().get(kind, 1) * max(1, int(count or 1))
     ok, msg = store.consume_api_key_credits(kid, cost)
     if not ok:
         raise HTTPException(429, msg)
@@ -2958,11 +2958,22 @@ def healthz(detail: bool = False):
 
 
 @app.get("/readyz")
-def readyz():
+def readyz(detail: int = 0):
     accs = [a for a in store.list_accounts() if a.get("enabled", True)]
-    return {"status": "ready" if accs else "no_account",
-            "accounts": len(accs),
-            "browser_running": bool(engine.proc and engine.proc.poll() is None)}
+    out = {"status": "ready" if accs else "no_account",
+           "accounts": len(accs),
+           "browser_running": bool(engine.proc and engine.proc.poll() is None)}
+    if detail:
+        st = store.stats()
+        out.update({
+            "healthy": int(st.get("healthy") or 0),
+            "cooling": sum(1 for a in accs if (a.get("video_cooldown_left") or 0) > 0),
+            "circuit_open": sum(1 for a in accs if (a.get("circuit_open_left") or 0) > 0),
+            "active_tasks": int(store.active_task_count()) if hasattr(store, "active_task_count") else 0,
+            "version": _runtime_app_version(),
+            "uptime_sec": max(0, int(time.time() - _SERVER_STARTED_AT)),
+        })
+    return out
 
 
 @app.get("/v1/models")
@@ -3630,12 +3641,37 @@ def get_image_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
     return out
 
 
+@app.post("/v1/images/tasks/{task_id}/cancel")
+def cancel_image_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
+    task = store.get_task(task_id)
+    if not task or task.get("kind") != "image":
+        raise HTTPException(404, "image task 不存在")
+    _check_task_key_access(principal, task)
+    updated = _cancel_task(task_id)
+    return {"ok": True, "id": task_id, "status": updated.get("status", "cancelled")}
+
+
+@app.delete("/v1/images/tasks/{task_id}")
+def delete_image_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
+    task = store.get_task(task_id)
+    if not task or task.get("kind") != "image":
+        raise HTTPException(404, "image task 不存在")
+    _check_task_key_access(principal, task)
+    try:
+        deleted = store.delete_task(task_id)
+    except ActiveTaskError:
+        raise HTTPException(409, "排队或处理中的任务不能删除，请先取消") from None
+    if not deleted:
+        raise HTTPException(404, "image task 不存在")
+    return {"id": task_id, "object": "image.task.deleted", "deleted": True}
+
+
 @app.post("/v1/images/generations")
 async def images_generations(req: ImageRequest, principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "image")
     resolved_model = resolve_model(req.model, default="muse-image")
     _enforce_model_access(principal, req.model, resolved_model)
-    _charge_credits(principal, "image")
+    _charge_credits(principal, "image", count=(1 if req.async_ else max(1, min(int(req.n or 1), 4))))
     allowed_ids = _principal_allowed_accounts(principal)
     if req.enhance_prompt:
         req.prompt = await asyncio.to_thread(_enhance_prompt_sync, req.prompt, "image", allowed_ids)
@@ -3825,7 +3861,7 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "image")
     resolved_model = resolve_model(req_obj.model, default="muse-image")
     _enforce_model_access(principal, req_obj.model, resolved_model)
-    _charge_credits(principal, "image")
+    _charge_credits(principal, "image", count=max(1, min(int(req_obj.n or 1), 4)))
     allowed_ids = _principal_allowed_accounts(principal)
     if req_obj.enhance_prompt:
         req_obj.prompt = await asyncio.to_thread(_enhance_prompt_sync, req_obj.prompt, "image", allowed_ids)
@@ -4151,6 +4187,21 @@ def cancel_video_task(task_id: str, principal: dict = Depends(api_auth_readonly)
     _check_task_key_access(principal, t)
     updated = _cancel_task(task_id)
     return {"ok": True, "id": task_id, "status": updated.get("status", "cancelled")}
+
+
+@app.delete("/v1/videos/{task_id}")
+def delete_video_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
+    t = store.get_task(task_id)
+    if not t or (t.get("kind") and t.get("kind") != "video"):
+        raise HTTPException(404, "task 不存在")
+    _check_task_key_access(principal, t)
+    try:
+        deleted = store.delete_task(task_id)
+    except ActiveTaskError:
+        raise HTTPException(409, "排队或处理中的任务不能删除，请先取消") from None
+    if not deleted:
+        raise HTTPException(404, "task 不存在")
+    return {"id": task_id, "object": "video.deleted", "deleted": True}
 
 
 @app.get("/v1/videos")
@@ -5507,6 +5558,40 @@ def export_analytics(days: int = 7, format: str = "csv", _=Depends(auth_readonly
     )
 
 
+@app.get("/admin/summary")
+def admin_summary(_=Depends(auth_readonly)):
+    now_s = int(time.time())
+    accs = store.list_accounts() if hasattr(store, "list_accounts") else []
+    st = store.stats() if hasattr(store, "stats") else {}
+    cooling = sum(1 for a in accs if a.get("enabled", True) and (a.get("video_cooldown_left") or 0) > 0)
+    circuit_open = sum(1 for a in accs if a.get("enabled", True) and (a.get("circuit_open_left") or 0) > 0)
+    keys = store.list_api_keys() if hasattr(store, "list_api_keys") else []
+    keys_enabled = sum(1 for k in keys if k.get("enabled", True))
+    keys_expired = sum(1 for k in keys if k.get("expires_at") and int(k["expires_at"]) <= now_s)
+    nodes = store.list_nodes() if hasattr(store, "list_nodes") else []
+    nodes_online = sum(1 for n in nodes if isinstance(n.get("status"), dict) and n["status"].get("ok"))
+    an = store.get_analytics(days=1) if hasattr(store, "get_analytics") else {}
+    c_info = _chat_cache_info()
+    total_c = int(c_info.get("hits") or 0) + int(c_info.get("misses") or 0)
+    hit_rate = round(float(c_info.get("hits") or 0) / total_c, 4) if total_c > 0 else 0.0
+    sc = admin_self_check(_="viewer")
+    return {
+        "version": _runtime_app_version(),
+        "uptime_sec": max(0, now_s - int(_SERVER_STARTED_AT)),
+        "browser_running": bool(engine.proc and engine.proc.poll() is None),
+        "accounts": {**st, "cooling": cooling, "circuit_open": circuit_open},
+        "tasks": {
+            "active": int(store.active_task_count()) if hasattr(store, "active_task_count") else 0,
+            "total": int(store.task_count()) if hasattr(store, "task_count") else 0,
+        },
+        "api_keys": {"total": len(keys), "enabled": keys_enabled, "expired": keys_expired},
+        "federation": {"total": len(nodes), "online": nodes_online},
+        "analytics_24h": (an.get("totals") if isinstance(an, dict) else {}) or {},
+        "cache": {**c_info, "hit_rate": hit_rate},
+        "self_check": {"ok": bool(sc.get("ok")), "score": int(sc.get("score") or 0)},
+    }
+
+
 @app.get("/admin/self-check")
 def admin_self_check(_=Depends(auth_readonly)):
     checks = []
@@ -6071,6 +6156,34 @@ def disable_expired_accounts(_=Depends(auth)):
     _record_audit("account_disable_expired", f"disabled={res['disabled']},skipped_busy={res['skipped_busy']}")
     _publish_admin_event("account_updated", {"action": "disable_expired", "disabled": res["disabled"]})
     return {"ok": True, **res}
+
+
+@app.post("/admin/accounts/delete-disabled")
+def delete_disabled_accounts(payload: Any = Body(default=None), _=Depends(auth)):
+    body = payload if isinstance(payload, dict) else {}
+    only_expired = bool(body.get("only_expired", False))
+    raw_ids = body.get("account_ids")
+    allowed_set = None
+    if isinstance(raw_ids, list) and raw_ids:
+        allowed_set = {str(x).strip() for x in raw_ids if str(x).strip()}
+    now_s = int(time.time())
+    deleted_ids: list[str] = []
+    for a in list(store.list_accounts()):
+        aid = str(a.get("id") or "")
+        if not aid or a.get("enabled", True):
+            continue
+        if allowed_set is not None and aid not in allowed_set:
+            continue
+        if only_expired:
+            exp_at = a.get("expires_at")
+            if not exp_at or int(exp_at) > now_s:
+                continue
+        if store.delete_account(aid):
+            deleted_ids.append(aid)
+    if deleted_ids:
+        _record_audit("accounts_deleted_batch", f"deleted={len(deleted_ids)}, only_expired={only_expired}")
+        _publish_admin_event("account_updated", {"action": "delete_disabled", "deleted": len(deleted_ids)})
+    return {"ok": True, "deleted": len(deleted_ids), "ids": deleted_ids}
 
 
 @app.post("/admin/accounts/groups-batch")
@@ -7515,13 +7628,16 @@ def admin_media(_=Depends(auth_readonly)):
                 "elapsed": t.get("total_elapsed") or t.get("generation_elapsed") or None,
             }
     fav_names = store.favorite_media_names()
+    seen_names: set[str] = set()
     for path, info in entries:
         if not stat.S_ISREG(info.st_mode):
             continue
         name = os.path.basename(path)
+        seen_names.add(name)
         is_video = os.path.splitext(name)[1].lower() in VIDEO_FORMATS
         item = {"name": name, "url": media_url(name), "bytes": info.st_size,
                 "mtime": int(info.st_mtime), "kind": "video" if is_video else "image",
+                "storage": "local",
                 "favorite": name in fav_names, "tags": [], "external_url": ""}
         stored_meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
         if stored_meta:
@@ -7539,6 +7655,29 @@ def admin_media(_=Depends(auth_readonly)):
             from urllib.parse import quote
             item["thumbnail_url"] = f"/v1/media/{quote(name, safe='')}/thumbnail?v={source_version(info)}"
         items.append(item)
+    if hasattr(store, "all_media_meta"):
+        for name, stored_meta in store.all_media_meta().items():
+            if name in seen_names or not isinstance(stored_meta, dict):
+                continue
+            ext_u = str(stored_meta.get("external_url") or "").strip()
+            if not ext_u.lower().startswith(("http://", "https://")):
+                continue
+            is_video = os.path.splitext(name)[1].lower() in VIDEO_FORMATS
+            s3_item = {
+                "name": name,
+                "url": ext_u,
+                "external_url": ext_u,
+                "bytes": 0,
+                "mtime": int(stored_meta.get("updated_at") or 0),
+                "kind": "video" if is_video else "image",
+                "storage": "s3",
+                "favorite": name in fav_names,
+                "tags": list(stored_meta["tags"]) if isinstance(stored_meta.get("tags"), list) else [],
+            }
+            for mk in ("task_id", "prompt", "model", "account", "elapsed"):
+                if stored_meta.get(mk):
+                    s3_item[mk] = stored_meta[mk]
+            items.append(s3_item)
     items.sort(key=lambda x: (-x["mtime"], x["name"]))
     return {"media": items, "count": len(items), "favorites": sum(1 for x in items if x.get("favorite"))}
 
@@ -7677,6 +7816,10 @@ def delete_media(payload: Any = Body(default=None), _=Depends(auth)):
                 removed += 1
             except OSError as e:
                 errors.append(f"{name}: {str(e)}")
+        elif hasattr(store, "get_media_meta") and store.get_media_meta(name):
+            _clear_media_thumbnail(name)
+            store.remove_media_meta(name)
+            removed += 1
     return {"removed": removed, "errors": errors}
 
 
@@ -7684,6 +7827,10 @@ def delete_media(payload: Any = Body(default=None), _=Depends(auth)):
 def delete_single_media(name: str, _=Depends(auth)):
     p = _safe_media_path(name)
     if not os.path.isfile(p):
+        if hasattr(store, "get_media_meta") and store.get_media_meta(name):
+            _clear_media_thumbnail(name)
+            store.remove_media_meta(name)
+            return {"status": "ok", "deleted": name, "storage": "s3"}
         raise HTTPException(404, "文件不存在")
     try:
         os.remove(p)
@@ -7931,6 +8078,15 @@ _MCP_TOOLS = [
             "required": ["task_id"],
         },
     },
+    {
+        "name": "muse_cancel_task",
+        "description": "Cancel an active image or video generation task owned by the caller.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+        },
+    },
 ]
 
 
@@ -8035,6 +8191,15 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                     at_sec=args.get("at_sec"),
                     principal=principal,
                 )
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_cancel_task":
+                tid = str(args.get("task_id") or "").strip()
+                t = store.get_task(tid)
+                if not t:
+                    raise HTTPException(404, "task 不存在")
+                _check_task_key_access(principal, t)
+                updated = _cancel_task(tid)
+                res = {"ok": True, "id": tid, "status": updated.get("status", "cancelled")}
                 txt = json.dumps(res, ensure_ascii=False)
             else:
                 return _err(-32601, f"Unknown tool: {name}")
@@ -8583,10 +8748,17 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
                     candidates["thumbs"].append((path, info))
 
         if preview:
-            return {**{f"eligible_{key}": len(paths) for key, paths in candidates.items()},
-                    "protected_favorites": protected_favorites,
-                    "media_retention_days": retention, "download_temp_ttl": ttl,
-                    "include_media": include_media, "failures": failures}
+            out = {**{f"eligible_{key}": len(paths) for key, paths in candidates.items()},
+                   "protected_favorites": protected_favorites,
+                   "media_retention_days": retention, "download_temp_ttl": ttl,
+                   "include_media": include_media, "failures": failures}
+            if not media_failures and hasattr(store, "prune_orphan_media_meta"):
+                preview_remaining = ({os.path.basename(p) for p, _ in media_files}
+                                     - {os.path.basename(p) for p, _ in candidates["media"]})
+                preview_orphan_meta = int(store.prune_orphan_media_meta(preview_remaining, dry_run=True) or 0)
+                if preview_orphan_meta > 0:
+                    out["orphan_meta"] = preview_orphan_meta
+            return out
 
         removed = {key: 0 for key in candidates}
         for key, paths in candidates.items():
@@ -8617,11 +8789,19 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
                     continue
                 except OSError:
                     failures += 1
-        if any(removed.values()) or failures:
-            log.info("【存储回收】临时下载 %d 项，超期媒体 %d 项，孤立缩略图 %d 项，失败 %d 项",
-                     removed["temp"], removed["media"], removed["thumbs"], failures)
-        return {**{f"removed_{key}": count for key, count in removed.items()},
-                "protected_favorites": protected_favorites, "failures": failures}
+        orphan_meta = 0
+        if not media_failures and hasattr(store, "prune_orphan_media_meta"):
+            removed_media_names = {os.path.basename(p) for p, _ in candidates["media"] if not os.path.exists(p)}
+            remaining_names = {os.path.basename(p) for p, _ in media_files} - removed_media_names
+            orphan_meta = int(store.prune_orphan_media_meta(remaining_names, dry_run=False) or 0)
+        if any(removed.values()) or orphan_meta or failures:
+            log.info("【存储回收】临时下载 %d 项，超期媒体 %d 项，孤立缩略图 %d 项，孤立元数据 %d 项，失败 %d 项",
+                     removed["temp"], removed["media"], removed["thumbs"], orphan_meta, failures)
+        out = {**{f"removed_{key}": count for key, count in removed.items()},
+               "protected_favorites": protected_favorites, "failures": failures}
+        if orphan_meta > 0:
+            out["orphan_meta"] = orphan_meta
+        return out
 
 
 _EXPIRY_ALERTED: dict[str, str] = {}

@@ -105,11 +105,19 @@
           </div>
         </div>
         <div class="hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
+        <div id="akBatchBar" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)">
+          <span style="font-size:12px;color:var(--muted)">已选 <b id="akSelectedCount">0</b> 个子密钥：</span>
+          <button type="button" class="ghost mini" onclick="batchApiKeyAction('enable')">批量启用</button>
+          <button type="button" class="ghost mini" onclick="batchApiKeyAction('disable')">批量禁用</button>
+          <button type="button" class="ghost mini" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
+          <button type="button" class="danger mini" onclick="batchApiKeyAction('delete')">批量删除</button>
+        </div>
         <div class="tblwrap"><table>
           <thead><tr>
+            <th style="width:28px"><input type="checkbox" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
             <th>名称</th><th>密钥</th><th>允许模型</th><th>绑定账号</th><th>调用次数</th><th>启用</th><th>操作</th>
           </tr></thead>
-          <tbody id="apiKeyBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+          <tbody id="apiKeyBody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
         </table></div>
       </div>
 

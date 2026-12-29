@@ -425,6 +425,17 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function deleteDisabledAccounts(){
+  const disCnt = accounts.filter(a => !a.enabled).length;
+  if (!disCnt) return toast('当前没有已禁用账号', 'warn');
+  if (!confirm(LANG === 'en' ? `Permanently delete all ${disCnt} disabled account(s)?` : `确定永久删除当前 ${disCnt} 个已禁用账号？（此操作不可撤销）`)) return;
+  try{
+    const r = await api('/admin/accounts/delete-disabled', {method:'POST', body: JSON.stringify({})});
+    toast(LANG === 'en' ? `Deleted ${r.deleted || 0} disabled account(s)` : `已清理 ${r.deleted || 0} 个已禁用账号`, 'ok');
+    loadPool();
+  }catch(e){ toast('清理失败：' + e.message, 'bad'); }
+}
+
 async function disableExpiredAccounts(){
   const nowSec = Math.floor(Date.now() / 1000);
   const expCnt = accounts.filter(a => a.enabled && a.expires_at && a.expires_at <= nowSec).length;
