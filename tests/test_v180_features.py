@@ -401,7 +401,7 @@ def test_feature8_healthz_detail_and_ui():
     basic = app.healthz(detail=False)
     assert set(basic.keys()) == {"status", "time"}
     detail = app.healthz(detail=True)
-    assert detail["version"] == "1.8.0"
+    assert detail["version"] == app._runtime_app_version()
     for k in ("uptime_sec", "accounts_healthy", "active_tasks", "cache_entries"):
         assert k in detail
 

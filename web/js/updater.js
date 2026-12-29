@@ -651,7 +651,7 @@ async function loadRequests(){
   }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

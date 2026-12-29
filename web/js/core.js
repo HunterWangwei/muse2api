@@ -195,6 +195,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     b.classList.add('active');
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
+    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') loadCanvasInfo(true);
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
     if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
@@ -808,6 +809,8 @@ const _CMD_ITEMS = [
   {label: '跳转到：获取 Cookie', key: 'cookie', run: () => goTab('cookie')},
   {label: '跳转到：任务记录', key: 'tasks', run: () => goTab('tasks')},
   {label: '跳转到：媒体库', key: 'media', run: () => goTab('media')},
+  {label: '跳转到：无限画布（内置创作工作台）', key: 'canvas infinite', run: () => goTab('canvas')},
+  {label: '打开：无限画布全屏 (/canvas)', key: 'canvas fullscreen', run: () => typeof openCanvasFullscreen === 'function' ? openCanvasFullscreen() : window.open('/canvas', '_blank', 'noopener')},
   {label: '跳转到：接口测试', key: 'play', run: () => goTab('play')},
   {label: '跳转到：接入文档', key: 'docs', run: () => goTab('docs')},
   {label: '跳转到：系统设置', key: 'settings', run: () => goTab('settings')},

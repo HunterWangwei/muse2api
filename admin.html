@@ -668,6 +668,7 @@
         <option value="en">English</option>
       </select>
       <a href="/portal" target="_blank" rel="noopener noreferrer" class="pill" style="text-decoration:none;color:var(--text)" title="子密钥自助查询门户">门户</a>
+      <button type="button" class="pill" id="topCanvasBtn" onclick="goTab('canvas')" style="cursor:pointer;color:var(--text);border-color:var(--accent)" title="打开内置无限画布">🎨 无限画布</button>
       <button type="button" class="ghost mini" id="cmdPaletteBtn" onclick="openCmdPalette()" title="快捷键 Ctrl+K">⌘K</button>
       <button type="button" class="ghost mini" id="themeToggleBtn" onclick="toggleTheme()" title="切换亮色/暗色主题">🌙</button>
     </div>
@@ -695,6 +696,10 @@
       <button data-t="media">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
         <span>媒体库</span>
+      </button>
+      <button data-t="canvas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4M17.5 10v4M6.5 10v7.5H14"/></svg>
+        <span>无限画布</span>
       </button>
 
       <div class="nav-group">开发与集成</div>
@@ -1347,6 +1352,40 @@
     </div>
   </section>
 
+  <!-- ==================== 内置无限画布 ==================== -->
+  <section class="tab" id="tab-canvas">
+    <div class="card" id="canvasToolbar" style="padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px">
+        <span style="font-weight:600;white-space:nowrap">🎨 无限画布</span>
+        <span class="badge mute" id="canvasStatusBadge">检测中…</span>
+        <select id="canvasApiKey" style="max-width:280px;flex:1;min-width:150px;padding:5px 8px;font-size:12px">
+          <option value="">当前管理员主密钥</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="primary-lg" style="padding:6px 12px;font-size:12px" onclick="syncAndLoadCanvas(true)">同步密钥并加载画布</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/create')">快捷创作</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/prompts')">提示词库</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/assets')">画布素材</button>
+        <button type="button" class="secondary" style="padding:6px 12px;font-size:12px" onclick="openCanvasFullscreen()">全屏打开</button>
+      </div>
+    </div>
+
+    <div id="canvasFrameWrap" style="display:none">
+      <iframe id="canvasFrame" title="无限画布" style="width:100%;height:calc(100vh - 185px);min-height:620px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)" allow="clipboard-read; clipboard-write"></iframe>
+    </div>
+
+    <div class="card" id="canvasUnavailableBox" style="display:none">
+      <h3>无限画布尚未挂载</h3>
+      <div class="hint" style="line-height:1.7">
+        当前服务未检测到内置无限画布静态前端产物（<code>index.html</code>）。<br>
+        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:1.9.0</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
+        • <b>源码部署</b>：设置环境变量 <code>MUSE2API_CANVAS_DIR</code> 指向 <code>infinite-canvas/apps/web/dist</code>，或将构建产物放入本仓库 <code>canvas/</code> 目录。<br>
+        • <b>外接独立画布</b>：设置 <code>MUSE2API_CANVAS_URL</code> 指向你的外部无限画布地址即可一键跳转。
+      </div>
+    </div>
+  </section>
+
   <!-- ==================== 接口测试 ==================== -->
   <section class="tab" id="tab-play">
     <div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -1587,14 +1626,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </tbody>
       </table></div>
 
-      <h4>6.5 接入无限画布 (hetun925/infinite-canvas)</h4>
+      <h4>6.5 内置无限画布与外接桌面版 (hetun925/infinite-canvas)</h4>
       <div class="hint">
-        在无限画布 → 设置 → 模型渠道中新建渠道，选择 <b>OpenAI 兼容</b> 格式：
-        <br>Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型：
-        <br>• <code>muse-spark</code>：选用内置 <b>Chat Completions</b> 或 <b>Responses</b> 脚本；
-        <br>• <code>muse-image</code> / <code>muse-image-2.0</code>：选用内置 <b>Images 协议生图</b> 脚本（已兼容 <code>size: "auto"</code>、<code>n &gt; 1</code> 并发出图与 <code>/v1/images/edits</code>）；
-        <br>• <code>muse-video</code> / <code>muse-video-2.0</code>：选用内置 <b>Videos 协议视频</b> 脚本（已兼容 <code>multipart/form-data</code> + <code>input_reference</code> 及 JSON 回退）或 <b>Grok2API 协议视频</b> 脚本（已返回 <code>request_id</code> 并支持 <code>ratio</code> / <code>reference_images</code>）。
-        <br>在「系统设置 → 接入信息」或任意子密钥行点击「配置」即可一键复制无限画布专用配置与自定义多素材视频脚本。
+        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:1.9.0</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
+        <br><b>外接独立版/桌面版</b>：在无限画布 → 设置 → 模型渠道中新建 <b>OpenAI 兼容</b> 渠道，Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型。
       </div>
 
       <h4>7. 鉴权</h4>
@@ -2383,6 +2418,16 @@ const I18N_EN = {
   "纯文本对话缓存 TTL（秒，0=关闭）": "Chat LRU cache TTL (sec, 0=off)",
   "清空对话缓存": "Clear chat cache",
   "0 轮": "0 turns",
+  "🎨 无限画布": "🎨 Canvas",
+  "同步密钥并加载画布": "Sync key & load canvas",
+  "快捷创作": "Quick Create",
+  "提示词库": "Prompts",
+  "画布素材": "Assets",
+  "全屏打开": "Open fullscreen",
+  "已内置就绪": "Built-in ready",
+  "外接模式": "External",
+  "未挂载": "Not mounted",
+  "无限画布尚未挂载": "Infinite Canvas not mounted",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -3285,6 +3330,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     b.classList.add('active');
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
+    if (b.dataset.t === 'canvas' && typeof loadCanvasInfo === 'function') loadCanvasInfo(true);
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
     if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
@@ -3898,6 +3944,8 @@ const _CMD_ITEMS = [
   {label: '跳转到：获取 Cookie', key: 'cookie', run: () => goTab('cookie')},
   {label: '跳转到：任务记录', key: 'tasks', run: () => goTab('tasks')},
   {label: '跳转到：媒体库', key: 'media', run: () => goTab('media')},
+  {label: '跳转到：无限画布（内置创作工作台）', key: 'canvas infinite', run: () => goTab('canvas')},
+  {label: '打开：无限画布全屏 (/canvas)', key: 'canvas fullscreen', run: () => typeof openCanvasFullscreen === 'function' ? openCanvasFullscreen() : window.open('/canvas', '_blank', 'noopener')},
   {label: '跳转到：接口测试', key: 'play', run: () => goTab('play')},
   {label: '跳转到：接入文档', key: 'docs', run: () => goTab('docs')},
   {label: '跳转到：系统设置', key: 'settings', run: () => goTab('settings')},
@@ -5578,6 +5626,224 @@ async function loadMedia(){
   }catch(e){ $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
 }
 
+/* ================= 内置无限画布工作台 ================= */
+const MUSE2API_CANVAS_FIXED_STORES = [
+  'app_state', 'projects_v1', 'works', 'device_preferences',
+  'image_files', 'image_previews', 'media_files',
+  'image_generation_logs', 'video_generation_logs', 'audio_generation_logs',
+  'create_agent_records', 'agent_chat', 'prompt_cache',
+  'workspace_config', 'channels', 'plugin_video_tasks',
+  'local-forage-detect-blob-support'
+];
+
+const MUSE2API_CANVAS_MODELS = [
+  { name: 'muse-spark', capability: 'text', scriptId: 'openai-text' },
+  { name: 'muse-image', capability: 'image', scriptId: 'openai-image' },
+  { name: 'muse-image-2.0', capability: 'image', scriptId: 'openai-image' },
+  { name: 'muse-video', capability: 'video', scriptId: 'openai-video' },
+  { name: 'muse-video-2.0', capability: 'video', scriptId: 'openai-multimodal-video' }
+];
+
+let _canvasInfo = null;
+let _canvasMounted = false;
+
+function renderCanvasKeySelect(){
+  const sel = $('canvasApiKey');
+  if (!sel) return;
+  const prev = sel.value;
+  const list = (typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys)) ? _apiKeys : [];
+  const opts = ['<option value="">当前管理员主密钥</option>'];
+  for (const k of list) {
+    if (!k.enabled || k.expired) continue;
+    const hint = (k.allowed_models && k.allowed_models.length) ? ` [${k.allowed_models.join(', ')}]` : '';
+    opts.push(`<option value="${esc(k.id)}">${esc(k.name)}${esc(hint)}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+}
+
+function _selectedCanvasCreds(){
+  const selId = $('canvasApiKey')?.value || '';
+  const base = ((_canvasInfo && _canvasInfo.base_url) || (location.origin + '/v1')).replace(/\/+$/, '');
+  if (selId && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys)) {
+    const hit = _apiKeys.find(k => String(k.id) === selId);
+    if (hit && hit.key) {
+      return {
+        baseUrl: base,
+        apiKey: String(hit.key),
+        keyName: String(hit.name || hit.id),
+        allowedModels: Array.isArray(hit.allowed_models) && hit.allowed_models.length ? hit.allowed_models : null
+      };
+    }
+  }
+  return {
+    baseUrl: base,
+    apiKey: String((typeof realKey !== 'undefined' && realKey) || KEY || ''),
+    keyName: 'muse2api (主密钥)',
+    allowedModels: null
+  };
+}
+
+function syncMuse2apiToCanvasIdb(creds){
+  const baseUrl = String(creds.baseUrl || (location.origin + '/v1')).replace(/\/+$/, '');
+  const apiKey = String(creds.apiKey || '');
+  const keyName = String(creds.keyName || 'muse2api');
+  const allowed = Array.isArray(creds.allowedModels) && creds.allowedModels.length ? creds.allowedModels : null;
+  const models = allowed
+    ? MUSE2API_CANVAS_MODELS.filter(m => allowed.includes(m.name))
+    : MUSE2API_CANVAS_MODELS;
+  const finalModels = models.length ? models : MUSE2API_CANVAS_MODELS;
+
+  try {
+    localStorage.setItem('muse2api_canvas_bridge', JSON.stringify({
+      baseUrl,
+      apiKey,
+      keyName,
+      models: finalModels.map(m => m.name),
+      updatedAt: Date.now()
+    }));
+  } catch (_) {}
+
+  if (!apiKey || !window.indexedDB) return Promise.resolve(false);
+  const fp = baseUrl + '|' + apiKey + '|' + finalModels.map(m => m.name).join(',');
+
+  return new Promise(resolve => {
+    function upsert(db){
+      if (!db.objectStoreNames.contains('channels')) { db.close(); resolve(false); return; }
+      try {
+        const tx = db.transaction(['channels'], 'readwrite');
+        const st = tx.objectStore('channels');
+        const getReq = st.get('channels');
+        getReq.onsuccess = () => {
+          const list = Array.isArray(getReq.result) ? getReq.result.slice() : [];
+          const ch = {
+            id: 'muse2api',
+            name: 'muse2api (内置)',
+            baseUrl,
+            groups: [{
+              id: 'muse2api-default',
+              name: keyName,
+              apiKey,
+              hasApiKey: true,
+              models: finalModels
+            }]
+          };
+          const idx = list.findIndex(item => item && item.id === 'muse2api');
+          if (idx >= 0) list[idx] = ch; else list.unshift(ch);
+          st.put(list, 'channels');
+        };
+        tx.oncomplete = () => {
+          try { localStorage.setItem('muse2api_canvas_synced_fp', fp); } catch (_) {}
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => { db.close(); resolve(false); };
+      } catch (_) { db.close(); resolve(false); }
+    }
+    const ensureStores = db => {
+      for (const name of MUSE2API_CANVAS_FIXED_STORES) {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+      }
+    };
+    const req = indexedDB.open('infinite-canvas-v1');
+    req.onupgradeneeded = () => ensureStores(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('channels')) {
+        const nextVer = db.version + 1;
+        db.close();
+        const req2 = indexedDB.open('infinite-canvas-v1', nextVer);
+        req2.onupgradeneeded = () => ensureStores(req2.result);
+        req2.onsuccess = () => upsert(req2.result);
+        req2.onerror = () => resolve(false);
+        return;
+      }
+      upsert(db);
+    };
+    req.onerror = () => resolve(false);
+  });
+}
+
+async function loadCanvasInfo(autoMount){
+  renderCanvasKeySelect();
+  const badge = $('canvasStatusBadge');
+  const wrap = $('canvasFrameWrap');
+  const miss = $('canvasUnavailableBox');
+  try {
+    _canvasInfo = await api('/admin/canvas/info');
+  } catch (e) {
+    if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
+    return;
+  }
+  if (_canvasInfo.mode === 'embedded') {
+    if (badge) { badge.className = 'badge ok'; badge.textContent = '已内置就绪'; }
+    if (wrap) wrap.style.display = '';
+    if (miss) miss.style.display = 'none';
+    if (autoMount && !_canvasMounted) await syncAndLoadCanvas(false);
+  } else if (_canvasInfo.mode === 'external') {
+    if (badge) { badge.className = 'badge info'; badge.textContent = '外接模式'; }
+    if (wrap) wrap.style.display = 'none';
+    if (miss) miss.style.display = '';
+  } else {
+    if (badge) { badge.className = 'badge warn'; badge.textContent = '未挂载'; }
+    if (wrap) wrap.style.display = 'none';
+    if (miss) miss.style.display = '';
+  }
+}
+
+async function syncAndLoadCanvas(reloadFrame){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  const creds = _selectedCanvasCreds();
+  if (_canvasInfo && _canvasInfo.mode === 'external') {
+    openCanvasFullscreen();
+    return;
+  }
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未挂载内置无限画布静态产物', 'warn');
+    return;
+  }
+  await syncMuse2apiToCanvasIdb(creds);
+  const frame = $('canvasFrame');
+  if (frame) {
+    if (reloadFrame || !_canvasMounted || !frame.getAttribute('src')) {
+      frame.src = '/canvas?_m2a=' + Date.now();
+      _canvasMounted = true;
+    }
+  }
+  if (reloadFrame) toast('✓ 已同步密钥与 5 个模型并加载无限画布', 'ok');
+}
+
+async function openCanvasRoute(route){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  const target = (route && route.startsWith('/')) ? route : '/canvas';
+  if (_canvasInfo && _canvasInfo.mode === 'external') {
+    const ext = safeUrl(_canvasInfo.canvas_url);
+    if (ext && ext !== '#') window.open(ext, '_blank', 'noopener');
+    return;
+  }
+  await syncMuse2apiToCanvasIdb(_selectedCanvasCreds());
+  const frame = $('canvasFrame');
+  if (frame && _canvasInfo && _canvasInfo.mode === 'embedded') {
+    frame.src = target + '?_m2a=' + Date.now();
+    _canvasMounted = true;
+  }
+}
+
+async function openCanvasFullscreen(){
+  if (!_canvasInfo) await loadCanvasInfo(false);
+  const creds = _selectedCanvasCreds();
+  await syncMuse2apiToCanvasIdb(creds);
+  if (_canvasInfo && _canvasInfo.mode === 'external') {
+    const ext = safeUrl(_canvasInfo.canvas_url);
+    if (ext && ext !== '#') {
+      const sep = ext.includes('?') ? '&' : '?';
+      window.open(`${ext}${sep}baseUrl=${encodeURIComponent(creds.baseUrl)}&apiKey=${encodeURIComponent(creds.apiKey)}`, '_blank', 'noopener');
+      return;
+    }
+  }
+  window.open('/canvas', '_blank', 'noopener');
+}
+
 let _chatAbort = null;
 let _chatTurns = [];
 let _playTemplates = [];
@@ -6796,7 +7062,7 @@ async function loadRequests(){
   }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

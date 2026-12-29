@@ -80,6 +80,20 @@ def _detect_chromium() -> str:
     return configured or "chromium"
 
 
+def _detect_canvas_dir(base_dir: str) -> str:
+    """自动定位内置无限画布静态构建目录（canvas/ 或相邻 infinite-canvas/apps/web/dist）。"""
+    configured = os.environ.get("MUSE2API_CANVAS_DIR", "").strip()
+    if configured:
+        return configured
+    local_dir = os.path.join(base_dir, "canvas")
+    if os.path.isfile(os.path.join(local_dir, "index.html")):
+        return local_dir
+    sibling_dir = os.path.normpath(os.path.join(base_dir, "..", "infinite-canvas", "apps", "web", "dist"))
+    if os.path.isfile(os.path.join(sibling_dir, "index.html")):
+        return sibling_dir
+    return local_dir
+
+
 @dataclass
 class Config:
     base_dir: str = field(default_factory=lambda: _env("MUSE2API_HOME", _DEFAULT_BASE_DIR))
@@ -175,6 +189,10 @@ class Config:
         default_factory=lambda: _env("MUSE2API_VIEWER_KEY", "").strip())
     chat_cache_ttl: int = field(
         default_factory=lambda: _env_int("MUSE2API_CHAT_CACHE_TTL", 0, min_val=0))
+    canvas_dir: str = field(
+        default_factory=lambda: _env("MUSE2API_CANVAS_DIR", "").strip())
+    canvas_url: str = field(
+        default_factory=lambda: _env("MUSE2API_CANVAS_URL", "").strip())
 
     @property
     def data_dir(self) -> str:
@@ -236,6 +254,10 @@ class Config:
     @property
     def templates_file(self) -> str:
         return os.path.join(self.data_dir, "templates.json")
+
+    @property
+    def resolved_canvas_dir(self) -> str:
+        return self.canvas_dir or _detect_canvas_dir(self.base_dir)
 
     def ensure_dirs(self):
         for d in (self.base_dir, self.data_dir, self.media_dir, self.download_dir,

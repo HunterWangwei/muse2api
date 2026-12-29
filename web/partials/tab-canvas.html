@@ -1,0 +1,33 @@
+  <!-- ==================== 内置无限画布 ==================== -->
+  <section class="tab" id="tab-canvas">
+    <div class="card" id="canvasToolbar" style="padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px">
+        <span style="font-weight:600;white-space:nowrap">🎨 无限画布</span>
+        <span class="badge mute" id="canvasStatusBadge">检测中…</span>
+        <select id="canvasApiKey" style="max-width:280px;flex:1;min-width:150px;padding:5px 8px;font-size:12px">
+          <option value="">当前管理员主密钥</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="primary-lg" style="padding:6px 12px;font-size:12px" onclick="syncAndLoadCanvas(true)">同步密钥并加载画布</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/create')">快捷创作</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/prompts')">提示词库</button>
+        <button type="button" class="ghost mini" onclick="openCanvasRoute('/assets')">画布素材</button>
+        <button type="button" class="secondary" style="padding:6px 12px;font-size:12px" onclick="openCanvasFullscreen()">全屏打开</button>
+      </div>
+    </div>
+
+    <div id="canvasFrameWrap" style="display:none">
+      <iframe id="canvasFrame" title="无限画布" style="width:100%;height:calc(100vh - 185px);min-height:620px;border:1px solid var(--line);border-radius:12px;background:var(--bg2)" allow="clipboard-read; clipboard-write"></iframe>
+    </div>
+
+    <div class="card" id="canvasUnavailableBox" style="display:none">
+      <h3>无限画布尚未挂载</h3>
+      <div class="hint" style="line-height:1.7">
+        当前服务未检测到内置无限画布静态前端产物（<code>index.html</code>）。<br>
+        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:1.9.0</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
+        • <b>源码部署</b>：设置环境变量 <code>MUSE2API_CANVAS_DIR</code> 指向 <code>infinite-canvas/apps/web/dist</code>，或将构建产物放入本仓库 <code>canvas/</code> 目录。<br>
+        • <b>外接独立画布</b>：设置 <code>MUSE2API_CANVAS_URL</code> 指向你的外部无限画布地址即可一键跳转。
+      </div>
+    </div>
+  </section>

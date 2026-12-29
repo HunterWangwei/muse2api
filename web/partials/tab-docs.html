@@ -112,14 +112,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </tbody>
       </table></div>
 
-      <h4>6.5 接入无限画布 (hetun925/infinite-canvas)</h4>
+      <h4>6.5 内置无限画布与外接桌面版 (hetun925/infinite-canvas)</h4>
       <div class="hint">
-        在无限画布 → 设置 → 模型渠道中新建渠道，选择 <b>OpenAI 兼容</b> 格式：
-        <br>Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型：
-        <br>• <code>muse-spark</code>：选用内置 <b>Chat Completions</b> 或 <b>Responses</b> 脚本；
-        <br>• <code>muse-image</code> / <code>muse-image-2.0</code>：选用内置 <b>Images 协议生图</b> 脚本（已兼容 <code>size: "auto"</code>、<code>n &gt; 1</code> 并发出图与 <code>/v1/images/edits</code>）；
-        <br>• <code>muse-video</code> / <code>muse-video-2.0</code>：选用内置 <b>Videos 协议视频</b> 脚本（已兼容 <code>multipart/form-data</code> + <code>input_reference</code> 及 JSON 回退）或 <b>Grok2API 协议视频</b> 脚本（已返回 <code>request_id</code> 并支持 <code>ratio</code> / <code>reference_images</code>）。
-        <br>在「系统设置 → 接入信息」或任意子密钥行点击「配置」即可一键复制无限画布专用配置与自定义多素材视频脚本。
+        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:1.9.0</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
+        <br><b>外接独立版/桌面版</b>：在无限画布 → 设置 → 模型渠道中新建 <b>OpenAI 兼容</b> 渠道，Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型。
       </div>
 
       <h4>7. 鉴权</h4>

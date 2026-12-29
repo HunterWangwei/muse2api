@@ -50,7 +50,8 @@ import zipfile
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               PlainTextResponse, Response, StreamingResponse)
+                               PlainTextResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from pydantic import ValidationError, model_validator, BaseModel, Field, SecretStr, field_validator
 
 from config import API_KEY_FROM_ENV, CFG
@@ -176,9 +177,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.8.0")
+            return str(json.load(handle).get("version") or "1.9.0")
     except Exception:
-        return "1.8.0"
+        return "1.9.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -1924,7 +1925,16 @@ def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None) -> str:
     elif r.aspect_ratio:
         parts.append(f"【画面构图与比例要求】：{r.aspect_ratio} 画面比例")
     elif r.size and r.size.strip().lower() != "auto":
-        parts.append(f"尺寸/比例：{r.size}")
+        m_wh = re.match(r"^(\d{2,5})\s*[x×*]\s*(\d{2,5})$", sz)
+        if m_wh and int(m_wh.group(2)) > 0:
+            w_val, h_val = int(m_wh.group(1)), int(m_wh.group(2))
+            ratio_f = w_val / h_val
+            std_ratios = {"1:1": 1.0, "16:9": 16 / 9, "9:16": 9 / 16,
+                          "4:3": 4 / 3, "3:4": 3 / 4, "3:2": 1.5, "2:3": 2 / 3}
+            best = min(std_ratios, key=lambda k: abs(std_ratios[k] - ratio_f))
+            parts.append(f"【画面构图与比例要求】：{best} 画面比例（尺寸 {w_val}x{h_val}）")
+        else:
+            parts.append(f"尺寸/比例：{r.size}")
 
     if has_ref and "image" in kinds:
         parts.append("【纯净画面要求】：彻底清除并去除参考图中的所有文字、水印、签名、角标及Logo标记（clean image without any watermark, text, or logo），输出绝对纯净无字画面")
@@ -3635,8 +3645,8 @@ async def _parse_video_request(request: Request) -> VideoRequest:
     if "multipart/form-data" in content_type:
         try:
             form = await request.form(
-                max_files=MAX_REFERENCE_IMAGES,
-                max_fields=30,
+                max_files=MAX_REFERENCE_IMAGES * 2,
+                max_fields=40,
                 max_part_size=MAX_REFERENCE_IMAGE_BYTES + 1024)
         except Exception as exc:
             raise HTTPException(400, f"multipart 表单解析失败: {type(exc).__name__}") from None
@@ -3659,8 +3669,20 @@ async def _parse_video_request(request: Request) -> VideoRequest:
             except (TypeError, ValueError):
                 raise HTTPException(400, f"{name} 不是有效整数: {raw[:40]}") from None
 
-        img_fields = [(name, value) for name in ("input_reference", "image", "image[]", "video", "audio", "file")
-                      for value in form.getlist(name)]
+        primary_img_fields = [
+            (name, value)
+            for name in ("input_reference", "first_frame", "last_frame", "image", "image[]")
+            for value in form.getlist(name)
+        ]
+        # infinite-canvas 的 openai-multimodal-video 会同时附带 first_frame/image[] 与 images 副本，仅在无主字段时回退读取 images。
+        if not primary_img_fields:
+            primary_img_fields = [("images", value) for value in form.getlist("images")]
+        media_extra_fields = [
+            (name, value)
+            for name in ("video", "video[]", "audio", "audio[]", "file")
+            for value in form.getlist(name)
+        ]
+        img_fields = primary_img_fields + media_extra_fields
         if len(img_fields) > MAX_REFERENCE_IMAGES:
             raise HTTPException(400, f"参考素材最多 {MAX_REFERENCE_IMAGES} 个（当前 {len(img_fields)} 个）")
         refs_img: list[str] = []
@@ -3685,9 +3707,9 @@ async def _parse_video_request(request: Request) -> VideoRequest:
                 data_url = field_val.strip()
             else:
                 raise HTTPException(400, f"{name}[{index}] 不是有效素材引用")
-            if name == "video":
+            if name in ("video", "video[]"):
                 refs_vid.append(data_url)
-            elif name == "audio":
+            elif name in ("audio", "audio[]"):
                 refs_aud.append(data_url)
             elif name == "file":
                 refs_file.append(data_url)
@@ -3697,13 +3719,18 @@ async def _parse_video_request(request: Request) -> VideoRequest:
         prompt = _text_field("prompt", "") or ""
         if not prompt:
             raise HTTPException(400, "prompt 不能为空")
+        raw_vmode = _text_field("video_mode")
+        if not raw_vmode:
+            raw_mode = (_text_field("mode") or "").lower()
+            if raw_mode in ("edit", "extend", "restyle", "编辑", "续拍"):
+                raw_vmode = raw_mode
         try:
             return VideoRequest(
                 prompt=prompt,
                 model=_text_field("model", "muse-video") or "muse-video",
                 duration=_int_field("duration"),
                 seconds=_int_field("seconds"),
-                video_mode=_text_field("video_mode"),
+                video_mode=raw_vmode,
                 size=_text_field("size"),
                 aspect_ratio=_text_field("aspect_ratio"),
                 ratio=_text_field("ratio"),
@@ -6907,6 +6934,279 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page():
     return HTMLResponse(_admin_html(), headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
+
+
+# ------------------------- 内置无限画布 (infinite-canvas) -------------------------
+def _canvas_root() -> str:
+    return getattr(CFG, "resolved_canvas_dir", os.path.join(BASE_DIR, "canvas"))
+
+
+def _canvas_available() -> bool:
+    return os.path.isfile(os.path.join(_canvas_root(), "index.html"))
+
+
+def _safe_canvas_url(raw: str) -> str:
+    from urllib.parse import urlsplit
+    u = str(raw or "").strip()
+    if not u:
+        return ""
+    p = urlsplit(u)
+    if p.scheme in ("http", "https") and p.hostname:
+        return u
+    return ""
+
+
+def _safe_canvas_file(rel_path: str) -> str | None:
+    rel = str(rel_path or "").strip()
+    if not rel or "\x00" in rel or "\\" in rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel):
+        return None
+    parts = [p for p in rel.split("/") if p != ""]
+    if not parts or any(p in (".", "..") or ":" in p for p in parts):
+        return None
+    root = _canvas_root()
+    root_real = os.path.realpath(root)
+    candidate = os.path.join(root, *parts)
+    if os.path.islink(candidate):
+        return None
+    cand_real = os.path.realpath(candidate)
+    try:
+        if os.path.commonpath([root_real, cand_real]) != root_real:
+            return None
+    except ValueError:
+        return None
+    if os.path.isfile(cand_real):
+        return cand_real
+    return None
+
+
+def _canvas_index_response():
+    idx = _safe_canvas_file("index.html")
+    if idx:
+        return FileResponse(
+            idx,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+        )
+    ext = _safe_canvas_url(getattr(CFG, "canvas_url", ""))
+    if ext:
+        return RedirectResponse(ext, status_code=302)
+    ver = _runtime_app_version()
+    html = (
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>无限画布未安装 · muse2api</title>"
+        "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
+        "background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;padding:24px}"
+        ".card{max-width:560px;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px}"
+        "code{background:#0f172a;padding:2px 6px;border-radius:6px;color:#93c5fd}"
+        "a{color:#60a5fa;text-decoration:none}</style></head><body><div class='card'>"
+        "<h2>无限画布静态产物未就绪</h2>"
+        "<p>当前节点未检测到内置无限画布前端文件（<code>index.html</code>）。</p>"
+        f"<p>• Docker 推荐使用内置版镜像：<code>ghcr.io/hetun925/muse2api:{ver}</code></p>"
+        "<p>• 源码部署可设置环境变量 <code>MUSE2API_CANVAS_DIR</code> 指向 <code>infinite-canvas/apps/web/dist</code>，或设置 <code>MUSE2API_CANVAS_URL</code> 跳转至外部画布实例。</p>"
+        "<p style='margin-top:18px'><a href='/admin'>← 返回 muse2api 管理台</a></p>"
+        "</div></body></html>"
+    )
+    return HTMLResponse(html, status_code=503, headers={"Cache-Control": "no-store"})
+
+
+def _canvas_static_response(rel_path: str, cache_control: str) -> Response:
+    import mimetypes
+    path = _safe_canvas_file(rel_path)
+    if not path:
+        raise HTTPException(404, "Canvas asset not found")
+    mime, _ = mimetypes.guess_type(path)
+    if path.endswith(".js"):
+        mime = "application/javascript"
+    elif path.endswith(".css"):
+        mime = "text/css"
+    elif path.endswith(".svg"):
+        mime = "image/svg+xml"
+    return FileResponse(
+        path,
+        media_type=mime or "application/octet-stream",
+        headers={"Cache-Control": cache_control},
+    )
+
+
+@app.get("/admin/canvas/info")
+def admin_canvas_info(_=Depends(auth_readonly)):
+    base = _public_base()
+    ext = _safe_canvas_url(getattr(CFG, "canvas_url", ""))
+    if _canvas_available():
+        mode = "embedded"
+        c_url = "/canvas"
+    elif ext:
+        mode = "external"
+        c_url = ext
+    else:
+        mode = "unavailable"
+        c_url = ""
+    return {
+        "available": mode != "unavailable",
+        "mode": mode,
+        "canvas_url": c_url,
+        "base_url": f"{base}/v1" if base else "",
+        "models": [_model_with_cost(m) for m in MODELS],
+    }
+
+
+_CANVAS_CONFIG_JS = r"""window.__RUNTIME_CONFIG__ = {
+  ANALYTICS_GA4_ID: "",
+  ANALYTICS_BAIDU_ID: "",
+  MUSE2API_INTEGRATED: true
+};
+(function () {
+  var FIXED_STORES = [
+    "app_state", "projects_v1", "works", "device_preferences",
+    "image_files", "image_previews", "media_files",
+    "image_generation_logs", "video_generation_logs", "audio_generation_logs",
+    "create_agent_records", "agent_chat", "prompt_cache",
+    "workspace_config", "channels", "plugin_video_tasks",
+    "local-forage-detect-blob-support"
+  ];
+  var ALL_MODELS = [
+    { name: "muse-spark", capability: "text", scriptId: "openai-text" },
+    { name: "muse-image", capability: "image", scriptId: "openai-image" },
+    { name: "muse-image-2.0", capability: "image", scriptId: "openai-image" },
+    { name: "muse-video", capability: "video", scriptId: "openai-video" },
+    { name: "muse-video-2.0", capability: "video", scriptId: "openai-multimodal-video" }
+  ];
+  function syncChannel() {
+    var bridge = null;
+    try {
+      var raw = localStorage.getItem("muse2api_canvas_bridge");
+      if (raw) bridge = JSON.parse(raw);
+    } catch (_) {}
+    var apiKey = (bridge && bridge.apiKey) || localStorage.getItem("muse2api_key") || "";
+    var baseUrl = ((bridge && bridge.baseUrl) || (location.origin + "/v1")).replace(/\/+$/, "");
+    var allowed = (bridge && Array.isArray(bridge.models) && bridge.models.length) ? bridge.models : null;
+    if (!apiKey) return;
+    var models = allowed ? ALL_MODELS.filter(function (m) { return allowed.indexOf(m.name) >= 0; }) : ALL_MODELS;
+    if (!models.length) models = ALL_MODELS;
+    var fp = baseUrl + "|" + apiKey + "|" + models.map(function (m) { return m.name; }).join(",");
+    if (localStorage.getItem("muse2api_canvas_synced_fp") === fp) return;
+    if (!window.indexedDB) return;
+    function upsert(db) {
+      if (!db.objectStoreNames.contains("channels")) return;
+      try {
+        var tx = db.transaction(["channels"], "readwrite");
+        var st = tx.objectStore("channels");
+        var getReq = st.get("channels");
+        getReq.onsuccess = function () {
+          var list = Array.isArray(getReq.result) ? getReq.result.slice() : [];
+          var group = {
+            id: "muse2api-default",
+            name: (bridge && bridge.keyName) ? String(bridge.keyName) : "muse2api",
+            apiKey: apiKey,
+            hasApiKey: true,
+            models: models
+          };
+          var ch = { id: "muse2api", name: "muse2api (内置)", baseUrl: baseUrl, groups: [group] };
+          var idx = -1;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].id === "muse2api") { idx = i; break; }
+          }
+          if (idx >= 0) list[idx] = ch; else list.unshift(ch);
+          st.put(list, "channels");
+        };
+        tx.oncomplete = function () {
+          try { localStorage.setItem("muse2api_canvas_synced_fp", fp); } catch (_) {}
+          db.close();
+        };
+        tx.onerror = function () { db.close(); };
+      } catch (_) { db.close(); }
+    }
+    var req = indexedDB.open("infinite-canvas-v1");
+    req.onupgradeneeded = function () {
+      var db = req.result;
+      for (var i = 0; i < FIXED_STORES.length; i++) {
+        if (!db.objectStoreNames.contains(FIXED_STORES[i])) db.createObjectStore(FIXED_STORES[i]);
+      }
+    };
+    req.onsuccess = function () {
+      var db = req.result;
+      if (!db.objectStoreNames.contains("channels")) {
+        var nextVer = db.version + 1;
+        db.close();
+        var req2 = indexedDB.open("infinite-canvas-v1", nextVer);
+        req2.onupgradeneeded = function () {
+          var db2 = req2.result;
+          for (var i = 0; i < FIXED_STORES.length; i++) {
+            if (!db2.objectStoreNames.contains(FIXED_STORES[i])) db2.createObjectStore(FIXED_STORES[i]);
+          }
+        };
+        req2.onsuccess = function () { upsert(req2.result); };
+        return;
+      }
+      upsert(db);
+    };
+  }
+  function mountAdminPill() {
+    if (window.self !== window.top) return;
+    if (document.getElementById("muse2apiBackPill")) return;
+    var a = document.createElement("a");
+    a.id = "muse2apiBackPill";
+    a.href = "/admin";
+    a.textContent = "⚡ muse2api 管理台";
+    a.style.cssText = "position:fixed;left:14px;bottom:14px;z-index:9999;padding:6px 12px;border-radius:999px;background:rgba(15,23,42,.88);color:#e2e8f0;border:1px solid rgba(96,165,250,.55);font-size:12px;font-family:system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,.3)";
+    document.body.appendChild(a);
+  }
+  syncChannel();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountAdminPill, { once: true });
+  } else {
+    mountAdminPill();
+  }
+})();
+"""
+
+
+@app.get("/config.js")
+def canvas_runtime_config():
+    return Response(
+        _CANVAS_CONFIG_JS,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+@app.get("/logo.svg")
+def canvas_logo():
+    return _canvas_static_response("logo.svg", "public, max-age=86400")
+
+
+@app.get("/plugin-files-sw.js")
+def canvas_plugin_sw():
+    return _canvas_static_response("plugin-files-sw.js", "no-store")
+
+
+# Exact SPA route must be registered before /assets/{file_path:path}.
+@app.get("/assets")
+@app.get("/canvas")
+@app.get("/canvas/{subpath:path}")
+@app.get("/create")
+@app.get("/create/{subpath:path}")
+@app.get("/prompts")
+@app.get("/prompts/{subpath:path}")
+@app.get("/extensions/{subpath:path}")
+def canvas_spa_page(subpath: str = ""):
+    return _canvas_index_response()
+
+
+@app.get("/assets/{file_path:path}")
+def canvas_assets(file_path: str):
+    return _canvas_static_response(f"assets/{file_path}", "public, max-age=31536000, immutable")
+
+
+@app.get("/icons/{file_path:path}")
+def canvas_icons(file_path: str):
+    return _canvas_static_response(f"icons/{file_path}", "public, max-age=86400")
+
+
+@app.get("/agents/{file_path:path}")
+def canvas_agents(file_path: str):
+    return _canvas_static_response(f"agents/{file_path}", "public, max-age=86400")
 
 
 

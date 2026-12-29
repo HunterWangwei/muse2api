@@ -1,3 +1,6 @@
+ARG CANVAS_IMAGE=ghcr.io/hetun925/infinite-canvas:v1.1.2
+FROM ${CANVAS_IMAGE} AS canvas-dist
+
 FROM python:3.11-slim-bookworm
 
 # 基础环境与 Chromium 安装
@@ -40,7 +43,8 @@ RUN if [ -n "$APT_MIRROR" ] && [ "$APT_MIRROR" != "deb.debian.org" ]; then \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 
-# 复制代码与必要目录
+# 复制内置无限画布静态产物与代码目录
+COPY --from=canvas-dist /usr/share/nginx/html /app/canvas
 COPY admin.html app.py cdp.py config.py engine.py store.py proxy.py generation_timing.py thumbnails.py version.json ./
 COPY deploy/ ./deploy/
 COPY extension/ ./extension/
@@ -49,7 +53,8 @@ COPY tools/ ./tools/
 # 创建持久化数据目录
 RUN mkdir -p /app/data/media /app/data/downloads /root/muse2api-profiles
 
-ENV MUSE2API_DOCKER=1
+ENV MUSE2API_DOCKER=1 \
+    MUSE2API_CANVAS_DIR=/app/canvas
 VOLUME ["/app/data"]
 
 EXPOSE 18610
