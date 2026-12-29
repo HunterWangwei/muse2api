@@ -206,6 +206,7 @@
             <div><label for="mtHour">日报推送时间（小时，0–23）</label><input id="mtHour" type="number" min="0" max="23" value="9"></div>
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>

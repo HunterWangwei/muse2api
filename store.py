@@ -1531,6 +1531,7 @@ class Store:
             "daily_digest_hour": 9,
             "daily_quota_refresh": False,
             "last_digest_date": "",
+            "last_quota_refresh_date": "",
         }
         with _LOCK:
             merged = dict(defaults)
@@ -1557,6 +1558,8 @@ class Store:
                 cur["daily_quota_refresh"] = bool(cfg_dict["daily_quota_refresh"])
             if "last_digest_date" in cfg_dict and isinstance(cfg_dict["last_digest_date"], str):
                 cur["last_digest_date"] = cfg_dict["last_digest_date"][:20]
+            if "last_quota_refresh_date" in cfg_dict and isinstance(cfg_dict["last_quota_refresh_date"], str):
+                cur["last_quota_refresh_date"] = cfg_dict["last_quota_refresh_date"][:20]
             self.maintenance = cur
             _write(self._maintenance_file, self.maintenance)
             return dict(cur)
@@ -1574,12 +1577,38 @@ class Store:
                 if isinstance(rec, dict) and rec.get("favorite")
             }
 
+    def get_media_meta(self, name: str) -> dict:
+        with _LOCK:
+            rec = self.media_meta.get(name)
+            return dict(rec) if isinstance(rec, dict) else {}
+
+    def set_media_info(self, name: str, *, prompt: str = "", model: str = "",
+                       account: str = "", elapsed: float | None = None,
+                       task_id: str | None = None) -> dict:
+        with _LOCK:
+            rec = dict(self.media_meta.get(name) or {})
+            if prompt:
+                rec["prompt"] = str(prompt)[:500]
+            if model:
+                rec["model"] = str(model)[:80]
+            if account:
+                rec["account"] = str(account)[:64]
+            if elapsed is not None and elapsed > 0:
+                rec["elapsed"] = round(float(elapsed), 2)
+            if task_id:
+                rec["task_id"] = str(task_id)[:64]
+            rec["updated_at"] = int(time.time())
+            self.media_meta[name] = rec
+            _write(self._media_meta_file, self.media_meta)
+            return dict(rec)
+
     def set_media_favorite(self, name: str, favorite: bool) -> dict:
         with _LOCK:
             rec = dict(self.media_meta.get(name) or {})
             rec["favorite"] = bool(favorite)
             rec["updated_at"] = int(time.time())
-            if rec["favorite"]:
+            has_info = any(rec.get(k) for k in ("prompt", "model", "task_id"))
+            if rec["favorite"] or has_info:
                 self.media_meta[name] = rec
             else:
                 self.media_meta.pop(name, None)
@@ -1624,6 +1653,8 @@ class Store:
             raise ValueError("不支持的备份文件格式")
         if mode not in ("merge", "replace"):
             raise ValueError("mode 仅支持 merge 或 replace")
+        if mode == "replace" and bundle.get("include_secrets") is False:
+            raise ValueError("脱敏备份不含 Cookie 与密钥，禁止使用覆盖模式 (replace)，请改用合并模式 (merge) 或导出含凭据的完整备份")
         counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0}
         with _LOCK:
             if isinstance(bundle.get("accounts"), list):
@@ -1748,15 +1779,19 @@ class Store:
                 counts["maintenance"] = 1
 
             if isinstance(bundle.get("media_meta"), dict):
+                def _keep_meta(v):
+                    return isinstance(v, dict) and (v.get("favorite") or v.get("prompt") or v.get("model") or v.get("task_id"))
                 if mode == "replace":
                     self.media_meta = {
                         str(k): dict(v) for k, v in bundle["media_meta"].items()
-                        if isinstance(v, dict) and v.get("favorite")
+                        if _keep_meta(v)
                     }
                 else:
                     for k, v in bundle["media_meta"].items():
-                        if isinstance(v, dict) and v.get("favorite"):
-                            self.media_meta[str(k)] = dict(v)
+                        if _keep_meta(v):
+                            merged = dict(self.media_meta.get(str(k)) or {})
+                            merged.update(v)
+                            self.media_meta[str(k)] = merged
                 _write(self._media_meta_file, self.media_meta)
                 counts["media_meta"] = len(self.media_meta)
         return counts

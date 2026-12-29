@@ -849,6 +849,7 @@
             <option value="healthy">可用</option>
             <option value="error">异常</option>
             <option value="cooling">冷却中</option>
+            <option value="circuit">熔断中</option>
             <option value="disabled">已禁用</option>
           </select>
           <select id="poolGroupFilter" onchange="renderPool()" style="padding:6px 8px;font-size:12px">
@@ -1227,6 +1228,7 @@
           <option value="processing">处理中</option>
           <option value="queued">排队中</option>
           <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
         </select>
         <select id="taskKindFilter" class="filter-sel" onchange="onTaskFilterChange()" aria-label="按类型筛选">
           <option value="">类型：全部</option>
@@ -1818,6 +1820,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <div><label for="mtHour">日报推送时间（小时，0–23）</label><input id="mtHour" type="number" min="0" max="23" value="9"></div>
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
@@ -1996,6 +1999,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
   <header><h2 id="clientSnippetTitle">一键生成多客户端配置</h2><button class="btn" type="button" onclick="$('clientSnippetDialog').close()">关闭</button></header>
   <div id="snippetTabs" class="media-seg" style="margin:0 0 10px;flex-wrap:wrap">
     <button type="button" class="seg-btn active" data-snip="canvas" onclick="selectSnippetTab('canvas')">无限画布</button>
+    <button type="button" class="seg-btn" data-snip="canvas-video" onclick="selectSnippetTab('canvas-video')">无限画布 Video 2.0 脚本</button>
     <button type="button" class="seg-btn" data-snip="python" onclick="selectSnippetTab('python')">OpenAI Python</button>
     <button type="button" class="seg-btn" data-snip="node" onclick="selectSnippetTab('node')">OpenAI Node</button>
     <button type="button" class="seg-btn" data-snip="claude" onclick="selectSnippetTab('claude')">Claude Code</button>
@@ -2123,6 +2127,63 @@ const I18N_EN = {
   "最近测试记录": "Recent Playground History",
   "清空历史": "Clear history",
   "暂无测试记录": "No test history yet",
+  "已取消": "Cancelled",
+  "取消任务": "Cancel task",
+  "熔断中": "Circuit open",
+  "解除熔断": "Clear circuit",
+  "解除全部熔断": "Clear all circuits",
+  "代理池管理": "Proxy Pool",
+  "批量测试代理": "Batch test proxies",
+  "轮询分配到账号": "Assign round-robin",
+  "导入代理": "Import proxies",
+  "分配代理到账号": "Assign proxy to accounts",
+  "开始分配": "Assign now",
+  "分配": "Assign",
+  "用量统计与调用分析": "Usage Analytics",
+  "每日调用趋势": "Daily trend",
+  "近 24 小时活跃分布": "Last 24h activity",
+  "按模型统计": "By model",
+  "按密钥统计": "By API key",
+  "按账号统计": "By account",
+  "总调用": "Total calls",
+  "成功率": "Success rate",
+  "平均耗时": "Avg latency",
+  "定时维护与每日日报": "Scheduled Maintenance & Daily Digest",
+  "保活巡检间隔（分钟，5–1440）": "Keepalive interval (min, 5–1440)",
+  "日报推送时间（小时，0–23）": "Daily digest hour (0–23)",
+  "启用每日运行日报（推送至已启用的 Webhook）": "Enable daily digest (via active Webhook)",
+  "每日定时自动刷新全部启用账号额度": "Auto-refresh quotas of enabled accounts daily",
+  "保存维护设置": "Save maintenance",
+  "立即推送一次日报": "Send digest now",
+  "配置备份与恢复": "Backup & Restore",
+  "导出包含敏感凭据（Cookie / 子密钥 / 代理密码）": "Include secrets (cookies / keys / proxy passwords)",
+  "导出备份 JSON": "Export backup JSON",
+  "合并导入 (merge)": "Merge import",
+  "覆盖导入 (replace)": "Replace import",
+  "选择文件恢复": "Import JSON",
+  "每日日报": "Daily digest",
+  "复制 /metrics 地址": "Copy /metrics URL",
+  "🚀 一键生成客户端配置（含无限画布）": "🚀 Client Config Snippets (Infinite Canvas)",
+  "一键生成多客户端配置": "Multi-Client Config Snippets",
+  "无限画布": "Infinite Canvas",
+  "无限画布 Video 2.0 脚本": "Infinite Canvas Video 2.0 Script",
+  "复制配置": "Copy snippet",
+  "⭐ 收藏": "⭐ Favorites",
+  "搜索文件名 / 提示词 / 模型…": "Search filename / prompt / model…",
+  "取消收藏": "Unfavorite",
+  "收藏保护": "Favorite (protect)",
+  "复制提示词": "Copy prompt",
+  "张数": "Count",
+  "批量多行提示词模式（每行一条并发出图）": "Batch multi-line prompts (parallel)",
+  "视频模式": "Video mode",
+  "文/图生视频（默认）": "Text/Image to video (default)",
+  "编辑参考视频 (edit)": "Edit reference video (edit)",
+  "续拍参考视频 (extend)": "Extend reference video (extend)",
+  "每月限额（0=不限）": "Monthly limit (0=unlimited)",
+  "总量上限（0=不限）": "Total limit (0=unlimited)",
+  "并发上限（0=不限）": "Max concurrency (0=unlimited)",
+  "允许端点类型（不勾选 = 全部端点）": "Allowed endpoints (unchecked = all)",
+  "IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）": "IP allowlist (optional, comma-separated IP/CIDR)",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -3220,7 +3281,7 @@ function renderApiKeys(){
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
-        ${(k.daily_limit > 0 || k.daily_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
+        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
         <button type="button" class="danger mini" data-ak-act="del" data-ak-id="${safeId}">删除</button>
       </td>
@@ -3429,10 +3490,17 @@ async function rotateApiKey(kid){
 
 async function resetApiKeyUsage(kid){
   const hit = _apiKeys.find(x => x.id === kid);
-  if (!confirm(`确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`)) return;
+  const hasMonthly = !!(hit && (hit.monthly_limit > 0 || hit.monthly_count > 0));
+  const msg = hasMonthly
+    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日、本月配额与限流计数？`
+    : `确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`;
+  if (!confirm(msg)) return;
   try{
-    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {method:'POST'});
-    toast('已重置今日配额与 RPM 计数', 'ok');
+    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {
+      method:'POST',
+      body: JSON.stringify({reset_monthly: hasMonthly}),
+    });
+    toast(hasMonthly ? '已重置今日/本月配额与 RPM 计数' : '已重置今日配额与 RPM 计数', 'ok');
     loadApiKeys();
   }catch(e){ toast('重置失败：' + e.message, 'bad'); }
 }
@@ -3492,7 +3560,40 @@ function selectSnippetTab(tab){
         ]
       }]
     }, null, 2) +
-    `\n\n# 备注：muse-video / muse-video-2.0 也支持内置 grok2api-video 脚本（返回 request_id）；\n# 若需在无限画布上传视频/音频参考素材进行编辑或续拍，可在自定义脚本中调用 POST /v1/videos（JSON 含 images / videos / audios / video_mode）。`;
+    `\n\n# 备注：muse-video / muse-video-2.0 也支持内置 grok2api-video 脚本（返回 request_id）；\n# 若需在无限画布上传视频/音频参考素材进行编辑或续拍，请切换到上方「无限画布 Video 2.0 脚本」标签页复制自定义脚本。`;
+  } else if (tab === 'canvas-video') {
+    noteEl.textContent = '在无限画布中新建「自定义视频脚本」并粘贴下方代码，解锁多图/参考视频/音频与 edit/extend 全能力。';
+    codeEl.textContent = `const { model, prompt, images, videos, audios, taskId, options, baseUrl, utils } = params;
+if (taskId) {
+  const state = await utils.http.get("/videos/" + encodeURIComponent(taskId));
+  if (state.status === "failed" || state.status === "cancelled") {
+    return { status: "failed" };
+  }
+  const rawUrl = state.video_url || state.url || state.video?.url || state.result?.url;
+  if (rawUrl) {
+    const url = /^(?:https?:|data:|blob:|asset:)/i.test(rawUrl)
+      ? rawUrl
+      : new URL(rawUrl, baseUrl).toString();
+    return { status: "completed", result: { url } };
+  }
+  return { status: "pending" };
+}
+const toUrl = async (src) => (src.startsWith("blob:") ? await utils.toDataUrl(src) : src);
+const body = {
+  model: model || "muse-video-2.0",
+  prompt,
+  duration: Number(options.seconds) || 6,
+  aspect_ratio: options.ratio && options.ratio !== "auto" ? options.ratio : undefined,
+  resolution: options.resolution || undefined,
+  video_mode: options.videoMode || options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined),
+};
+if (images.length) body.images = await Promise.all(images.map(toUrl));
+if (videos.length) body.videos = await Promise.all(videos.map(toUrl));
+if (audios.length) body.audios = await Promise.all(audios.map(toUrl));
+const created = await utils.http.post("/videos", body);
+const id = created.id || created.task_id || created.request_id;
+if (!id) throw new Error("video request failed");
+return { id };`;
   } else if (tab === 'python') {
     noteEl.textContent = '使用官方 openai Python SDK（对话、流式、生图 n=1..4）。';
     codeEl.textContent = `from openai import OpenAI
@@ -4010,6 +4111,7 @@ function renderPool(){
     if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
     if (st === 'error' && !(a.enabled && a.ok === false)) return false;
     if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
+    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
     if (st === 'disabled' && a.enabled) return false;
     if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
     if (q) {
@@ -4345,6 +4447,7 @@ function _normTaskStatus(st){
   if (st === 'processing' || st === 'running') return 'processing';
   if (st === 'queued' || st === 'pending') return 'queued';
   if (st === 'failed' || st === 'error') return 'failed';
+  if (st === 'cancelled' || st === 'canceled') return 'cancelled';
   return st || '';
 }
 
@@ -4441,7 +4544,7 @@ function renderTasks(){
     const norm = _normTaskStatus(item.status);
     const active = norm === 'queued' || norm === 'processing';
     const cls = norm === 'succeeded' ? 'ok' : norm === 'failed' ? 'bad'
-              : norm === 'processing' ? 'info' : 'warn';
+              : norm === 'processing' ? 'info' : norm === 'cancelled' ? 'mute' : 'warn';
     const accountLabel = accounts.find(a => a.id === item.account)?.label;
     const accountText = accountLabel ? accountLabel + ' (' + item.account + ')' : item.account;
     const akObj = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
@@ -4470,7 +4573,7 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        ${active ? '' : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
+        ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
       </td>
     </tr>`;
   }).join('');
@@ -4548,6 +4651,13 @@ $('taskBody')?.addEventListener('click', (e) => {
     }
     return;
   }
+  const cancelBtn = e.target.closest('button[data-cancel-task]');
+  if (cancelBtn) {
+    let tid = cancelBtn.dataset.cancelTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    cancelTask(tid);
+    return;
+  }
   const btn = e.target.closest('button[data-del-task]');
   if (!btn) return;
   try { delTask(decodeURIComponent(btn.dataset.delTask)); }
@@ -4606,6 +4716,14 @@ async function loadTasks(limit = taskHistoryLimit){
   }finally{
     if (seq === taskLoadSequence) more.disabled = false;
   }
+}
+async function cancelTask(id){
+  if (!confirm(LANG === 'en' ? `Cancel active task ${id}?` : `确定取消正在排队/处理中的任务 ${id}？`)) return;
+  try{
+    await api('/admin/tasks/' + encodeURIComponent(id) + '/cancel', {method:'POST'});
+    toast(LANG === 'en' ? 'Task cancelled' : '已发送取消信号并标记为 cancelled', 'ok');
+    loadTasks();
+  }catch(e){ toast('取消失败：' + e.message, 'bad'); }
 }
 async function delTask(id){
   try{ await api('/admin/tasks/' + encodeURIComponent(id), {method:'DELETE'}); loadTasks(); }
@@ -5882,6 +6000,7 @@ async function loadMaintenance(){
     if ($('mtInterval')) $('mtInterval').value = String(d.keepalive_interval_min || 15);
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
+    if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
     if ($('mtLastDigest')) $('mtLastDigest').textContent = d.last_digest_date ? `上次日报发送日期：${d.last_digest_date}` : '尚未推送过日报';
   }catch(_){}
 }
@@ -5891,6 +6010,7 @@ async function saveMaintenance(){
     keepalive_interval_min: Number($('mtInterval')?.value || 15),
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
+    daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
   };
   try{
     await api('/admin/maintenance', {method:'PUT', body: JSON.stringify(payload)});

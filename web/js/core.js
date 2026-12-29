@@ -390,7 +390,7 @@ function renderApiKeys(){
       <td>
         <button type="button" class="ghost mini" data-ak-act="test" data-ak-id="${safeId}">测试</button>
         <button type="button" class="ghost mini" data-ak-act="rotate" data-ak-id="${safeId}">轮换</button>
-        ${(k.daily_limit > 0 || k.daily_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
+        ${(k.daily_limit > 0 || k.daily_count > 0 || k.monthly_limit > 0 || k.monthly_count > 0 || k.rpm_limit > 0) ? `<button type="button" class="ghost mini" data-ak-act="reset" data-ak-id="${safeId}">重置配额</button>` : ''}
         <button type="button" class="ghost mini" data-ak-act="edit" data-ak-id="${safeId}">编辑</button>
         <button type="button" class="danger mini" data-ak-act="del" data-ak-id="${safeId}">删除</button>
       </td>
@@ -599,10 +599,17 @@ async function rotateApiKey(kid){
 
 async function resetApiKeyUsage(kid){
   const hit = _apiKeys.find(x => x.id === kid);
-  if (!confirm(`确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`)) return;
+  const hasMonthly = !!(hit && (hit.monthly_limit > 0 || hit.monthly_count > 0));
+  const msg = hasMonthly
+    ? `确定重置 API Key「${hit ? hit.name : kid}」的今日、本月配额与限流计数？`
+    : `确定重置 API Key「${hit ? hit.name : kid}」的今日配额与限流计数？`;
+  if (!confirm(msg)) return;
   try{
-    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {method:'POST'});
-    toast('已重置今日配额与 RPM 计数', 'ok');
+    await api('/admin/apikeys/' + encodeURIComponent(kid) + '/reset-usage', {
+      method:'POST',
+      body: JSON.stringify({reset_monthly: hasMonthly}),
+    });
+    toast(hasMonthly ? '已重置今日/本月配额与 RPM 计数' : '已重置今日配额与 RPM 计数', 'ok');
     loadApiKeys();
   }catch(e){ toast('重置失败：' + e.message, 'bad'); }
 }
@@ -662,7 +669,40 @@ function selectSnippetTab(tab){
         ]
       }]
     }, null, 2) +
-    `\n\n# 备注：muse-video / muse-video-2.0 也支持内置 grok2api-video 脚本（返回 request_id）；\n# 若需在无限画布上传视频/音频参考素材进行编辑或续拍，可在自定义脚本中调用 POST /v1/videos（JSON 含 images / videos / audios / video_mode）。`;
+    `\n\n# 备注：muse-video / muse-video-2.0 也支持内置 grok2api-video 脚本（返回 request_id）；\n# 若需在无限画布上传视频/音频参考素材进行编辑或续拍，请切换到上方「无限画布 Video 2.0 脚本」标签页复制自定义脚本。`;
+  } else if (tab === 'canvas-video') {
+    noteEl.textContent = '在无限画布中新建「自定义视频脚本」并粘贴下方代码，解锁多图/参考视频/音频与 edit/extend 全能力。';
+    codeEl.textContent = `const { model, prompt, images, videos, audios, taskId, options, baseUrl, utils } = params;
+if (taskId) {
+  const state = await utils.http.get("/videos/" + encodeURIComponent(taskId));
+  if (state.status === "failed" || state.status === "cancelled") {
+    return { status: "failed" };
+  }
+  const rawUrl = state.video_url || state.url || state.video?.url || state.result?.url;
+  if (rawUrl) {
+    const url = /^(?:https?:|data:|blob:|asset:)/i.test(rawUrl)
+      ? rawUrl
+      : new URL(rawUrl, baseUrl).toString();
+    return { status: "completed", result: { url } };
+  }
+  return { status: "pending" };
+}
+const toUrl = async (src) => (src.startsWith("blob:") ? await utils.toDataUrl(src) : src);
+const body = {
+  model: model || "muse-video-2.0",
+  prompt,
+  duration: Number(options.seconds) || 6,
+  aspect_ratio: options.ratio && options.ratio !== "auto" ? options.ratio : undefined,
+  resolution: options.resolution || undefined,
+  video_mode: options.videoMode || options.mode === "edit" ? "edit" : (options.mode === "extend" ? "extend" : undefined),
+};
+if (images.length) body.images = await Promise.all(images.map(toUrl));
+if (videos.length) body.videos = await Promise.all(videos.map(toUrl));
+if (audios.length) body.audios = await Promise.all(audios.map(toUrl));
+const created = await utils.http.post("/videos", body);
+const id = created.id || created.task_id || created.request_id;
+if (!id) throw new Error("video request failed");
+return { id };`;
   } else if (tab === 'python') {
     noteEl.textContent = '使用官方 openai Python SDK（对话、流式、生图 n=1..4）。';
     codeEl.textContent = `from openai import OpenAI

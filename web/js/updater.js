@@ -450,6 +450,7 @@ async function loadMaintenance(){
     if ($('mtInterval')) $('mtInterval').value = String(d.keepalive_interval_min || 15);
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
+    if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
     if ($('mtLastDigest')) $('mtLastDigest').textContent = d.last_digest_date ? `上次日报发送日期：${d.last_digest_date}` : '尚未推送过日报';
   }catch(_){}
 }
@@ -459,6 +460,7 @@ async function saveMaintenance(){
     keepalive_interval_min: Number($('mtInterval')?.value || 15),
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
+    daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
   };
   try{
     await api('/admin/maintenance', {method:'PUT', body: JSON.stringify(payload)});

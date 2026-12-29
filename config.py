@@ -167,6 +167,10 @@ class Config:
         default_factory=lambda: _env("MUSE2API_IP_DENYLIST", "").strip())
     metrics_public: bool = field(
         default_factory=lambda: _env("MUSE2API_METRICS_PUBLIC", "0").strip() == "1")
+    trust_proxy: bool = field(
+        default_factory=lambda: _env("MUSE2API_TRUST_PROXY", "0").strip() == "1")
+    trusted_proxies: str = field(
+        default_factory=lambda: _env("MUSE2API_TRUSTED_PROXIES", "").strip())
 
     @property
     def data_dir(self) -> str:

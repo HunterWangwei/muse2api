@@ -13,6 +13,7 @@ function _normTaskStatus(st){
   if (st === 'processing' || st === 'running') return 'processing';
   if (st === 'queued' || st === 'pending') return 'queued';
   if (st === 'failed' || st === 'error') return 'failed';
+  if (st === 'cancelled' || st === 'canceled') return 'cancelled';
   return st || '';
 }
 
@@ -109,7 +110,7 @@ function renderTasks(){
     const norm = _normTaskStatus(item.status);
     const active = norm === 'queued' || norm === 'processing';
     const cls = norm === 'succeeded' ? 'ok' : norm === 'failed' ? 'bad'
-              : norm === 'processing' ? 'info' : 'warn';
+              : norm === 'processing' ? 'info' : norm === 'cancelled' ? 'mute' : 'warn';
     const accountLabel = accounts.find(a => a.id === item.account)?.label;
     const accountText = accountLabel ? accountLabel + ' (' + item.account + ')' : item.account;
     const akObj = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
@@ -138,7 +139,7 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        ${active ? '' : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
+        ${active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`}
       </td>
     </tr>`;
   }).join('');
@@ -216,6 +217,13 @@ $('taskBody')?.addEventListener('click', (e) => {
     }
     return;
   }
+  const cancelBtn = e.target.closest('button[data-cancel-task]');
+  if (cancelBtn) {
+    let tid = cancelBtn.dataset.cancelTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    cancelTask(tid);
+    return;
+  }
   const btn = e.target.closest('button[data-del-task]');
   if (!btn) return;
   try { delTask(decodeURIComponent(btn.dataset.delTask)); }
@@ -274,6 +282,14 @@ async function loadTasks(limit = taskHistoryLimit){
   }finally{
     if (seq === taskLoadSequence) more.disabled = false;
   }
+}
+async function cancelTask(id){
+  if (!confirm(LANG === 'en' ? `Cancel active task ${id}?` : `确定取消正在排队/处理中的任务 ${id}？`)) return;
+  try{
+    await api('/admin/tasks/' + encodeURIComponent(id) + '/cancel', {method:'POST'});
+    toast(LANG === 'en' ? 'Task cancelled' : '已发送取消信号并标记为 cancelled', 'ok');
+    loadTasks();
+  }catch(e){ toast('取消失败：' + e.message, 'bad'); }
 }
 async function delTask(id){
   try{ await api('/admin/tasks/' + encodeURIComponent(id), {method:'DELETE'}); loadTasks(); }

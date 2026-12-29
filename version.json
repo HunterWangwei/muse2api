@@ -1,17 +1,17 @@
 {
-  "version": "1.6.40",
+  "version": "1.6.41",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.6.40 全量功能增强与无限画布（hetun925/infinite-canvas）深度适配：POST /v1/videos 与 /v1/videos/generations 支持 multipart/form-data（input_reference）与 JSON（ratio/resolution_name/reference_images），返回 request_id；/v1/images/generations 与 /v1/images/edits 支持 n=1..4 并发多图与 size=auto；内置一键生成多客户端配置（无限画布 / OpenAI Python & Node / Claude Code / LobeChat / cURL）。",
-    "安全与配额精细化：新增全局 IP 黑白名单（MUSE2API_IP_ALLOWLIST / MUSE2API_IP_DENYLIST）与子密钥 allowed_ips（CIDR）；子密钥新增并发上限 max_concurrency、月/总量限额与端点限制 allowed_endpoints，并新增自助查询端点 GET /v1/usage 与 /v1/dashboard/billing/usage。",
-    "高可用与运维监控：新增账号健康分与智能熔断器（连续失败自动熔断冷却、择优调度）；新增代理池管理（批量导入、出口 IP/延迟检测、批量/轮询分配）；新增用量统计 SVG 仪表盘（/admin/analytics）、Prometheus /metrics 指标端点、配置备份与合并/覆盖恢复、定时保活间隔与每日日报 Webhook。",
-    "媒体与测试页升级：媒体库关联生成任务提示词/模型并支持搜索与收藏保护（防过期自动清理误删）；接口测试页新增多图并发/多行批量提示词出图，以及视频编辑/续拍（video_mode）与视频/音频参考素材上传。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
+    "1.6.41 全站体检与安全/可靠性加固：支持反向代理可信 IP 提取（MUSE2API_TRUST_PROXY / MUSE2API_TRUSTED_PROXIES，防 X-Forwarded-For 伪造）；备份导入增加 Webhook SSRF、代理与 IP/端点校验，并禁止脱敏备份使用 replace 覆盖模式防止误清账号与密钥。",
+    "新增任务主动取消能力：管理台新增 POST /admin/tasks/{tid}/cancel 与任务列表「取消」按钮，业务端新增 POST /v1/videos/{tid}/cancel（含子密钥归属校验），排队/生成/并行双路均支持 stop_event 协作终止且不计入失败或熔断。",
+    "媒体元数据持久化与参数容错：同步生图（/v1/images/generations、/v1/images/edits）与异步任务均持久化提示词/模型/耗时至 media_meta.json，取消收藏或清理任务记录后仍完整保留；VideoRequest 的 duration/seconds 支持解析 \"5s\" / \"6.0\" 等字符串。",
+    "体验完善与全量英文 i18n：接入每日定时自动刷新额度开关（daily_quota_refresh）、账号池「熔断中」筛选、一键复制「无限画布 Video 2.0 自定义多素材脚本」、月配额一键重置，并补齐 v1.6.40–v1.6.41 全部新增文案的英文翻译。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.6.40 major release & Infinite Canvas (hetun925/infinite-canvas) compatibility: POST /v1/videos & /v1/videos/generations now accept multipart/form-data (input_reference) and JSON (ratio/resolution_name/reference_images) and return request_id; /v1/images/generations & /v1/images/edits support parallel n=1..4 and size=auto; adds one-click multi-client config snippet generator.",
-    "Security & fine-grained sub-key controls: adds global IP allowlist/denylist (MUSE2API_IP_ALLOWLIST / MUSE2API_IP_DENYLIST) and per-key allowed_ips (CIDR); adds max_concurrency, monthly_limit, total_limit, allowed_endpoints, and self-service GET /v1/usage & /v1/dashboard/billing/usage.",
-    "Reliability & operations: adds account health score & smart circuit breaker, managed proxy pool (CRUD, batch import, exit-IP/latency test, bulk/round-robin assign), SVG usage analytics dashboard (/admin/analytics), Prometheus /metrics, config backup & restore (merge/replace), and configurable keepalive interval with daily Webhook digest.",
-    "Media & Playground upgrades: media library links task prompt/model metadata with prompt search and favorite protection from retention cleanup; Playground adds multi-image/batch-prompt generation and video edit/extend (video_mode) with video/audio reference uploads. Extension stays 1.0.4 and userscript 1.1.3."
+    "1.6.41 full-site audit & hardening: adds trusted reverse-proxy client IP extraction (MUSE2API_TRUST_PROXY / MUSE2API_TRUSTED_PROXIES) immune to header spoofing; validates Webhook SSRF, proxy configs, and key IPs/endpoints during backup import, and blocks redacted backups from destructive replace mode.",
+    "Active task cancellation: adds POST /admin/tasks/{tid}/cancel (with Cancel button in Tasks UI) and POST /v1/videos/{tid}/cancel (with key-ownership enforcement); propagates stop_event across queued, active, and hedged video workers without triggering failure webhooks or circuit breakers.",
+    "Persistent media metadata & input resilience: persists prompt/model/elapsed into media_meta.json for both sync image endpoints and async tasks so metadata survives unfavoriting and task clearing; coerces string durations such as '5s' or '6.0' on VideoRequest.",
+    "UX polish & full English i18n: wires daily_quota_refresh in the maintenance scheduler, adds a Circuit open filter in Account Pool, adds a ready-to-paste Infinite Canvas Video 2.0 custom script tab in Client Snippets, resets monthly quota alongside daily quota, and adds English translations for all v1.6.40–v1.6.41 UI labels. Extension stays 1.0.4 and userscript 1.1.3."
   ]
 }

@@ -176,9 +176,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.40")
+            return str(json.load(handle).get("version") or "1.6.41")
     except Exception:
-        return "1.6.40"
+        return "1.6.41"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -805,12 +805,44 @@ def _record_audit(event: str, detail: str = "", target: str = "", actor: str = "
         _AUDIT_LOG.append(entry)
 
 
+def _trusted_proxy_networks() -> list:
+    raw = str(getattr(CFG, "trusted_proxies", "") or "").strip()
+    if raw:
+        return _parse_ip_networks(raw)
+    if getattr(CFG, "trust_proxy", False):
+        return _parse_ip_networks("127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
+    return []
+
+
 def _client_ip(request: Request | None) -> str:
+    import ipaddress
     if request is None:
         return ""
-    if request.client and request.client.host:
-        return str(request.client.host)
-    return ""
+    peer = str(request.client.host) if (request.client and request.client.host) else ""
+    trusted = _trusted_proxy_networks()
+    if not trusted or not peer or not _ip_in_networks(peer, trusted):
+        return peer
+    hdrs = getattr(request, "headers", None)
+    if hdrs is None:
+        return peer
+    for hdr_name in ("cf-connecting-ip", "x-real-ip"):
+        val = str(hdrs.get(hdr_name) or "").strip()
+        if val:
+            try:
+                return str(ipaddress.ip_address(val))
+            except ValueError:
+                pass
+    xff = str(hdrs.get("x-forwarded-for") or "").strip()
+    if xff:
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        for cand in reversed(parts):
+            try:
+                ip_str = str(ipaddress.ip_address(cand))
+            except ValueError:
+                continue
+            if not _ip_in_networks(ip_str, trusted):
+                return ip_str
+    return peer
 
 
 def _check_auth_fail_limit(client_ip: str) -> None:
@@ -1388,6 +1420,22 @@ class VideoRequest(BaseModel):
     image_url: Any = None
     input_reference: Any = None
     reference_image: str | None = None
+
+    @field_validator("duration", "seconds", mode="before")
+    @classmethod
+    def _coerce_duration(cls, value):
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return int(value)
+        s = str(value).strip().lower()
+        if not s:
+            return None
+        s = re.sub(r"(?:sec(?:onds?)?|秒|s)$", "", s).strip()
+        try:
+            return int(float(s))
+        except ValueError:
+            raise ValueError(f"Invalid duration value: {value}") from None
 
 
 class ChatMessage(BaseModel):
@@ -2178,12 +2226,19 @@ def _generation_callback(callback, *args):
             log.warning("Task metadata callback failed: %s", type(exc).__name__)
 
 
+_TASK_STOP_LOCK = threading.Lock()
+_TASK_STOP_EVENTS: dict[str, threading.Event] = {}
+
+
 def _run_generation(prompt: str, kind: str, timeout: int,
                     account_id: str | None = None, on_progress=None,
                     reference_image: str | None = None,
                     reference_images: list[str] | None = None,
                     on_acquired=None, on_account=None, on_queue=None, on_error=None,
-                    allowed_ids: set[str] | None = None) -> tuple[dict, str | None]:
+                    allowed_ids: set[str] | None = None,
+                    stop_event: threading.Event | None = None) -> tuple[dict, str | None]:
+    if stop_event is not None and stop_event.is_set():
+        raise MuseCancelledError("任务已手动取消")
     if not any(a.get("enabled", True) and a.get("cookies")
                and (allowed_ids is None or a["id"] in allowed_ids)
                for a in store.accounts):
@@ -2195,18 +2250,23 @@ def _run_generation(prompt: str, kind: str, timeout: int,
     _generation_callback(on_queue, queued)
     if not acquired:
         raise MuseGenerationError("排队时限已到，尚未开始生成；请稍后重试或调整独立排队时限")
+    if stop_event is not None and stop_event.is_set():
+        GEN_LOCK.release()
+        raise MuseCancelledError("任务已手动取消")
     if (kind == "video" and not account_id and VIDEO_HEDGE and _overload_recent()
             and _idle_account_count("video", allowed_ids=allowed_ids) >= 2 and GEN_LOCK.acquire(blocking=False)):
         # Both slots now belong to the two parallel attempts, which release them.
         return _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image,
                                       reference_images, on_acquired, on_account, on_queue,
-                                      on_error, queued, queue_timeout, allowed_ids=allowed_ids)
+                                      on_error, queued, queue_timeout, allowed_ids=allowed_ids,
+                                      stop_event=stop_event)
     try:
         return _run_generation_locked(prompt, kind, timeout, account_id,
                                       on_progress, reference_image, reference_images,
                                       on_acquired=on_acquired, on_account=on_account,
                                       on_queue=on_queue, on_error=on_error,
                                       queued=queued, queue_timeout=queue_timeout,
+                                      stop_event=stop_event,
                                       allowed_ids=allowed_ids)
     finally:
         GEN_LOCK.release()
@@ -2236,16 +2296,32 @@ def _hedge_error(errors: list[BaseException]) -> BaseException:
 
 def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, reference_images,
                            on_acquired, on_account, on_queue, on_error, queued, queue_timeout,
-                           allowed_ids: set[str] | None = None):
+                           allowed_ids: set[str] | None = None,
+                           stop_event: threading.Event | None = None):
     """Run one video on two accounts at once; the first delivered video wins.
 
     The caller already holds two GEN_LOCK slots; each branch releases one.
     """
     results: "queue.Queue[tuple[int, bool, Any]]" = queue.Queue()
     stops = [threading.Event(), threading.Event()]
+    if stop_event is not None and stop_event.is_set():
+        stops[0].set()
+        stops[1].set()
     once = threading.Lock()
     acquired_sent = [False]
     best_progress = [0]
+
+    def _watch_parent():
+        if stop_event is None:
+            return
+        while not (stops[0].is_set() and stops[1].is_set()):
+            if stop_event.wait(0.2):
+                stops[0].set()
+                stops[1].set()
+                return
+
+    if stop_event is not None:
+        threading.Thread(target=_watch_parent, daemon=True, name="muse-hedge-cancel").start()
 
     def acquired_once():
         with once:
@@ -2274,6 +2350,7 @@ def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, 
         except BaseException as exc:  # noqa: BLE001 - reported to the waiting caller
             results.put((index, False, exc))
         finally:
+            stops[index].set()
             GEN_LOCK.release()
 
     log.warning("【并行生成】muse.ai 近 %.0f 分钟内出现过载，本次视频同时在 2 个账号上生成，先出片者为准",
@@ -2732,6 +2809,10 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
     def worker():
         timing = TaskTiming(store, tid)
         t0 = time.monotonic()
+        stop_ev = threading.Event()
+        with _TASK_STOP_LOCK:
+            _TASK_STOP_EVENTS[tid] = stop_ev
+        resolved_model = resolve_model(req.model, default="muse-image")
         def _on_acquired():
             timing.acquired()
             store.update_task(tid, progress=5)
@@ -2744,25 +2825,39 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 reference_images=reference_images,
                 on_progress=lambda p: store.update_task(tid, progress=p),
                 on_acquired=_on_acquired, on_account=timing.account,
-                on_queue=timing.queued, on_error=timing.error, **gen_kw)
+                on_queue=timing.queued, on_error=timing.error,
+                stop_event=stop_ev, **gen_kw)
             # Store only media metadata, not large base64 payloads or reference credentials.
             img_url = media_url(res["filename"])
+            fin = timing.finish()
             store.update_task(tid, status="completed", progress=100, account=acc_id,
-                              **timing.finish(),
+                              model=resolved_model, **fin,
                               url=img_url,
                               result={**{k: res[k] for k in ("filename", "size", "kind")},
                                       "url": img_url})
-            _record_usage("image", resolve_model(req.model, default="muse-image"),
+            if hasattr(store, "set_media_info"):
+                _disp_model = (req.model or "").strip() if (req.model or "").strip().lower() in _MODEL_MAP else resolved_model
+                store.set_media_info(res["filename"], prompt=req.prompt, model=_disp_model,
+                                     account=acc_id or "", elapsed=time.monotonic() - t0, task_id=tid)
+            _record_usage("image", resolved_model,
                           {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
             _emit_webhook("task_completed", {"task_id": tid, "kind": "image", "account": acc_id,
                                              "url": img_url, "prompt": req.prompt[:160]})
+        except MuseCancelledError as exc:
+            store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
         except Exception as exc:  # noqa: BLE001
+            if stop_ev.is_set():
+                store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                return
             store.update_task(tid, status="failed", error=str(exc),
                               **timing.finish())
-            _record_usage("image", resolve_model(req.model, default="muse-image"),
+            _record_usage("image", resolved_model,
                           {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
             _emit_webhook("task_failed", {"task_id": tid, "kind": "image",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+        finally:
+            with _TASK_STOP_LOCK:
+                _TASK_STOP_EVENTS.pop(tid, None)
 
     threading.Thread(target=worker, daemon=True).start()
     return JSONResponse(status_code=202, content={
@@ -2819,6 +2914,13 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
         with _apikey_slot(principal):
             results, acc_id = await _generate_images_batch(
                 req, prompt, ref_images, timeout, allowed_ids, principal)
+        elapsed_s = time.monotonic() - t0
+        if hasattr(store, "set_media_info"):
+            _disp_model = (req.model or "").strip() if (req.model or "").strip().lower() in _MODEL_MAP else resolved_model
+            for _item_res in results:
+                if isinstance(_item_res, dict) and _item_res.get("filename"):
+                    store.set_media_info(_item_res["filename"], prompt=req.prompt,
+                                         model=_disp_model, account=acc_id or "", elapsed=elapsed_s)
         _record_usage("image", resolved_model, principal, acc_id, True, t0)
     except HTTPException:
         raise
@@ -2968,6 +3070,13 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
         with _apikey_slot(principal):
             results, acc_id = await _generate_images_batch(
                 req_obj, full_prompt, ref_image_data, gen_timeout, allowed_ids, principal)
+        elapsed_s = time.monotonic() - t0
+        if hasattr(store, "set_media_info"):
+            _disp_model = (req_obj.model or "").strip() if (req_obj.model or "").strip().lower() in _MODEL_MAP else resolved_model
+            for _item_res in results:
+                if isinstance(_item_res, dict) and _item_res.get("filename"):
+                    store.set_media_info(_item_res["filename"], prompt=req_obj.prompt,
+                                         model=_disp_model, account=acc_id or "", elapsed=elapsed_s)
         _record_usage("image", resolved_model, principal, acc_id, True, t0)
     except HTTPException:
         raise
@@ -3130,40 +3239,81 @@ async def create_video(req: VideoRequest, principal: dict | None = None):
     def worker():
         timing = TaskTiming(store, task["id"])
         t0 = time.monotonic()
+        tid = task["id"]
+        stop_ev = threading.Event()
+        with _TASK_STOP_LOCK:
+            _TASK_STOP_EVENTS[tid] = stop_ev
         def _on_acquired():
             timing.acquired()
-            store.update_task(task["id"], progress=15)
+            store.update_task(tid, progress=15)
         try:
             def prog_cb(p):
-                store.update_task(task["id"], progress=p)
+                store.update_task(tid, progress=p)
             gen_kw = {}
             if allowed_ids is not None:
                 gen_kw["allowed_ids"] = allowed_ids
             res, acc_id = _run_generation(prompt, "video", timeout, on_progress=prog_cb,
                                           reference_images=ref_images, on_acquired=_on_acquired, on_account=timing.account,
-                on_queue=timing.queued, on_error=timing.error, **gen_kw)
+                on_queue=timing.queued, on_error=timing.error, stop_event=stop_ev, **gen_kw)
             vurl = media_url(res["filename"])
-            store.update_task(task["id"], status="completed", progress=100, account=acc_id,
-                              **timing.finish(),
+            fin = timing.finish()
+            store.update_task(tid, status="completed", progress=100, account=acc_id,
+                              **fin,
                               video_completed_at=res.get("video_completed_at"), url=vurl,
                               video={"url": vurl},
                               result={"url": vurl,
                                       "filename": res["filename"],
                                       "bytes": res["size"], "kind": res["kind"]})
+            if hasattr(store, "set_media_info"):
+                _disp_model = (req.model or "").strip() if (req.model or "").strip().lower() in _MODEL_MAP else resolved_model
+                store.set_media_info(res["filename"], prompt=req.prompt, model=_disp_model,
+                                     account=acc_id or "", elapsed=time.monotonic() - t0, task_id=tid)
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, acc_id, True, t0)
-            _emit_webhook("task_completed", {"task_id": task["id"], "kind": "video", "account": acc_id,
+            _emit_webhook("task_completed", {"task_id": tid, "kind": "video", "account": acc_id,
                                              "url": vurl, "prompt": req.prompt[:160]})
+        except MuseCancelledError as exc:
+            store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
         except Exception as exc:  # noqa: BLE001
-            store.update_task(task["id"], status="failed",
+            if stop_ev.is_set():
+                store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                return
+            store.update_task(tid, status="failed",
                               **timing.finish(), error=str(exc))
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, None, False, t0)
-            _emit_webhook("task_failed", {"task_id": task["id"], "kind": "video",
+            _emit_webhook("task_failed", {"task_id": tid, "kind": "video",
                                           "error": str(exc)[:300], "prompt": req.prompt[:160]})
+        finally:
+            with _TASK_STOP_LOCK:
+                _TASK_STOP_EVENTS.pop(tid, None)
 
     threading.Thread(target=worker, daemon=True).start()
     return {"id": task["id"], "task_id": task["id"], "request_id": task["id"],
             "object": "video.task", "status": "queued",
             "progress": 10, "created_at": task["created_at"]}
+
+
+def _cancel_task(tid: str) -> dict:
+    task = store.get_task(tid)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if task.get("status") not in ("queued", "processing", "pending", "running"):
+        raise HTTPException(409, f"当前状态 ({task.get('status')}) 不允许取消")
+    with _TASK_STOP_LOCK:
+        ev = _TASK_STOP_EVENTS.get(tid)
+        if ev is not None:
+            ev.set()
+    updated = store.update_task(tid, status="cancelled", error="任务已手动取消")
+    return updated or task
+
+
+@app.post("/v1/videos/{task_id}/cancel")
+def cancel_video_task(task_id: str, principal: dict = Depends(api_auth_readonly)):
+    t = store.get_task(task_id)
+    if not t or (t.get("kind") and t.get("kind") != "video"):
+        raise HTTPException(404, "task 不存在")
+    _check_task_key_access(principal, t)
+    updated = _cancel_task(task_id)
+    return {"ok": True, "id": task_id, "status": updated.get("status", "cancelled")}
 
 
 @app.get("/v1/videos/{task_id}")
@@ -3956,7 +4106,7 @@ _AUDIT_CATEGORIES = {
                  "subkey_deleted", "subkey_rotated", "subkey_reset_usage", "auth_rate_limited", "ip_blocked"},
     "account": {"account_added", "account_deleted", "account_cookies_updated",
                 "account_disable_error", "account_enable_all", "circuit_cleared", "proxy_assigned"},
-    "system": {"tasks_cleared", "storage_cleanup", "online_upgrade", "backup_exported", "backup_imported",
+    "system": {"tasks_cleared", "task_cancelled", "storage_cleanup", "online_upgrade", "backup_exported", "backup_imported",
                "maintenance_updated", "webhook_updated"},
 }
 
@@ -4566,6 +4716,32 @@ def import_config_backup(payload: dict = Body(...), _=Depends(auth)):
     mode = str(payload.get("mode") or "merge").strip().lower()
     if mode not in ("merge", "replace"):
         raise HTTPException(400, "mode 仅支持 merge 或 replace")
+    wh = bundle.get("webhook")
+    if isinstance(wh, dict) and (wh.get("enabled") or wh.get("url")):
+        fmt = str(wh.get("format") or "generic").strip().lower()
+        if fmt not in WEBHOOK_FORMATS:
+            raise HTTPException(400, f"备份中的 Webhook format 无效: {fmt}")
+        _validate_webhook_url(str(wh.get("url") or ""))
+    px_list = bundle.get("proxies")
+    if isinstance(px_list, list):
+        for p_item in px_list:
+            if isinstance(p_item, dict) and isinstance(p_item.get("proxy"), dict) and p_item["proxy"].get("server"):
+                px_raw = {"server": p_item["proxy"]["server"], "username": p_item["proxy"].get("username") or ""}
+                if p_item["proxy"].get("password"):
+                    px_raw["password"] = p_item["proxy"]["password"]
+                try:
+                    AccountProxy.model_validate(px_raw)
+                except ValidationError as exc:
+                    raise HTTPException(400, f"备份中的代理配置无效: {exc.errors()[0].get('msg')}") from None
+    ak_list = bundle.get("api_keys")
+    if isinstance(ak_list, list):
+        for k_item in ak_list:
+            if not isinstance(k_item, dict):
+                continue
+            if "allowed_ips" in k_item and k_item["allowed_ips"]:
+                _validate_allowed_ips(k_item["allowed_ips"])
+            if "allowed_endpoints" in k_item and k_item["allowed_endpoints"]:
+                _validate_allowed_endpoints(k_item["allowed_endpoints"])
     try:
         counts = store.import_backup(bundle, mode=mode)
     except ValueError as exc:
@@ -5344,6 +5520,13 @@ def admin_tasks(limit: int = 50, _=Depends(auth)):
     return {"tasks": tasks, "total": total, "truncated": total > len(tasks)}
 
 
+@app.post("/admin/tasks/{tid}/cancel")
+def cancel_admin_task(tid: str, _=Depends(auth)):
+    updated = _cancel_task(tid)
+    _record_audit("task_cancelled", "手动取消任务", target=tid)
+    return {"ok": True, "id": tid, "status": updated.get("status", "cancelled")}
+
+
 @app.delete("/admin/tasks/{tid}")
 def del_task(tid: str, _=Depends(auth)):
     try:
@@ -5418,9 +5601,16 @@ def admin_media(_=Depends(auth)):
         item = {"name": name, "url": media_url(name), "bytes": info.st_size,
                 "mtime": int(info.st_mtime), "kind": "video" if is_video else "image",
                 "favorite": name in fav_names}
+        stored_meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
+        if stored_meta:
+            for mk in ("task_id", "prompt", "model", "account", "elapsed"):
+                if stored_meta.get(mk):
+                    item[mk] = stored_meta[mk]
         meta = task_by_file.get(name)
         if meta:
-            item.update(meta)
+            for mk, mv in meta.items():
+                if not item.get(mk) and mv:
+                    item[mk] = mv
         if is_video:
             from urllib.parse import quote
             item["thumbnail_url"] = f"/v1/media/{quote(name, safe='')}/thumbnail?v={source_version(info)}"
@@ -5868,12 +6058,24 @@ async def _keepalive_loop():
             mt = store.get_maintenance()
             lt = time.localtime()
             today = time.strftime("%Y-%m-%d", lt)
+            trigger_hour = int(mt.get("daily_digest_hour") or 9)
+            if (mt.get("daily_quota_refresh")
+                    and lt.tm_hour >= trigger_hour
+                    and mt.get("last_quota_refresh_date") != today):
+                for acc in store.list_accounts():
+                    if acc.get("enabled", True) and acc.get("ok") is not False:
+                        try:
+                            await asyncio.to_thread(_probe_account_sync, acc["id"], True)
+                            await asyncio.sleep(1.0)
+                        except Exception:
+                            pass
+                store.save_maintenance({"last_quota_refresh_date": today})
             if (mt.get("daily_digest_enabled")
-                    and lt.tm_hour >= int(mt.get("daily_digest_hour") or 9)
+                    and lt.tm_hour >= trigger_hour
                     and mt.get("last_digest_date") != today):
                 await asyncio.to_thread(_run_daily_digest_sync)
         except Exception as e:  # noqa: BLE001
-            log.warning("【每日日报】发送异常: %s", type(e).__name__)
+            log.warning("【每日维护/日报】执行异常: %s", type(e).__name__)
         KEEPALIVE_STATE["next_run"] = int(time.time()) + interval_min * 60
         await asyncio.sleep(interval_min * 60)
 

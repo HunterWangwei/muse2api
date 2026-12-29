@@ -446,6 +446,7 @@ function renderPool(){
     if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
     if (st === 'error' && !(a.enabled && a.ok === false)) return false;
     if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
+    if (st === 'circuit' && !(a.enabled && a.circuit_open_left > 0)) return false;
     if (st === 'disabled' && a.enabled) return false;
     if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
     if (q) {
