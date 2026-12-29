@@ -26,7 +26,9 @@ def _load_dotenv():
                     continue
                 k, v = s.split("=", 1)
                 k = k.strip()
-                v = v.strip().strip("'\"")
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
                 if k and (k not in os.environ or (k == "MUSE2API_KEY" and not API_KEY_FROM_ENV)):
                     os.environ[k] = v
     except OSError:

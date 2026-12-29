@@ -48,12 +48,15 @@ function renderTemplatesTable(){
   }
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
+    const vars = Array.isArray(t.variables) && t.variables.length
+      ? ' ' + t.variables.map(v => `<span class="badge purple mono">{{${esc(v.name)}}}</span>`).join('')
+      : '';
     const act = t.builtin
       ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
       : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
         `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
         `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
-    return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
+    return `<tr><td><b>${esc(t.name)}</b>${vars}</td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
 }
@@ -68,6 +71,39 @@ $('tplTableBody')?.addEventListener('click', (e) => {
   else if (act === 'edit') editTemplateItem(tid);
   else if (act === 'del') deleteTemplateItem(tid);
 });
+
+function _renderTemplateVarsBar(kind, tpl){
+  const barId = kind === 'chat' ? 'tplVarsChat' : kind === 'image' ? 'tplVarsImg' : 'tplVarsVid';
+  const targetId = kind === 'chat' ? 'chatPrompt' : kind === 'image' ? 'imgPrompt' : 'vidPrompt';
+  const bar = $(barId);
+  if (!bar) return;
+  const vars = Array.isArray(tpl && tpl.variables) ? tpl.variables : [];
+  if (!vars.length) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  bar.style.display = 'flex';
+  bar.innerHTML = vars.map(v =>
+    `<label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px">` +
+    `<span class="mono" style="color:var(--muted)">${esc(v.name)}</span>` +
+    `<input type="text" data-tpl-var="${esc(v.name)}" value="${esc(v.default || '')}" placeholder="${esc(v.default || v.name)}" style="width:130px;padding:3px 6px;font-size:12px">` +
+    `</label>`
+  ).join('');
+  const raw = String(tpl.prompt || '');
+  const apply = () => {
+    const map = {};
+    bar.querySelectorAll('input[data-tpl-var]').forEach(inp => { map[inp.dataset.tplVar] = inp.value; });
+    const rendered = raw.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)(?:\|([^}]*))?\s*\}\}/g, (_, k, def) => {
+      const val = (map[k] ?? '').trim();
+      if (val) return val;
+      return def !== undefined ? def.trim() : `{{${k}}}`;
+    });
+    if ($(targetId)) $(targetId).value = rendered;
+  };
+  bar.querySelectorAll('input[data-tpl-var]').forEach(inp => inp.addEventListener('input', apply));
+  apply();
+}
 
 function useTemplateInPlay(tid){
   const tpl = _playTemplates.find(t => t.id === tid);
@@ -84,6 +120,7 @@ function useTemplateInPlay(tid){
     if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
     if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
   }
+  _renderTemplateVarsBar(tpl.kind, tpl);
   goTab('play');
   toast(`已载入模板：${tpl.name}`, 'ok');
 }
@@ -143,6 +180,7 @@ function applyTemplate(kind){
     if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
     if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
   }
+  _renderTemplateVarsBar(kind, tpl);
   toast(`已载入模板：${tpl.name}`, 'ok');
 }
 
@@ -203,7 +241,18 @@ function renderPlaygroundKeySelect(){
 
 function _playKey(){
   const sel = $('playApiKey');
-  return (sel && sel.value) ? sel.value : KEY;
+  if (sel && sel.value) return sel.value;
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer') return '';
+  return KEY;
+}
+
+function _guardPlayViewer(){
+  const sel = $('playApiKey');
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer' && !(sel && sel.value)) {
+    toast('只读观察者密钥不能调用 /v1/* 测试接口，请使用管理员主密钥登录', 'warn');
+    return true;
+  }
+  return false;
 }
 
 async function _playApi(path, opts){
@@ -226,6 +275,7 @@ function stopChat(){
 }
 
 async function runChat(){
+  if (_guardPlayViewer()) return;
   const btn = $('chatBtn'), stopBtn = $('chatStopBtn'), box = $('chatRes');
   const prompt = ($('chatPrompt')?.value || '').trim();
   if (!prompt) return toast('请输入对话内容', 'warn');
@@ -386,6 +436,7 @@ async function _readStagedPlayRefs(filterKind){
   return out;
 }
 async function enhancePlayPrompt(kind){
+  if (_guardPlayViewer()) return;
   const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
   const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
   if (!el) return;
@@ -405,6 +456,7 @@ function toggleImgBatchMode(){
 }
 
 async function runImage(){
+  if (_guardPlayViewer()) return;
   const btn = $('imgBtn'), box = $('imgRes');
   const batchMode = !!$('imgBatchMode')?.checked;
   const imgModel = $('imgModel')?.value || 'muse-image';
@@ -449,33 +501,42 @@ async function runImage(){
     ? `<span class="spin"></span>正在并发生成 ${imgCount} 张图片…`
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
     let r;
     if (imgCount > 1) {
       r = await _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(imgPayload)});
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     } else {
       r = await _playApi('/v1/images/tasks', {method:'POST', body: JSON.stringify(imgPayload)});
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const taskId = r.id;
       const deadline = Date.now() + 15 * 60 * 1000;
       let failures = 0;
       while (r.status !== 'completed') {
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
         if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
         if (r.status === 'cancelled' || r.status === 'canceled') throw new Error(r.error || '任务已取消');
         box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
         await new Promise(resolve => setTimeout(resolve, 3000));
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         try {
           r = await _playApi('/v1/images/tasks/' + encodeURIComponent(taskId));
+          if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
           failures = 0;
         } catch (e) {
+          if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
           if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
         }
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const items = Array.isArray(r.data) ? r.data : [];
     if (!items.length) throw new Error('任务已完成但未返回图片数据');
     const imgsHtml = items.length > 1
@@ -488,11 +549,13 @@ async function runImage(){
       <pre class="out">${esc(JSON.stringify(r, null, 2))}</pre>`;
     loadMedia();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
 }
 
 async function estimatePlay(kind){
+  if (_guardPlayViewer()) return;
   const isVid = kind === 'video';
   const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
   if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
@@ -527,15 +590,18 @@ async function estimatePlay(kind){
 }
 
 async function runVideo(){
+  if (_guardPlayViewer()) return;
   const btn = $('vidBtn'), box = $('vidRes');
   const prompt = $('vidPrompt').value.trim();
   if (!prompt) return toast('请输入提示词', 'warn');
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>生成中…';
   box.className = 'result show';
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
-  const t0 = Date.now();
-  try{
+    const t0 = Date.now();
+    const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+    try{
     const refAll = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('vidRefs', 10))].slice(0, 10);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const refImgs = [], refVids = [], refAuds = [];
     for (const u of refAll) {
       if (u.startsWith('data:video/')) refVids.push(u);
@@ -553,19 +619,24 @@ async function runVideo(){
     if (refAuds.length) vidPayload.audios = refAuds;
     _savePlayHistory({kind: 'video', model: vidModel, duration: vidDur, size: vidSize, prompt, ts: Date.now()});
     const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
     while (true){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       if (Date.now() >= deadline) throw new Error('等待超过 20 分钟，请在任务记录查看结果，勿重复提交');
       let s;
       try{
         s = await _playApi('/v1/videos/' + encodeURIComponent(t.id));
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failures = 0;
       }catch(e){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
         await new Promise(resolve => setTimeout(resolve, 4000));
         continue;
       }
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const el = ((Date.now()-t0)/1000).toFixed(0);
       if (s.status === 'succeeded' || s.status === 'completed'){
         const vurl = (s.result && s.result.url) || s.url || '';
@@ -593,6 +664,7 @@ async function runVideo(){
       }
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{
     btn.disabled = false; btn.textContent = '开始生成视频';

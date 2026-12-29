@@ -1,15 +1,15 @@
 {
-  "version": "1.16.0",
+  "version": "1.17.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.16.0 版本：完成三轮全站深度体检与安全/稳定性加固，修复子密钥越权访问主任务、跨接口并发竞态、create_image_task 幂等重试误报 429、SSRF（NAT64/云元数据/非法端口）、Webhook 凭据日志泄露与 CSV 公式注入等安全问题。",
-    "引擎、CDP、代理与工具链加固：修复 CDPConnectionClosed 导致非流式对话返回 500、One-Tap 续签后网络抖动误标账号失效、多句额度耗尽误判、短气泡流式漏字、附件清理选择器错误、代理隧道错误注包与尾帧抽帧冲突；补齐 MIME 嗅探、Cookie 轮换持久化与缺失 ffmpeg 正确返回 503。",
-    "管理台、无限画布与浅色主题修复：消除 5 处内联 onclick XSS 风险，修复登出/切号后 Webhook/S3 敏感表单与 Canvas IDB 残留、无鉴权模式 SSE 未自动启动、viewer 刷新竞态及 IDB transaction abort 挂起；修复浅色主题低对比度按钮/菜单/代码块样式，并对齐扩展 401/403 多语言提示。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.17.0 版本：完成两轮全站深度体检与 4 项新功能落地；新增异步任务实时进度 SSE 流（GET /v1/videos/{id}/events、GET /v1/images/tasks/{id}/events，独立订阅池防阻塞 /admin/events 并严格子密钥隔离）。",
+    "模板变量、回调与免打扰、可观测性 v2：支持 {{var}} / {{var|default}} 模板变量提取与渲染（POST /v1/templates/{id}/render、MCP v2.3 muse_render_template 及测试页内联参数输入）；子密钥支持 default_callback_url（含批量创建）；Webhook 支持跨夜免打扰时段与异常告警保留；analytics/summary/metrics 新增 P50/P95/P99 延迟分位与失败原因分布。",
+    "安全、引擎与前端全面修复：修复 /admin/* 与 /metrics 绕过全局 IP 黑白名单、S3 bucket/region SSRF 注入、已删除子密钥 fail-open、积分在校验/幂等/无号/流式响应前误扣、_enhance_prompt_sync 参数错误、任务取消竞态、CDPConnectionClosed 泄漏、代理跨线程关 socket、启动 15 并发 401 误封 IP、登出轮询回写与 viewer 角色隔离、浅色主题样式与 80+ 英文文案。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.16.0 release: completes a three-round full-site audit with security and reliability hardening — fixes sub-key access to master tasks, cross-endpoint concurrency races, create_image_task idempotent retries hitting 429, SSRF (NAT64/cloud IMDS/invalid ports), webhook userinfo leakage in delivery logs, and CSV formula injection.",
-    "Engine, CDP, proxy & tooling hardening: wraps CDPConnectionClosed in chat_stream to prevent HTTP 500, stops misclassifying post-One-Tap network errors as 401 auth failures, fixes multi-sentence quota exhaustion and short second-bubble streaming, fixes _clear_attachments helper, proxy tunnel half-close, last-frame ffmpeg args, MIME sniffing, cookie rotation persistence, and 503 on missing ffmpeg.",
-    "Admin UI, Canvas & light-theme fixes: removes 5 inline onclick XSS sites, scrubs Webhook/S3 forms, media selections, and Canvas IDB on logout/role switch, auto-starts SSE in no-auth mode, fixes viewer role init race and IDB transaction abort hangs, fixes light-theme contrast bugs across menus/copy buttons/badges, and aligns extension 401/403 i18n strings. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
+    "1.17.0 release: completes two rounds of full-site audits and ships 4 new features — adds real-time async task SSE streams (GET /v1/videos/{id}/events and GET /v1/images/tasks/{id}/events) with an isolated subscriber pool and strict sub-key isolation.",
+    "Template variables, default callbacks, quiet hours & observability v2: supports {{var}} / {{var|default}} extraction and rendering (POST /v1/templates/{id}/render, MCP v2.3 muse_render_template, and inline Playground inputs); adds SSRF-validated default_callback_url on sub-keys (including batch creation); adds overnight Webhook quiet hours with optional critical account alerts; adds P50/P95/P99 latency percentiles and failure reason breakdown across analytics, /admin/summary, and /metrics.",
+    "Security, runtime & frontend hardening: enforces global IP allowlist/denylist on /admin/* and /metrics, validates S3 bucket/region/public_url_base, fails closed on deleted sub-keys, moves credit charging after validation/idempotency/account checks (returning HTTP 429 on streaming chat exhaustion), fixes _enhance_prompt_sync allowed_accounts kwarg, task cancel race, CDPConnectionClosed leaks, proxy fd-reuse race, boot 15x401 IP ban, logout polling races, viewer isolation, light-theme styles, and 80+ missing EN i18n strings. Extension stays 1.0.4 and userscript 1.1.3."
   ]
 }

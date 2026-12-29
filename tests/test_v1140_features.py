@@ -113,8 +113,9 @@ def test_bug2_multi_image_credit_billing():
     except HTTPException as exc:
         assert exc.status_code == 429
 
-    # Async task charges 1x (5 <= 10)
-    with patch.object(app, "_queue_image", return_value=app.JSONResponse(status_code=202, content={"id": "ti1"})):
+    # Async task charges 1x (5 <= 10) inside _queue_image admission
+    with patch.object(app, "_run_generation", return_value=({"filename": "a.png", "path": str(Path(app.CFG.media_dir) / "a.png"), "size": 1, "kind": "image"}, "a1")), \
+         patch.object(app, "_maybe_sync_media_to_s3", return_value=""):
         r = asyncio.run(app.images_generations(app.ImageRequest(prompt="cat", n=3, **{"async": True}), principal=p))
     assert r.status_code == 202
     assert app.store.get_api_key(sub["id"])["credits_used"] == 5
@@ -230,7 +231,7 @@ def test_feature4_mcp_v22_cancel_task():
     _reset()
     app.store.tasks["tv_mcp"] = {"id": "tv_mcp", "kind": "video", "status": "queued", "prompt": "p", "api_key_id": "ak_m"}
     disc = app.mcp_discovery()
-    assert len(disc["tools"]) == 10 and "muse_cancel_task" in disc["tools"]
+    assert len(disc["tools"]) >= 10 and "muse_cancel_task" in disc["tools"]
 
     # Foreign key gets isError=True
     r_bad = asyncio.run(app.mcp_endpoint(

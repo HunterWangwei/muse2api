@@ -48,6 +48,7 @@ async function queryQuota(aid, btn){
     loadPool();
   }catch(e){
     toast('额度查询失败：' + e.message, 'bad');
+  }finally{
     if (btn){ btn.disabled = false; btn.innerHTML = origHtml; }
   }
 }

@@ -109,9 +109,9 @@ with tempfile.TemporaryDirectory() as home:
     for a in app.store.accounts:
         a["video_timestamps"] = []
         a["last_used"] = 0.0
-    a1_ref = app.store.get_account(a1["id"])
-    a2_ref = app.store.get_account(a2["id"])
-    a3_ref = app.store.get_account(a3["id"])
+    a1_ref = next(a for a in app.store.accounts if a["id"] == a1["id"])
+    a2_ref = next(a for a in app.store.accounts if a["id"] == a2["id"])
+    a3_ref = next(a for a in app.store.accounts if a["id"] == a3["id"])
     a1_ref["last_used"] = 1.0
     a2_ref["last_used"] = 2.0
     a3_ref["last_used"] = 3.0
@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory() as home:
 
     # 7. Startup seeding ignores restart-interrupted tasks and restores cooldown from real failures.
     app.store.clear_video_cooldown(a1["id"])
-    a1_obj = app.store.get_account(a1["id"])
+    a1_obj = next(a for a in app.store.accounts if a["id"] == a1["id"])
     a1_obj["video_cooldown_cleared_at"] = 0
     a1_obj["video_timestamps"] = []
     app.store.tasks = {
@@ -185,7 +185,7 @@ with tempfile.TemporaryDirectory() as home:
     # Startup seeding restores 7-day cooldown from tasks.json even >6h after failure,
     # AND upgrades accounts.json saved weekly cooldown reason that previously had a short 30m/6h cap.
     app.store.clear_video_cooldown(a2["id"])
-    a2_obj = app.store.get_account(a2["id"])
+    a2_obj = next(a for a in app.store.accounts if a["id"] == a2["id"])
     a2_obj["video_cooldown_cleared_at"] = 0
     a2_obj["video_timestamps"] = []
     app.store.tasks = {
@@ -195,7 +195,7 @@ with tempfile.TemporaryDirectory() as home:
             "error": "模型未生成媒体，仅返回文本: 这次没能生成成功：视频额度已达到过去 7 天的上限，系统提示稍后再试",
         },
     }
-    a3_obj = app.store.get_account(a3["id"])
+    a3_obj = next(a for a in app.store.accounts if a["id"] == a3["id"])
     a3_obj["video_cooldown_cleared_at"] = 0
     a3_obj["video_timestamps"] = []
     a3_obj["video_cooldown_until"] = now + 300
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as home:
     # 9. Startup seeding deduplicates completion times, cleans legacy created_at duplicates,
     #    and preserves distinct same-second completions (v1.6.18).
     app.store.clear_video_cooldown(a1["id"])
-    a1_obj = app.store.get_account(a1["id"])
+    a1_obj = next(a for a in app.store.accounts if a["id"] == a1["id"])
     start, end = now - 500, now - 300
     a1_obj["video_timestamps"] = [start, end - 1, now - 20]
     app.store.tasks = {"a": dict(kind="video", account=a1["id"], status="completed",

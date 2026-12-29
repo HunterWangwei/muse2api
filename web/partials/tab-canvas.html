@@ -35,7 +35,7 @@
       <h3>无限画布尚未挂载</h3>
       <div class="hint" style="line-height:1.7">
         当前服务未检测到内置无限画布静态前端产物（<code>index.html</code>）。<br>
-        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:1.9.0</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
+        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:latest</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
         • <b>源码部署</b>：设置环境变量 <code>MUSE2API_CANVAS_DIR</code> 指向 <code>infinite-canvas/apps/web/dist</code>，或将构建产物放入本仓库 <code>canvas/</code> 目录。<br>
         • <b>外接独立画布</b>：设置 <code>MUSE2API_CANVAS_URL</code> 指向你的外部无限画布地址即可一键跳转。
       </div>

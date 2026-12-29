@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.16.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.17.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -70,9 +70,18 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.16.0
+## 当前版本：v1.17.0
 
-> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.16.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.16.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.17.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.17.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+
+### v1.17.0 两轮全站深度体检、异步任务 SSE、模板变量与 MCP v2.3、免打扰时段与可观测性 v2
+- **新增功能**：
+  - **异步任务实时进度 SSE**：新增 `GET /v1/videos/{task_id}/events` 与 `GET /v1/images/tasks/{task_id}/events`（独立订阅池防打满 `/admin/events`、防漏唤醒竞态、严格子密钥隔离、终态自动关闭）。
+  - **提示词模板变量渲染与 MCP v2.3**：支持 `{{var}}` / `{{var|default}}` 占位符提取与渲染，新增 `POST /v1/templates/{tid}/render` 与 MCP 工具 `muse_render_template`（共 11 个工具），测试页选中带变量模板自动显示参数输入框。
+  - **子密钥默认回调与 Webhook 免打扰**：子密钥新建/编辑/批量生成支持 SSRF 校验的 `default_callback_url`；Webhook 支持跨夜免打扰时段（`quiet_start`–`quiet_end`）及保留账号异常告警开关。
+  - **可观测性 v2**：`analytics`、`GET /admin/summary` 与 Prometheus `/metrics` 新增 `P50 / P95 / P99` 延迟分位与失败原因分布（`muse2api_failures_by_reason_total`），管理台统计面板新增分位 KPI 与条形图。
+- **安全与后端修复**：修复 `/admin/*` 与 `/metrics` 绕过全局 IP 黑白名单、S3 `bucket`/`region` SSRF 注入与 `public_url_base` 校验、已删除子密钥 fail-open、积分在校验/幂等/无号/冷却/流式响应前误扣、`_enhance_prompt_sync` 误传 `allowed_ids`、`POST /v1/videos/{id}/frame` 与 MCP `muse_extract_frame` 权限/配额绕过、PATCH payload 白名单、任务取消竞态、批删账号繁忙保护、非阻塞 S3 同步、SSE 槽位泄漏、`_git_auth` 线程安全与 `import_backup` 覆盖/空 Cookie/免打扰时间校验。
+- **核心运行时与前端修复**：修复 `generate()`/`chat_stream()`/`ensure_page()` `CDPConnectionClosed` 资源泄漏与截止时间/取消传播、`CDP.js()` `undefined` 返回值、`HTTPProxyRelay.close()` 跨线程 fd 竞态、`thumbnails.py` 缺失源文件与缺失 `ffmpeg` 区分、Windows `os.replace` 重试、当日周额度重置误触 7 天冷却、`pick_account`/`get_account` 深拷贝与熔断器校验；修复启动 15 并发 401 误封 IP、登出轮询残留、viewer 只读隔离、浅色主题 `.spin`/按钮对比度、移动端表单溢出、80+ 英文文案、Windows `taskkill` 脚本及 Cookie 工具/扩展 `/v1`/`/admin` 后缀剥离。
 
 ### v1.16.0 三轮全站深度体检与安全/稳定性全面加固
 - **安全、鉴权与并发隔离**：4 个 CSV 导出增加公式注入防护；`_parse_strict_int` 严格校验数值参数；`_check_task_key_access` 阻止子密钥越权访问缺少 `api_key_id` 的主任务；统一 `_check_apikey_queue_concurrency_locked` 锁序并修复 `create_image_task` 漏传 `principal` 及幂等重试误报 `429`；固定账号子密钥跳过联邦转发；`images_edits(async=True)` 仅扣 1 倍积分；`_safe_media_path` 拦截 Windows NTFS ADS（`:`）；Webhook/S3 SSRF 校验拦截 `100.100.100.200` / `169.254.169.254` / `fd00:ec2::254` / NAT64 与非法端口（统一返回 `400`），投递日志剥离 URL `user:pass@` 凭据。
@@ -332,7 +341,7 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hetun925/muse2api:1.16.0`
+默认镜像：`ghcr.io/hetun925/muse2api:1.17.0`
 
 > **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u hetun925`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。关联仓库的 CI 已配置 `GHCR_TOKEN`：推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release。
 >
@@ -381,7 +390,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.16.0}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.17.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-hetun925/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -408,7 +417,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.16.0
+MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.17.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -778,7 +787,7 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.16.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.17.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |

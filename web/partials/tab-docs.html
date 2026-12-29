@@ -108,13 +108,16 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET/POST/PATCH/DEL</td><td class="mono">/admin/proxies</td><td>代理池管理、批量测试（<code>/test-all</code>）与批量分配（<code>/assign</code>）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/backup/export|import</td><td>配置备份导出与合并/覆盖恢复</td></tr>
           <tr><td class="mono">GET/PUT</td><td class="mono">/admin/maintenance</td><td>定时保活周期与每日日报推送设置</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/videos/{id}/events</td><td>SSE 实时订阅视频任务进度直到完成/失败/取消</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/images/tasks/{id}/events</td><td>SSE 实时订阅异步生图任务进度直到终态</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/v1/templates/{id}/render</td><td>渲染含 <code>{{var}}</code> / <code>{{var|default}}</code> 的提示词模板</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/media/favorite</td><td>收藏/取消收藏媒体文件（防自动清理误删）</td></tr>
         </tbody>
       </table></div>
 
       <h4>6.5 内置无限画布与外接桌面版 (hetun925/infinite-canvas)</h4>
       <div class="hint">
-        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:1.9.0</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
+        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:latest</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
         <br><b>外接独立版/桌面版</b>：在无限画布 → 设置 → 模型渠道中新建 <b>OpenAI 兼容</b> 渠道，Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型。
       </div>
 

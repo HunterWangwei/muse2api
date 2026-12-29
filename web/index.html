@@ -248,6 +248,8 @@
     </div>
     <label for="akAllowedIps">IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）</label>
     <input id="akAllowedIps" type="text" placeholder="留空表示不限制调用来源 IP" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
+    <label for="akDefaultCallback">默认任务回调 URL（可选，异步生图/生视频完成自动回调）</label>
+    <input id="akDefaultCallback" type="url" placeholder="https://your-app.example.com/callback" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
     <label for="akNote">备注（可选）</label>
     <input id="akNote" type="text" placeholder="用途说明" maxlength="300" autocomplete="off">
     <div id="akError" role="alert" style="color:var(--bad);font-size:12px;margin-top:6px"></div>

@@ -33,6 +33,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -305,13 +306,14 @@ def read_cookies(ws: WS) -> dict[str, dict]:
 
 # ---------------------------------------------------------------- 上传
 def upload(base: str, key: str, label: str, cookies: dict[str, dict]) -> dict:
+    clean_base = re.sub(r"/(?:v1|admin)/?$", "", base.rstrip("/"), flags=re.IGNORECASE)
     payload = {
         "label": label,
         "cookies": {k: v["value"] for k, v in cookies.items()},
         "expires": {k: v["expires"] for k, v in cookies.items() if v["expires"] > 0},
     }
     req = urllib.request.Request(
-        base.rstrip("/") + "/admin/accounts",
+        clean_base + "/admin/accounts",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Authorization": f"Bearer {key}",
                  "Content-Type": "application/json"},
@@ -474,7 +476,8 @@ def main() -> int:
         if r.get("warning"):
             say(f"  ⚠ {r['warning']}")
         say()
-        say(f"  打开 {args.base.rstrip('/')}/ 就能在账号池里看到它。")
+        clean_show_base = re.sub(r"/(?:v1|admin)/?$", "", args.base.rstrip("/"), flags=re.IGNORECASE)
+        say(f"  打开 {clean_show_base}/ 就能在账号池里看到它。")
         say("=" * 66)
         return 0
 

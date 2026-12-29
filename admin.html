@@ -91,7 +91,10 @@
     background:var(--panel);border:1px solid var(--line);color:var(--muted);white-space:nowrap;
     font-variant-numeric:tabular-nums;transition:border-color .15s,background .15s
   }
-  a.pill:hover{border-color:var(--line2);background:var(--pill-hover);color:var(--text)}
+  a.pill:hover,button.pill:hover{border-color:var(--line2);background:var(--pill-hover);color:var(--text)}
+  button.pill{box-shadow:none}
+  .nodes-add-grid{display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px}
+  .proxy-add-grid{display:grid;grid-template-columns:1fr 160px auto;gap:8px;align-items:end;margin-bottom:10px}
   .pill b{color:var(--text);font-weight:600}
   .pill .led{width:7px;height:7px;border-radius:50%;background:var(--muted)}
   .pill.on .led{background:var(--ok);box-shadow:0 0 8px var(--ok)}
@@ -250,7 +253,7 @@
   .callout-warn b{color:var(--warn)}
   .callout-warn code{background:var(--code-bg);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--code-fg)}
   .copt-panel{display:none;padding:18px 20px}.copt-panel.active{display:block;animation:fade .16s ease}
-  .stepbox{display:flex;gap:14px;align-items:flex-start;padding:18px 0;border-bottom:1px solid rgba(31,42,64,.7)}
+  .stepbox{display:flex;gap:14px;align-items:flex-start;padding:18px 0;border-bottom:1px solid var(--line)}
   .stepbox:last-child{border-bottom:0;padding-bottom:2px}
   .stepbox:first-of-type{padding-top:6px}
   .step-split{display:grid;grid-template-columns:28px minmax(0,1fr) 290px;gap:14px 22px;align-items:center}
@@ -402,7 +405,7 @@
     background:var(--th-bg);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;
     text-align:left;padding:10px 12px;white-space:nowrap;border-bottom:1px solid var(--line2)
   }
-  td{padding:10px 12px;border-bottom:1px solid rgba(31,42,64,.62);vertical-align:middle}
+  td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
   tbody tr:nth-child(even){background:rgba(255,255,255,.014)}
   tbody tr:last-child td{border-bottom:0}
   tbody tr{transition:background .12s}
@@ -436,7 +439,7 @@
   .task-res-link{font-weight:500;white-space:nowrap}
   .icon-btn{display:inline-flex;align-items:center;justify-content:center;padding:5px 7px!important}
   .icon-btn svg{width:14px;height:14px}
-  .pager-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid rgba(31,42,64,.65)}
+  .pager-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
   .pager-info{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
   .pager-ctrl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .pager-btns{display:flex;align-items:center;gap:5px}
@@ -585,7 +588,7 @@
   }
   pre.code .cp:hover{color:var(--text);border-color:var(--accent);background:var(--pill-hover)}
   .k{color:var(--purple)}.s{color:#7ee2a8}.c{color:#64718a}
-  .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+  .spin{display:inline-block;width:13px;height:13px;border:2px solid currentColor;border-top-color:transparent;opacity:.75;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
   @keyframes sp{to{transform:rotate(360deg)}}
   .live{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
   .live .led{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:bl 1.6s infinite}
@@ -666,6 +669,7 @@
     .stat{padding:12px 14px}
     .stat .v{font-size:21px}
     .row>div{min-width:min(170px,100%)}
+    .nodes-add-grid,.proxy-add-grid{grid-template-columns:1fr}
     #toasts{left:12px;right:12px;bottom:12px;align-items:stretch}
     .toast{max-width:none}
   }
@@ -948,7 +952,7 @@
         </div>
       </div>
       <div class="hint">集中管理 HTTP / SOCKS5 / SOCKS5h 代理，支持批量导入、出口 IP 与延迟检测，并一键分配到指定账号或分组。</div>
-      <div style="display:grid;grid-template-columns:1fr 160px auto;gap:8px;align-items:end;margin-bottom:10px">
+      <div class="proxy-add-grid">
         <div>
           <label for="pxNewBatch">添加代理（单条 URL 或批量每行 <code>名称 | 代理链接</code>）</label>
           <textarea id="pxNewBatch" rows="2" placeholder="us-01 | socks5h://user:pass@host:1080&#10;jp-01 | http://host:8080"></textarea>
@@ -1432,7 +1436,7 @@
       <h3>无限画布尚未挂载</h3>
       <div class="hint" style="line-height:1.7">
         当前服务未检测到内置无限画布静态前端产物（<code>index.html</code>）。<br>
-        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:1.9.0</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
+        • <b>Docker 部署（推荐）</b>：使用 <code>ghcr.io/hetun925/muse2api:latest</code> 镜像，已通过多阶段构建内置完整无限画布并自动注入 5 个模型与密钥。<br>
         • <b>源码部署</b>：设置环境变量 <code>MUSE2API_CANVAS_DIR</code> 指向 <code>infinite-canvas/apps/web/dist</code>，或将构建产物放入本仓库 <code>canvas/</code> 目录。<br>
         • <b>外接独立画布</b>：设置 <code>MUSE2API_CANVAS_URL</code> 指向你的外部无限画布地址即可一键跳转。
       </div>
@@ -1464,6 +1468,7 @@
         <button type="button" class="ghost mini" onclick="applyTemplate('chat')">载入模板</button>
         <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
       </div>
+      <div id="tplVarsChat" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="chatMultiTurn"> 多轮上下文</label>
         <span class="badge mute" id="chatTurnBadge">0 轮</span>
@@ -1510,6 +1515,7 @@
         <button type="button" class="ghost mini" onclick="applyTemplate('image')">载入模板</button>
         <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('image')">存为模板</button>
       </div>
+      <div id="tplVarsImg" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="imgRefs">参考图（可选，最多 10 张，支持图生图/编辑）</label>
@@ -1549,6 +1555,7 @@
         <button type="button" class="ghost mini" onclick="applyTemplate('video')">载入模板</button>
         <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('video')">存为模板</button>
       </div>
+      <div id="tplVarsVid" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考素材（可选，图片/视频/音频，最多 10 个）</label>
         <input type="file" id="vidRefs" accept="image/*,video/*,audio/*" multiple onchange="onPlayRefChange('vidRefs','vidRefsInfo')" style="font-size:12px;max-width:260px">
@@ -1683,13 +1690,16 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET/POST/PATCH/DEL</td><td class="mono">/admin/proxies</td><td>代理池管理、批量测试（<code>/test-all</code>）与批量分配（<code>/assign</code>）</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/backup/export|import</td><td>配置备份导出与合并/覆盖恢复</td></tr>
           <tr><td class="mono">GET/PUT</td><td class="mono">/admin/maintenance</td><td>定时保活周期与每日日报推送设置</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/videos/{id}/events</td><td>SSE 实时订阅视频任务进度直到完成/失败/取消</td></tr>
+          <tr><td class="mono">GET</td><td class="mono">/v1/images/tasks/{id}/events</td><td>SSE 实时订阅异步生图任务进度直到终态</td></tr>
+          <tr><td class="mono">POST</td><td class="mono">/v1/templates/{id}/render</td><td>渲染含 <code>{{var}}</code> / <code>{{var|default}}</code> 的提示词模板</td></tr>
           <tr><td class="mono">POST</td><td class="mono">/admin/media/favorite</td><td>收藏/取消收藏媒体文件（防自动清理误删）</td></tr>
         </tbody>
       </table></div>
 
       <h4>6.5 内置无限画布与外接桌面版 (hetun925/infinite-canvas)</h4>
       <div class="hint">
-        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:1.9.0</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
+        <b>内置一键使用（推荐）</b>：Docker 镜像（<code>ghcr.io/hetun925/muse2api:latest</code>）已直接内置无限画布 Web 工作台。点击左侧「无限画布」或顶部「🎨 无限画布」按钮即可同源打开（独立全屏入口：<code>/canvas</code>、<code>/create</code>、<code>/prompts</code>、<code>/assets</code>），自动向浏览器 IndexedDB 注入当前选择的 API Key 及全部 5 个模型（<code>muse-video-2.0</code> 自动绑定多素材 <code>openai-multimodal-video</code> 协议）。
         <br><b>外接独立版/桌面版</b>：在无限画布 → 设置 → 模型渠道中新建 <b>OpenAI 兼容</b> 渠道，Base URL 填本页顶部 <code>BASE URL</code>（末尾带 <code>/v1</code>），API Key 填主密钥或专用子密钥，点击「拉取模型」即可自动识别全部 5 个模型。
       </div>
 
@@ -1939,6 +1949,13 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:12.5px">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietEnabled"> 启用免打扰时段</label>
+          <input type="text" id="whQuietStart" value="23:00" placeholder="23:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰开始时间">
+          <span style="color:var(--muted)">–</span>
+          <input type="text" id="whQuietEnd" value="08:00" placeholder="08:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰结束时间">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
+        </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
@@ -1979,6 +1996,10 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <div style="font-size:12px;color:var(--muted);margin-bottom:6px">近 24 小时活跃分布</div>
             <div id="analyticsHourlyChart" style="min-height:110px"></div>
           </div>
+        </div>
+        <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2);margin-bottom:12px">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px">失败原因分布</div>
+          <div id="analyticsFailReasons"><span style="font-size:12px;color:var(--muted)">暂无失败记录</span></div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按模型统计</div><div class="tblwrap"><table><thead><tr><th>模型</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anModelBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
@@ -2068,7 +2089,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
-        <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">
+        <div class="nodes-add-grid">
           <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
@@ -2089,7 +2110,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
           </div>
         </div>
-        <div class="hint">管理内置与自定义提示词模板（可在测试页一键载入，亦支持 <code>GET /v1/templates</code> 对外提供）。</div>
+        <div class="hint">管理内置与自定义提示词模板（支持 <code>{{var}}</code> 与 <code>{{var|default}}</code> 变量，可在测试页与 <code>POST /v1/templates/{id}/render</code> 中渲染）。</div>
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>类型</th><th>模型 / 画幅</th><th>提示词预览</th><th>操作</th></tr></thead>
           <tbody id="tplTableBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
@@ -2258,6 +2279,8 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
     </div>
     <label for="akAllowedIps">IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）</label>
     <input id="akAllowedIps" type="text" placeholder="留空表示不限制调用来源 IP" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
+    <label for="akDefaultCallback">默认任务回调 URL（可选，异步生图/生视频完成自动回调）</label>
+    <input id="akDefaultCallback" type="url" placeholder="https://your-app.example.com/callback" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
     <label for="akNote">备注（可选）</label>
     <input id="akNote" type="text" placeholder="用途说明" maxlength="300" autocomplete="off">
     <div id="akError" role="alert" style="color:var(--bad);font-size:12px;margin-top:6px"></div>
@@ -3079,6 +3102,67 @@ const I18N_EN = {
   "免費方案": "Free",
   "✓ 会话有效，可正常生成": "✓ Session valid; generation should work",
   "✗ 保活失败: 未知错误": "✗ Keep-alive failed: unknown error",
+  "名称": "Name",
+  "密钥": "Key",
+  "时间": "Time",
+  "错误": "Error",
+  "地址": "Address",
+  "调用": "Calls",
+  "均耗": "Avg Latency",
+  "来源 IP": "Client IP",
+  "模型 / 画幅": "Model / Aspect",
+  "提示词预览": "Prompt Preview",
+  "类型 / 用途": "Type / Usage",
+  "端点 / 协议": "Endpoint / Protocol",
+  "状态 / 出口 IP / 延迟": "Status / Egress IP / Latency",
+  "企业微信机器人": "WeCom Bot",
+  "钉钉机器人": "DingTalk Bot",
+  "今天 (24h)": "Today (24h)",
+  "近 7 天": "Last 7 Days",
+  "近 30 天": "Last 30 Days",
+  "1 张": "1 image",
+  "2 张": "2 images",
+  "4 张": "4 images",
+  "节点名称": "Node Name",
+  "权重": "Weight",
+  "路径前缀": "Key Prefix",
+  "公开 CDN URL 前缀": "Public CDN URL Prefix",
+  "Endpoint URL（R2/MinIO 必填）": "Endpoint URL (required for R2/MinIO)",
+  "Secret Key（留空保留）": "Secret Key (leave blank to keep)",
+  "签名密钥（可选，通用 JSON 使用 HMAC-SHA256）": "Signing Secret (optional, HMAC-SHA256 for generic JSON)",
+  "参考素材（可选，图片/视频/音频，最多 10 个）": "Reference media (optional, image/video/audio, up to 10)",
+  "密钥名称（必填）": "Key Name (required)",
+  "备注（可选）": "Note (optional)",
+  "分配模式": "Assignment Mode",
+  "按账号分组筛选（留空 = 下方勾选或全部账号）": "Filter by group (blank = checked or all accounts)",
+  "选择目标账号（不勾选 = 该分组或全部账号）": "Target accounts (unchecked = group or all accounts)",
+  "名称前缀": "Name Prefix",
+  "数量 (1–50)": "Count (1–50)",
+  "积分上限（0=不限）": "Credit Limit (0 = unlimited)",
+  "立即生成": "Generate Now",
+  "复制全部": "Copy All",
+  "cURL & 用量查询": "cURL & Usage Query",
+  "启用免打扰时段": "Enable Quiet Hours",
+  "保留账号异常告警": "Allow Critical Account Alerts",
+  "失败原因分布": "Failure Reason Breakdown",
+  "暂无失败记录": "No failures recorded",
+  "P50 延迟": "P50 Latency",
+  "P95 延迟": "P95 Latency",
+  "P99 延迟": "P99 Latency",
+  "默认任务回调 URL（可选，异步生图/生视频完成自动回调）": "Default Callback URL (optional, auto-called on async task completion)",
+  "只读观察者模式无法查看或管理密钥": "Viewer mode cannot view or manage keys",
+  "只读模式受限": "Restricted in Viewer Mode",
+  "只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布": "Viewer mode cannot call /v1/* endpoints. Sign in with the admin master key to use Infinite Canvas.",
+  "只读观察者密钥不能调用 /v1/* 测试接口，请使用管理员主密钥登录": "Viewer key cannot call /v1/* playground endpoints. Sign in with the admin master key.",
+  "功能介绍": "Feature Intro",
+  "Python 快排": "Python Quicksort",
+  "英文翻译": "English Translate",
+  "赛博柴犬": "Cyber Shiba",
+  "极简海报": "Minimal Poster",
+  "国风山水": "Ink Landscape",
+  "草地小猫": "Grassland Kitten",
+  "海边日落": "Beach Sunset",
+  "赛博街景": "Cyber Street",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3331,7 +3415,20 @@ $('key').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) saveKey();
 });
 
+let _sessionGen = 0;
+
 function resetSessionState(){
+  ++_sessionGen;
+  if (typeof stopChat === 'function') stopChat();
+  if (typeof _chatTurns !== 'undefined') _chatTurns = [];
+  if (typeof _updateChatTurnBadge === 'function') _updateChatTurnBadge();
+  if (typeof _stagedPlayRefs !== 'undefined') {
+    _stagedPlayRefs = [];
+    if (typeof renderStagedPlayRefs === 'function') renderStagedPlayRefs();
+  }
+  if (typeof _lastAuditEvents !== 'undefined') _lastAuditEvents = [];
+  if (typeof _lastServerLogs !== 'undefined') _lastServerLogs = [];
+  if (typeof taskHistoryTotal !== 'undefined') taskHistoryTotal = 0;
   realKey = '';
   keyShown = false;
   currentRole = 'admin';
@@ -3357,6 +3454,13 @@ function resetSessionState(){
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
   if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
+  if ($('chatRes')) { $('chatRes').innerHTML = ''; $('chatRes').className = 'result'; }
+  if ($('imgRes')) { $('imgRes').innerHTML = ''; $('imgRes').className = 'result'; }
+  if ($('vidRes')) { $('vidRes').innerHTML = ''; $('vidRes').className = 'result'; }
+  if ($('auditBody')) $('auditBody').innerHTML = '';
+  if ($('serverLogBox')) $('serverLogBox').textContent = '';
+  if ($('reqBody')) $('reqBody').innerHTML = '';
+  if ($('nodesBody')) $('nodesBody').innerHTML = '';
   if ($('inKey')) $('inKey').value = '';
   if ($('exKey')) $('exKey').value = '';
   if ($('whEnabled')) $('whEnabled').checked = false;
@@ -3364,6 +3468,7 @@ function resetSessionState(){
   if ($('whChatId')) $('whChatId').value = '';
   if ($('whSecret')) $('whSecret').value = '';
   if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  if ($('whQuietEnabled')) $('whQuietEnabled').checked = false;
   if ($('s3Enabled')) $('s3Enabled').checked = false;
   if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
   if ($('s3Endpoint')) $('s3Endpoint').value = '';
@@ -3566,7 +3671,22 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     }
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
+    if (b.dataset.t === 'settings') {
+      const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      if (!isViewer) {
+        loadApiKeys();
+        if (typeof loadWebhook === 'function') loadWebhook();
+        if (typeof loadS3Config === 'function') loadS3Config();
+      } else if ($('apiKeyBody')) {
+        $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
+      }
+      if (typeof loadAuditLog === 'function') loadAuditLog();
+      if (typeof loadServerLogs === 'function') loadServerLogs();
+      if (typeof loadAnalytics === 'function') loadAnalytics();
+      if (typeof loadMaintenance === 'function') loadMaintenance();
+      if (typeof loadNodes === 'function') loadNodes();
+      if (typeof loadRequests === 'function') loadRequests();
+    }
     if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
@@ -3946,6 +4066,7 @@ function openApiKeyDialog(kid){
   if ($('akCreditLimit')) $('akCreditLimit').value = item ? String(item.credit_limit || 0) : '0';
   if ($('akMaxConc')) $('akMaxConc').value = item ? String(item.max_concurrency || 0) : '0';
   if ($('akAllowedIps')) $('akAllowedIps').value = (item && Array.isArray(item.allowed_ips)) ? item.allowed_ips.join(', ') : '';
+  if ($('akDefaultCallback')) $('akDefaultCallback').value = item ? (item.default_callback_url || '') : '';
   const selEps = new Set((item && item.allowed_endpoints) || []);
   document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]').forEach(cb => { cb.checked = selEps.has(cb.value); });
   if ($('akExpires')) {
@@ -4030,6 +4151,7 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
     max_concurrency: Number($('akMaxConc')?.value || 0) || 0,
     allowed_endpoints: Array.from(document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]:checked')).map(x => x.value),
     allowed_ips: ($('akAllowedIps')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean),
+    default_callback_url: ($('akDefaultCallback')?.value || '').trim(),
     expires_at: ($('akExpires')?.value || '').trim() || null,
     note: $('akNote').value.trim(),
   };
@@ -4418,6 +4540,7 @@ async function queryQuota(aid, btn){
     loadPool();
   }catch(e){
     toast('额度查询失败：' + e.message, 'bad');
+  }finally{
     if (btn){ btn.disabled = false; btn.innerHTML = origHtml; }
   }
 }
@@ -6365,6 +6488,15 @@ async function loadCanvasInfo(autoMount){
   const extBox = $('canvasExternalBox');
   const extLink = $('canvasExternalLink');
   if (_canvasInfo.mode === 'embedded') {
+    const creds = _selectedCanvasCreds();
+    if (creds.viewerBlocked) {
+      if (badge) { badge.className = 'badge warn'; badge.textContent = '只读模式受限'; }
+      if (wrap) wrap.style.display = 'none';
+      if (miss) miss.style.display = 'none';
+      if (extBox) extBox.style.display = 'none';
+      toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+      return;
+    }
     if (badge) { badge.className = 'badge ok'; badge.textContent = '已内置就绪'; }
     if (wrap) wrap.style.display = '';
     if (miss) miss.style.display = 'none';
@@ -6633,12 +6765,15 @@ function renderTemplatesTable(){
   }
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
+    const vars = Array.isArray(t.variables) && t.variables.length
+      ? ' ' + t.variables.map(v => `<span class="badge purple mono">{{${esc(v.name)}}}</span>`).join('')
+      : '';
     const act = t.builtin
       ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
       : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
         `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
         `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
-    return `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge info">${esc(t.kind)}</span></td>` +
+    return `<tr><td><b>${esc(t.name)}</b>${vars}</td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
 }
@@ -6653,6 +6788,39 @@ $('tplTableBody')?.addEventListener('click', (e) => {
   else if (act === 'edit') editTemplateItem(tid);
   else if (act === 'del') deleteTemplateItem(tid);
 });
+
+function _renderTemplateVarsBar(kind, tpl){
+  const barId = kind === 'chat' ? 'tplVarsChat' : kind === 'image' ? 'tplVarsImg' : 'tplVarsVid';
+  const targetId = kind === 'chat' ? 'chatPrompt' : kind === 'image' ? 'imgPrompt' : 'vidPrompt';
+  const bar = $(barId);
+  if (!bar) return;
+  const vars = Array.isArray(tpl && tpl.variables) ? tpl.variables : [];
+  if (!vars.length) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  bar.style.display = 'flex';
+  bar.innerHTML = vars.map(v =>
+    `<label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px">` +
+    `<span class="mono" style="color:var(--muted)">${esc(v.name)}</span>` +
+    `<input type="text" data-tpl-var="${esc(v.name)}" value="${esc(v.default || '')}" placeholder="${esc(v.default || v.name)}" style="width:130px;padding:3px 6px;font-size:12px">` +
+    `</label>`
+  ).join('');
+  const raw = String(tpl.prompt || '');
+  const apply = () => {
+    const map = {};
+    bar.querySelectorAll('input[data-tpl-var]').forEach(inp => { map[inp.dataset.tplVar] = inp.value; });
+    const rendered = raw.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)(?:\|([^}]*))?\s*\}\}/g, (_, k, def) => {
+      const val = (map[k] ?? '').trim();
+      if (val) return val;
+      return def !== undefined ? def.trim() : `{{${k}}}`;
+    });
+    if ($(targetId)) $(targetId).value = rendered;
+  };
+  bar.querySelectorAll('input[data-tpl-var]').forEach(inp => inp.addEventListener('input', apply));
+  apply();
+}
 
 function useTemplateInPlay(tid){
   const tpl = _playTemplates.find(t => t.id === tid);
@@ -6669,6 +6837,7 @@ function useTemplateInPlay(tid){
     if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
     if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
   }
+  _renderTemplateVarsBar(tpl.kind, tpl);
   goTab('play');
   toast(`已载入模板：${tpl.name}`, 'ok');
 }
@@ -6728,6 +6897,7 @@ function applyTemplate(kind){
     if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
     if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
   }
+  _renderTemplateVarsBar(kind, tpl);
   toast(`已载入模板：${tpl.name}`, 'ok');
 }
 
@@ -6788,7 +6958,18 @@ function renderPlaygroundKeySelect(){
 
 function _playKey(){
   const sel = $('playApiKey');
-  return (sel && sel.value) ? sel.value : KEY;
+  if (sel && sel.value) return sel.value;
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer') return '';
+  return KEY;
+}
+
+function _guardPlayViewer(){
+  const sel = $('playApiKey');
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer' && !(sel && sel.value)) {
+    toast('只读观察者密钥不能调用 /v1/* 测试接口，请使用管理员主密钥登录', 'warn');
+    return true;
+  }
+  return false;
 }
 
 async function _playApi(path, opts){
@@ -6811,6 +6992,7 @@ function stopChat(){
 }
 
 async function runChat(){
+  if (_guardPlayViewer()) return;
   const btn = $('chatBtn'), stopBtn = $('chatStopBtn'), box = $('chatRes');
   const prompt = ($('chatPrompt')?.value || '').trim();
   if (!prompt) return toast('请输入对话内容', 'warn');
@@ -6971,6 +7153,7 @@ async function _readStagedPlayRefs(filterKind){
   return out;
 }
 async function enhancePlayPrompt(kind){
+  if (_guardPlayViewer()) return;
   const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
   const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
   if (!el) return;
@@ -6990,6 +7173,7 @@ function toggleImgBatchMode(){
 }
 
 async function runImage(){
+  if (_guardPlayViewer()) return;
   const btn = $('imgBtn'), box = $('imgRes');
   const batchMode = !!$('imgBatchMode')?.checked;
   const imgModel = $('imgModel')?.value || 'muse-image';
@@ -7034,33 +7218,42 @@ async function runImage(){
     ? `<span class="spin"></span>正在并发生成 ${imgCount} 张图片…`
     : '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const refImgs = [...(await _readStagedPlayRefs('image')), ...(await _readFilesAsDataUrls('imgRefs', 10))].slice(0, 10);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const imgPayload = {model: imgModel, prompt, size: imgSize, n: imgCount, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
     _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
     let r;
     if (imgCount > 1) {
       r = await _playApi('/v1/images/generations', {method:'POST', body: JSON.stringify(imgPayload)});
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     } else {
       r = await _playApi('/v1/images/tasks', {method:'POST', body: JSON.stringify(imgPayload)});
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const taskId = r.id;
       const deadline = Date.now() + 15 * 60 * 1000;
       let failures = 0;
       while (r.status !== 'completed') {
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (Date.now() >= deadline) throw new Error('等待超过 15 分钟，请在任务记录查看结果，勿重复提交');
         if (r.status === 'failed') throw new Error(r.error || '图片生成失败');
         if (r.status === 'cancelled' || r.status === 'canceled') throw new Error(r.error || '任务已取消');
         box.textContent = `任务 ${taskId} · ${r.status} · 已等待 ${Math.floor((Date.now()-t0)/1000)} 秒`;
         await new Promise(resolve => setTimeout(resolve, 3000));
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         try {
           r = await _playApi('/v1/images/tasks/' + encodeURIComponent(taskId));
+          if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
           failures = 0;
         } catch (e) {
+          if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
           if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
         }
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const items = Array.isArray(r.data) ? r.data : [];
     if (!items.length) throw new Error('任务已完成但未返回图片数据');
     const imgsHtml = items.length > 1
@@ -7073,11 +7266,13 @@ async function runImage(){
       <pre class="out">${esc(JSON.stringify(r, null, 2))}</pre>`;
     loadMedia();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{ btn.disabled = false; btn.textContent = '开始生成图片'; }
 }
 
 async function estimatePlay(kind){
+  if (_guardPlayViewer()) return;
   const isVid = kind === 'video';
   const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
   if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
@@ -7112,15 +7307,18 @@ async function estimatePlay(kind){
 }
 
 async function runVideo(){
+  if (_guardPlayViewer()) return;
   const btn = $('vidBtn'), box = $('vidRes');
   const prompt = $('vidPrompt').value.trim();
   if (!prompt) return toast('请输入提示词', 'warn');
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>生成中…';
   box.className = 'result show';
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
-  const t0 = Date.now();
-  try{
+    const t0 = Date.now();
+    const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+    try{
     const refAll = [...(await _readStagedPlayRefs()), ...(await _readFilesAsDataUrls('vidRefs', 10))].slice(0, 10);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const refImgs = [], refVids = [], refAuds = [];
     for (const u of refAll) {
       if (u.startsWith('data:video/')) refVids.push(u);
@@ -7138,19 +7336,24 @@ async function runVideo(){
     if (refAuds.length) vidPayload.audios = refAuds;
     _savePlayHistory({kind: 'video', model: vidModel, duration: vidDur, size: vidSize, prompt, ts: Date.now()});
     const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
     while (true){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       if (Date.now() >= deadline) throw new Error('等待超过 20 分钟，请在任务记录查看结果，勿重复提交');
       let s;
       try{
         s = await _playApi('/v1/videos/' + encodeURIComponent(t.id));
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failures = 0;
       }catch(e){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (++failures >= 6) throw new Error('状态查询暂时失败，请在任务记录查看，勿重复提交');
         await new Promise(resolve => setTimeout(resolve, 4000));
         continue;
       }
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const el = ((Date.now()-t0)/1000).toFixed(0);
       if (s.status === 'succeeded' || s.status === 'completed'){
         const vurl = (s.result && s.result.url) || s.url || '';
@@ -7178,6 +7381,7 @@ async function runVideo(){
       }
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{
     btn.disabled = false; btn.textContent = '开始生成视频';
@@ -7452,6 +7656,10 @@ async function loadWebhook(){
     if ($('whChatId')) $('whChatId').value = d.telegram_chat_id || '';
     if ($('whSecret')) $('whSecret').value = '';
     if ($('whSecretStatus')) $('whSecretStatus').textContent = d.has_secret ? '已配置签名密钥' : '';
+    if ($('whQuietEnabled')) $('whQuietEnabled').checked = !!d.quiet_hours_enabled;
+    if ($('whQuietStart')) $('whQuietStart').value = d.quiet_start || '23:00';
+    if ($('whQuietEnd')) $('whQuietEnd').value = d.quiet_end || '08:00';
+    if ($('whQuietAllowCrit')) $('whQuietAllowCrit').checked = d.quiet_allow_critical !== false;
     const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
@@ -7501,6 +7709,10 @@ async function saveWebhook(){
     url: ($('whUrl')?.value || '').trim(),
     telegram_chat_id: ($('whChatId')?.value || '').trim(),
     events: Array.from(document.querySelectorAll('input[name="whEvent"]:checked')).map(cb => cb.value),
+    quiet_hours_enabled: !!$('whQuietEnabled')?.checked,
+    quiet_start: ($('whQuietStart')?.value || '23:00').trim(),
+    quiet_end: ($('whQuietEnd')?.value || '08:00').trim(),
+    quiet_allow_critical: !!$('whQuietAllowCrit')?.checked,
   };
   const secretVal = ($('whSecret')?.value || '').trim();
   if (secretVal) payload.secret = secretVal;
@@ -7786,7 +7998,27 @@ async function loadAnalytics(){
         ['失败', String(tot.fail ?? 0)],
         ['成功率', `${tot.success_rate ?? 0}%`],
         ['平均耗时', tot.avg_latency_ms ? `${(tot.avg_latency_ms / 1000).toFixed(1)}s` : '—'],
+        ['P50 延迟', tot.p50_ms ? `${(tot.p50_ms / 1000).toFixed(1)}s` : '—'],
+        ['P95 延迟', tot.p95_ms ? `${(tot.p95_ms / 1000).toFixed(1)}s` : '—'],
+        ['P99 延迟', tot.p99_ms ? `${(tot.p99_ms / 1000).toFixed(1)}s` : '—'],
       ].map(([k, v]) => `<div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">${esc(k)}</div><div class="mono" style="font-size:16px;font-weight:600;margin-top:2px">${esc(v)}</div></div>`).join('');
+    }
+    const failBox = $('analyticsFailReasons');
+    if (failBox) {
+      const reasons = Object.entries(d.failure_reasons || {});
+      if (!reasons.length) {
+        failBox.innerHTML = '<span style="font-size:12px;color:var(--muted)">暂无失败记录</span>';
+      } else {
+        const maxVal = Math.max(1, ...reasons.map(([, v]) => Number(v) || 0));
+        failBox.innerHTML = reasons.map(([k, v]) => {
+          const pct = Math.max(4, Math.round((Number(v) / maxVal) * 100));
+          return `<div style="display:flex;align-items:center;gap:8px;font-size:12px;margin:4px 0">` +
+            `<span class="mono" style="min-width:120px;color:var(--muted)">${esc(k)}</span>` +
+            `<div style="flex:1;height:8px;border-radius:999px;background:var(--line);overflow:hidden">` +
+            `<div style="width:${pct}%;height:100%;background:var(--bad);border-radius:999px"></div></div>` +
+            `<span class="mono" style="min-width:34px;text-align:right">${Number(v) || 0}</span></div>`;
+        }).join('');
+      }
     }
     renderSvgBarChart('analyticsDailyChart', d.daily_series || [], 'date', 'calls', 'var(--accent)');
     renderSvgBarChart('analyticsHourlyChart', d.hourly_24h || [], 'hour', 'calls', 'var(--ok)');
@@ -8132,7 +8364,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
+async function refreshAll(){
+  await loadStatus();
+  if (authOK === false) return;
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  loadPool();
+  if (typeof loadProxies === 'function') loadProxies();
+  if (!isViewer) {
+    loadApikey();
+    if (typeof loadApiKeys === 'function') loadApiKeys();
+    if (typeof loadWebhook === 'function') loadWebhook();
+    if (typeof loadS3Config === 'function') loadS3Config();
+  } else if ($('apiKeyBody')) {
+    $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
+  }
+  if (typeof loadAuditLog === 'function') loadAuditLog();
+  if (typeof loadServerLogs === 'function') loadServerLogs();
+  if (typeof loadTemplates === 'function') loadTemplates();
+  if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
+  loadAnalytics();
+  loadMaintenance();
+  loadNodes();
+  loadRequests();
+  loadRepoStatus(false);
+  startAdminEventStream();
+}
 
 refreshAll();
 setInterval(() => {

@@ -48,7 +48,14 @@ class QueuePolicy:
                     f.write(value.model_dump_json())
                     f.flush()
                     os.fsync(f.fileno())
-                os.replace(tmp, self.path)
+                for _attempt in range(5):
+                    try:
+                        os.replace(tmp, self.path)
+                        break
+                    except PermissionError:
+                        if os.name != "nt" or _attempt == 4:
+                            raise
+                        time.sleep(0.02 * (_attempt + 1))
                 self.value = value.model_copy(deep=True)
             finally:
                 if os.path.exists(tmp):

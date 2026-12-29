@@ -51,7 +51,7 @@
       const isLocal = /^(localhost|127\.|\[?::1\]?|10\.|100\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
       s = (isLocal ? 'http://' : 'https://') + s;
     }
-    s = s.replace(/\/+$/, '').replace(/\/v1$/i, '');
+    s = s.replace(/\/+$/, '').replace(/\/(?:v1|admin)$/i, '');
     return s;
   }
 

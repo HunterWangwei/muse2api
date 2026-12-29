@@ -72,10 +72,15 @@ def video_thumbnail(media_dir: str, cache_dir: str, name: str) -> Path:
             if not temporary.stat().st_size or source_version(source.stat()) != version:
                 raise ThumbnailUnavailable("Video changed or produced no frame")
             temporary.replace(target)
+            temporary = None
             for old in cache.glob(f"{_prefix(name)}-*.jpg"):
                 if old != target:
                     old.unlink(missing_ok=True)
             return target
+        except FileNotFoundError as exc:
+            if not source.is_file():
+                raise
+            raise ThumbnailUnavailable("Video preview unavailable") from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise ThumbnailUnavailable("Video preview unavailable") from exc
         finally:

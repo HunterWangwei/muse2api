@@ -164,6 +164,10 @@ async function loadWebhook(){
     if ($('whChatId')) $('whChatId').value = d.telegram_chat_id || '';
     if ($('whSecret')) $('whSecret').value = '';
     if ($('whSecretStatus')) $('whSecretStatus').textContent = d.has_secret ? '已配置签名密钥' : '';
+    if ($('whQuietEnabled')) $('whQuietEnabled').checked = !!d.quiet_hours_enabled;
+    if ($('whQuietStart')) $('whQuietStart').value = d.quiet_start || '23:00';
+    if ($('whQuietEnd')) $('whQuietEnd').value = d.quiet_end || '08:00';
+    if ($('whQuietAllowCrit')) $('whQuietAllowCrit').checked = d.quiet_allow_critical !== false;
     const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
     document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
     onWebhookFormatChange();
@@ -213,6 +217,10 @@ async function saveWebhook(){
     url: ($('whUrl')?.value || '').trim(),
     telegram_chat_id: ($('whChatId')?.value || '').trim(),
     events: Array.from(document.querySelectorAll('input[name="whEvent"]:checked')).map(cb => cb.value),
+    quiet_hours_enabled: !!$('whQuietEnabled')?.checked,
+    quiet_start: ($('whQuietStart')?.value || '23:00').trim(),
+    quiet_end: ($('whQuietEnd')?.value || '08:00').trim(),
+    quiet_allow_critical: !!$('whQuietAllowCrit')?.checked,
   };
   const secretVal = ($('whSecret')?.value || '').trim();
   if (secretVal) payload.secret = secretVal;
@@ -498,7 +506,27 @@ async function loadAnalytics(){
         ['失败', String(tot.fail ?? 0)],
         ['成功率', `${tot.success_rate ?? 0}%`],
         ['平均耗时', tot.avg_latency_ms ? `${(tot.avg_latency_ms / 1000).toFixed(1)}s` : '—'],
+        ['P50 延迟', tot.p50_ms ? `${(tot.p50_ms / 1000).toFixed(1)}s` : '—'],
+        ['P95 延迟', tot.p95_ms ? `${(tot.p95_ms / 1000).toFixed(1)}s` : '—'],
+        ['P99 延迟', tot.p99_ms ? `${(tot.p99_ms / 1000).toFixed(1)}s` : '—'],
       ].map(([k, v]) => `<div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">${esc(k)}</div><div class="mono" style="font-size:16px;font-weight:600;margin-top:2px">${esc(v)}</div></div>`).join('');
+    }
+    const failBox = $('analyticsFailReasons');
+    if (failBox) {
+      const reasons = Object.entries(d.failure_reasons || {});
+      if (!reasons.length) {
+        failBox.innerHTML = '<span style="font-size:12px;color:var(--muted)">暂无失败记录</span>';
+      } else {
+        const maxVal = Math.max(1, ...reasons.map(([, v]) => Number(v) || 0));
+        failBox.innerHTML = reasons.map(([k, v]) => {
+          const pct = Math.max(4, Math.round((Number(v) / maxVal) * 100));
+          return `<div style="display:flex;align-items:center;gap:8px;font-size:12px;margin:4px 0">` +
+            `<span class="mono" style="min-width:120px;color:var(--muted)">${esc(k)}</span>` +
+            `<div style="flex:1;height:8px;border-radius:999px;background:var(--line);overflow:hidden">` +
+            `<div style="width:${pct}%;height:100%;background:var(--bad);border-radius:999px"></div></div>` +
+            `<span class="mono" style="min-width:34px;text-align:right">${Number(v) || 0}</span></div>`;
+        }).join('');
+      }
     }
     renderSvgBarChart('analyticsDailyChart', d.daily_series || [], 'date', 'calls', 'var(--accent)');
     renderSvgBarChart('analyticsHourlyChart', d.hourly_24h || [], 'hour', 'calls', 'var(--ok)');
@@ -844,7 +872,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); startAdminEventStream(); }
+async function refreshAll(){
+  await loadStatus();
+  if (authOK === false) return;
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  loadPool();
+  if (typeof loadProxies === 'function') loadProxies();
+  if (!isViewer) {
+    loadApikey();
+    if (typeof loadApiKeys === 'function') loadApiKeys();
+    if (typeof loadWebhook === 'function') loadWebhook();
+    if (typeof loadS3Config === 'function') loadS3Config();
+  } else if ($('apiKeyBody')) {
+    $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
+  }
+  if (typeof loadAuditLog === 'function') loadAuditLog();
+  if (typeof loadServerLogs === 'function') loadServerLogs();
+  if (typeof loadTemplates === 'function') loadTemplates();
+  if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
+  loadAnalytics();
+  loadMaintenance();
+  loadNodes();
+  loadRequests();
+  loadRepoStatus(false);
+  startAdminEventStream();
+}
 
 refreshAll();
 setInterval(() => {

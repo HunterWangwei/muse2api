@@ -345,16 +345,15 @@ function Stop-Service {
     }
 
     Write-Host ("Stopping muse2api (PID {0}) ..." -f $target.ProcessId)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
-        & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $target.ProcessId 2>&1 | Out-Null
-    } catch {
-        Write-Host "  [X] taskkill failed; run this script as Administrator."
-        return 1
-    }
-    if ($target.ProcessId -ne $owner.ProcessId) {
-        if (Get-ProcessInfo -ProcessId $owner.ProcessId) {
-                    & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $owner.ProcessId 2>&1 | Out-Null
+        & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $target.ProcessId 2>$null | Out-Null
+        if ($target.ProcessId -ne $owner.ProcessId -and (Get-ProcessInfo -ProcessId $owner.ProcessId)) {
+            & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $owner.ProcessId 2>$null | Out-Null
         }
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
 
     for ($i = 0; $i -lt 20; $i++) {

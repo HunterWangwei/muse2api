@@ -171,6 +171,13 @@
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:12.5px">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietEnabled"> 启用免打扰时段</label>
+          <input type="text" id="whQuietStart" value="23:00" placeholder="23:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰开始时间">
+          <span style="color:var(--muted)">–</span>
+          <input type="text" id="whQuietEnd" value="08:00" placeholder="08:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰结束时间">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
+        </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
           <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
@@ -211,6 +218,10 @@
             <div style="font-size:12px;color:var(--muted);margin-bottom:6px">近 24 小时活跃分布</div>
             <div id="analyticsHourlyChart" style="min-height:110px"></div>
           </div>
+        </div>
+        <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2);margin-bottom:12px">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px">失败原因分布</div>
+          <div id="analyticsFailReasons"><span style="font-size:12px;color:var(--muted)">暂无失败记录</span></div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按模型统计</div><div class="tblwrap"><table><thead><tr><th>模型</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anModelBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
@@ -300,7 +311,7 @@
           </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
-        <div style="display:grid;grid-template-columns:150px 1fr 200px 80px auto;gap:8px;align-items:end;margin-bottom:10px">
+        <div class="nodes-add-grid">
           <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
@@ -321,7 +332,7 @@
             <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
           </div>
         </div>
-        <div class="hint">管理内置与自定义提示词模板（可在测试页一键载入，亦支持 <code>GET /v1/templates</code> 对外提供）。</div>
+        <div class="hint">管理内置与自定义提示词模板（支持 <code>{{var}}</code> 与 <code>{{var|default}}</code> 变量，可在测试页与 <code>POST /v1/templates/{id}/render</code> 中渲染）。</div>
         <div class="tblwrap"><table>
           <thead><tr><th>名称</th><th>类型</th><th>模型 / 画幅</th><th>提示词预览</th><th>操作</th></tr></thead>
           <tbody id="tplTableBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>

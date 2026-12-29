@@ -789,7 +789,14 @@ class MuseEngine:
                 except Exception:
                     pass
             self._close_page()
-            self.browser = None
+            with self._start_lock:
+                if self.browser is not None and getattr(self.browser, "closed", False):
+                    old_browser = self.browser
+                    self.browser = None
+                    try:
+                        old_browser.close()
+                    except Exception:
+                        pass
             raise MuseGenerationError("浏览器 CDP 连接已断开，请重试以自动重连") from None
         except Exception:
             if page:
@@ -1064,12 +1071,12 @@ class MuseEngine:
                     cur_exp.pop(ONE_TAP_COOKIE, None)
                     one_tap_pruned = True
                     if not cur_cookies.get("hatch_sess"):
-                        raise
+                        raise _attach_rotated(ot_auth_exc)
                     log.warning("【One-Tap 预续签】免密令牌已失效并自动剔除，继续使用现有 hatch_sess: %s", ot_auth_exc)
                 except Exception as ot_exc:
                     one_tap_error = str(ot_exc)
                     if not cur_cookies.get("hatch_sess"):
-                        raise
+                        raise _attach_rotated(ot_exc)
                     log.warning("【One-Tap 预续签】免密刷新未成功，继续使用现有 hatch_sess 检测: %s", ot_exc)
 
             def _fetch_session():
@@ -1436,41 +1443,48 @@ class MuseEngine:
         page = self._open_page(proxy=proxy) if proxy else self._open_page()
         self.page = page  # Cleanup must also own pages that never become ready.
         self._ensure_local().proxy_config = proxy
-        self._apply_cookies(page, cookies, expires)
-        page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
-        _raw_lw = getattr(self.cfg, "login_wait", None)
-        login_wait = 60.0 if _raw_lw is None else float(_raw_lw)
         try:
-            first_nav_cap = max(8.0, float(os.environ.get("MUSE2API_FIRST_NAV_WAIT", "12") or "12"))
-        except ValueError:
-            first_nav_cap = 12.0
-        if login_wait > 20.0:
-            first_wait = min(first_nav_cap, login_wait * 0.5)
-            if self._wait_ws_ready(page, timeout=first_wait):
-                self.current_acc_id = account_id
-                return page
+            self._apply_cookies(page, cookies, expires)
+            page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
+            _raw_lw = getattr(self.cfg, "login_wait", None)
+            login_wait = 60.0 if _raw_lw is None else float(_raw_lw)
             try:
-                early_body = (page.js("document.body ? document.body.innerText.slice(0,1200) : ''") or "").lower()
-            except Exception:
-                early_body = ""
-            fast_fail = (
-                (proxy and re.search(r"err_(?:proxy|tunnel)|proxy authentication|代理认证失败", early_body, re.I))
-                or re.search(r"log in|sign in|create an account|登录|use another account", early_body)
-            )
-            if not fast_fail:
-                rest_wait = max(15.0, login_wait - first_wait)
-                log.warning("muse.ai 首轮导航 %.0fs 未就绪，正在重发 Page.navigate（剩余预算 %.0fs）...",
-                            first_wait, rest_wait)
-                try:
-                    page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
-                except Exception:
-                    pass
-                if self._wait_ws_ready(page, timeout=rest_wait):
+                first_nav_cap = max(8.0, float(os.environ.get("MUSE2API_FIRST_NAV_WAIT", "12") or "12"))
+            except ValueError:
+                first_nav_cap = 12.0
+            if login_wait > 20.0:
+                first_wait = min(first_nav_cap, login_wait * 0.5)
+                if self._wait_ws_ready(page, timeout=first_wait):
                     self.current_acc_id = account_id
                     return page
-        elif self._wait_ws_ready(page, timeout=login_wait):
-            self.current_acc_id = account_id
-            return page
+                try:
+                    early_body = (page.js("document.body ? document.body.innerText.slice(0,1200) : ''") or "").lower()
+                except Exception:
+                    early_body = ""
+                fast_fail = (
+                    (proxy and re.search(r"err_(?:proxy|tunnel)|proxy authentication|代理认证失败", early_body, re.I))
+                    or re.search(r"log in|sign in|create an account|登录|use another account", early_body)
+                )
+                if not fast_fail:
+                    rest_wait = max(15.0, login_wait - first_wait)
+                    log.warning("muse.ai 首轮导航 %.0fs 未就绪，正在重发 Page.navigate（剩余预算 %.0fs）...",
+                                first_wait, rest_wait)
+                    try:
+                        page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
+                    except Exception:
+                        pass
+                    if self._wait_ws_ready(page, timeout=rest_wait):
+                        self.current_acc_id = account_id
+                        return page
+            elif self._wait_ws_ready(page, timeout=login_wait):
+                self.current_acc_id = account_id
+                return page
+        except CDPConnectionClosed:
+            self._close_page()
+            raise MuseGenerationError("浏览器 CDP 连接已断开，请重试") from None
+        except Exception:
+            self._close_page()
+            raise
         try:
             body = (page.js("document.body ? document.body.innerText.slice(0,1200) : ''") or "").lower()
         except Exception:
@@ -1983,13 +1997,25 @@ class MuseEngine:
                       and src and src not in baseline_sources
                       and time.time() >= viewer_retry_at):
                     # 聊天里只有封面：点开查看器取真正的 <video> 源，绝不拿封面冒充成品。
-                    resolved = self._open_video_viewer(src)
+                    rem_viewer = max(0.0, deadline - time.time())
+                    local = self._ensure_local() if hasattr(self, "_ensure_local") else None
+                    if local is not None:
+                        local._active_viewer_timeout = min(25.0, rem_viewer)
+                        local._active_stop_event = stop_event
+                    try:
+                        resolved = self._open_video_viewer(src) if rem_viewer > 0 else None
+                    finally:
+                        if local is not None:
+                            local._active_viewer_timeout = None
+                            local._active_stop_event = None
                     viewer_retry_at = time.time() + 20.0
                     if resolved and resolved.get("src") and resolved["src"] not in baseline_sources:
                         found = dict(att)
                         found.update({"vSrc": resolved["src"], "w": resolved["w"],
                                       "h": resolved["h"], "viewer": True})
                         return found
+                    elif resolved:
+                        self._close_viewer()
             elapsed = time.time() - t_start
             cur_cnt = base_agent_cnt
             cur_txt = ""
@@ -2208,9 +2234,19 @@ class MuseEngine:
         "return v.currentSrc||v.src||'';}))"
     )
 
-    def _open_video_viewer(self, poster_src: str, timeout: float = 25.0) -> dict | None:
+    def _open_video_viewer(self, poster_src: str, timeout: float = 25.0,
+                           stop_event=None) -> dict | None:
         """点开视频封面，在查看器里等真正可播放的 <video>；取不到就关掉查看器返回 None。"""
         if not self.page:
+            return None
+        local = self._ensure_local() if hasattr(self, "_ensure_local") else None
+        if local is not None:
+            if stop_event is None:
+                stop_event = getattr(local, "_active_stop_event", None)
+            vt = getattr(local, "_active_viewer_timeout", None)
+            if vt is not None:
+                timeout = min(timeout, vt)
+        if timeout <= 0 or (stop_event is not None and stop_event.is_set()):
             return None
         # 上一个任务若残留了查看器，它里面的旧视频不算本次结果
         try:
@@ -2228,6 +2264,9 @@ class MuseEngine:
         best, stable = None, 0
         deadline = time.time() + timeout
         while time.time() < deadline:
+            if stop_event is not None and stop_event.is_set():
+                self._close_viewer()
+                return None
             time.sleep(0.5)
             try:
                 raw = self.page.js(self._VIEWER_VIDEO_JS % json.dumps(stale))
@@ -2647,8 +2686,19 @@ class MuseEngine:
         self.ensure_page(cookies, expires, account_id=account_id)
         self.reset_thread(for_chat=True)
         refs = list(reference_images or [])
-        upload = self._attach_images(refs) if refs else None
+        upload = None
+        local = self._ensure_local() if hasattr(self, "_ensure_local") else None
         try:
+            if refs:
+                if local is not None:
+                    local._active_deadline = time.monotonic() + timeout
+                    local._active_stop_event = stop_event
+                try:
+                    upload = self._attach_images(refs)
+                finally:
+                    if local is not None:
+                        local._active_deadline = None
+                        local._active_stop_event = None
             yield from self._chat_stream_turn(prompt, timeout, stop_event)
         except CDPConnectionClosed:
             self._close_page()
@@ -2713,7 +2763,11 @@ class MuseEngine:
                     delta = cur[len(sent):]
                 else:
                     lcp = os.path.commonprefix([sent, cur])
-                    delta = cur[len(lcp):] if len(cur) > len(sent) else ""
+                    if len(cur) > len(sent):
+                        delta = cur[len(lcp):]
+                    else:
+                        delta = ""
+                        sent = cur
                 if delta:
                     sent = cur
                     yield delta
@@ -2799,8 +2853,13 @@ class MuseEngine:
         "{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true}));});return 1;})()"
     )
 
-    def _full_image_src(self, att: dict, timeout: float = 20.0) -> dict | None:
+    def _full_image_src(self, att: dict, timeout: float = 20.0,
+                        deadline: float | None = None, stop_event=None) -> dict | None:
         """{src, w, h} of the full-size picture behind a chat thumbnail, or None (keep the thumbnail)."""
+        if deadline is not None:
+            timeout = min(timeout, max(0.0, deadline - time.monotonic()))
+        if timeout <= 0 or (stop_event is not None and stop_event.is_set()):
+            return None
         src = att.get("src") or ""
         w, h = int(att.get("w") or 0), int(att.get("h") or 0)
         if not src or not w or max(w, h) >= 1000:
@@ -2818,8 +2877,14 @@ class MuseEngine:
             log.warning("图片只有 %sx%s 缩略图，没能打开查看器取原图（%s），先返回缩略图", w, h, opened)
             return None
         best, stable = None, 0
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        viewer_deadline = time.time() + timeout
+        while time.time() < viewer_deadline:
+            if stop_event is not None and stop_event.is_set():
+                try:
+                    self._close_viewer()
+                except Exception:
+                    pass
+                return None
             time.sleep(0.5)
             try:
                 raw = self.page.js(self._VIEWER_IMG_JS % (json.dumps(src), w, json.dumps(stale)))
@@ -3159,18 +3224,29 @@ class MuseEngine:
         self.page.send("DOM.setFileInputFiles",
                        {"files": paths, "objectId": object_id}, timeout=60)
 
-    def _attach_images(self, image_data: list[str]) -> dict | None:
+    def _attach_images(self, image_data: list[str], deadline: float | None = None,
+                       stop_event=None) -> dict | None:
         """逐个附加参考素材（图片/视频/音频/文档），并确认全部进入输入框。
 
         返回 {"dir": 临时目录, "hashes": 素材 sha256 集合}；调用方在生成结束后
         删除临时目录（Chromium 在发送时才读取文件内容），并用 hashes 防止把
         刚上传的素材当成生成结果交付。
         """
+        local = self._ensure_local() if hasattr(self, "_ensure_local") else None
+        if local is not None:
+            if deadline is None:
+                deadline = getattr(local, "_active_deadline", None)
+            if stop_event is None:
+                stop_event = getattr(local, "_active_stop_event", None)
         if len(image_data) > MAX_REFERENCE_IMAGES:
             raise MuseGenerationError(f"参考素材最多 {MAX_REFERENCE_IMAGES} 个")
         files = []
         total_bytes = 0
         for index, value in enumerate(image_data):
+            if stop_event is not None and stop_event.is_set():
+                raise MuseGenerationError("任务已取消")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise MuseGenerationError("任务准备超时，已停止上传参考素材")
             if not value:
                 continue
             b64, mime = self._normalize_image(value)
@@ -3212,18 +3288,28 @@ class MuseEngine:
             # A remove button proves attachment presence, not upstream processing success.
             # Wait for each file to mount before feeding the next one so rapid consecutive
             # DOM.setFileInputFiles calls do not overwrite React's in-flight upload state.
-            deadline = time.monotonic() + max(30.0, 15.0 * len(file_paths))
+            upload_deadline = time.monotonic() + max(30.0, 15.0 * len(file_paths))
+            if deadline is not None:
+                upload_deadline = min(upload_deadline, deadline)
             attached_count = 0
             for expected, path in enumerate(file_paths, 1):
+                if stop_event is not None and stop_event.is_set():
+                    raise MuseGenerationError("任务已取消")
+                if time.monotonic() >= upload_deadline:
+                    raise MuseGenerationError("任务准备超时，已停止上传参考素材")
                 try:
                     self._set_input_files([path])
                 except MuseGenerationError:
+                    raise
+                except CDPConnectionClosed:
                     raise
                 except Exception as e:
                     raise MuseGenerationError("附加参考素材失败，已停止生成") from e
                 retry_at = time.monotonic() + 8.0
                 retried = False
-                while time.monotonic() < deadline:
+                while time.monotonic() < upload_deadline:
+                    if stop_event is not None and stop_event.is_set():
+                        raise MuseGenerationError("任务已取消")
                     attached_count = int(self.page.js(self._ATTACHED_COUNT_JS) or 0)
                     if attached_count >= expected:
                         break
@@ -3240,6 +3326,8 @@ class MuseEngine:
                         try:
                             self._set_input_files([path])
                         except MuseGenerationError:
+                            raise
+                        except CDPConnectionClosed:
                             raise
                         except Exception as e:
                             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
@@ -3269,12 +3357,16 @@ class MuseEngine:
         self.reset_thread(for_chat=False)
         self._scroll_bottom()
         refs = list(reference_images or ([] if not reference_image else [reference_image]))
-        upload = self._attach_images(refs) if refs else None
-        if not refs:
-            self._clear_attachments()
+        upload = None
         try:
+            upload = self._attach_images(refs, deadline=deadline, stop_event=stop_event) if refs else None
+            if not refs:
+                self._clear_attachments()
             return self._generate_attached(prompt, expect, deadline, on_progress,
                                            stop_event, (upload or {}).get("hashes") or set())
+        except CDPConnectionClosed:
+            self._close_page()
+            raise MuseGenerationError("浏览器 CDP 连接已断开，请重试") from None
         finally:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
@@ -3324,7 +3416,7 @@ class MuseEngine:
                 data = mime = url = None
                 selected_src = (att.get("vSrc") if expect == "video" else None) or att.get("src") or ""
                 out_w, out_h = att.get("w"), att.get("h")
-                full = self._full_image_src(att) if expect == "image" else None
+                full = self._full_image_src(att, deadline=deadline, stop_event=stop_event) if expect == "image" else None
                 if full:
                     try:
                         data, mime, url = self.extract_bytes(

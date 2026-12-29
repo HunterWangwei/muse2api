@@ -39,7 +39,20 @@ $('key').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) saveKey();
 });
 
+let _sessionGen = 0;
+
 function resetSessionState(){
+  ++_sessionGen;
+  if (typeof stopChat === 'function') stopChat();
+  if (typeof _chatTurns !== 'undefined') _chatTurns = [];
+  if (typeof _updateChatTurnBadge === 'function') _updateChatTurnBadge();
+  if (typeof _stagedPlayRefs !== 'undefined') {
+    _stagedPlayRefs = [];
+    if (typeof renderStagedPlayRefs === 'function') renderStagedPlayRefs();
+  }
+  if (typeof _lastAuditEvents !== 'undefined') _lastAuditEvents = [];
+  if (typeof _lastServerLogs !== 'undefined') _lastServerLogs = [];
+  if (typeof taskHistoryTotal !== 'undefined') taskHistoryTotal = 0;
   realKey = '';
   keyShown = false;
   currentRole = 'admin';
@@ -65,6 +78,13 @@ function resetSessionState(){
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
   if ($('canvasFrame')) $('canvasFrame').src = 'about:blank';
+  if ($('chatRes')) { $('chatRes').innerHTML = ''; $('chatRes').className = 'result'; }
+  if ($('imgRes')) { $('imgRes').innerHTML = ''; $('imgRes').className = 'result'; }
+  if ($('vidRes')) { $('vidRes').innerHTML = ''; $('vidRes').className = 'result'; }
+  if ($('auditBody')) $('auditBody').innerHTML = '';
+  if ($('serverLogBox')) $('serverLogBox').textContent = '';
+  if ($('reqBody')) $('reqBody').innerHTML = '';
+  if ($('nodesBody')) $('nodesBody').innerHTML = '';
   if ($('inKey')) $('inKey').value = '';
   if ($('exKey')) $('exKey').value = '';
   if ($('whEnabled')) $('whEnabled').checked = false;
@@ -72,6 +92,7 @@ function resetSessionState(){
   if ($('whChatId')) $('whChatId').value = '';
   if ($('whSecret')) $('whSecret').value = '';
   if ($('whSecretStatus')) $('whSecretStatus').textContent = '';
+  if ($('whQuietEnabled')) $('whQuietEnabled').checked = false;
   if ($('s3Enabled')) $('s3Enabled').checked = false;
   if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
   if ($('s3Endpoint')) $('s3Endpoint').value = '';
@@ -274,7 +295,22 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     }
     if (b.dataset.t === 'media') loadMedia();
     if (b.dataset.t === 'pool' && typeof loadProxies === 'function') loadProxies();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadAnalytics === 'function') loadAnalytics(); if (typeof loadMaintenance === 'function') loadMaintenance(); if (typeof loadS3Config === 'function') loadS3Config(); if (typeof loadNodes === 'function') loadNodes(); if (typeof loadRequests === 'function') loadRequests(); }
+    if (b.dataset.t === 'settings') {
+      const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      if (!isViewer) {
+        loadApiKeys();
+        if (typeof loadWebhook === 'function') loadWebhook();
+        if (typeof loadS3Config === 'function') loadS3Config();
+      } else if ($('apiKeyBody')) {
+        $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
+      }
+      if (typeof loadAuditLog === 'function') loadAuditLog();
+      if (typeof loadServerLogs === 'function') loadServerLogs();
+      if (typeof loadAnalytics === 'function') loadAnalytics();
+      if (typeof loadMaintenance === 'function') loadMaintenance();
+      if (typeof loadNodes === 'function') loadNodes();
+      if (typeof loadRequests === 'function') loadRequests();
+    }
     if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
@@ -654,6 +690,7 @@ function openApiKeyDialog(kid){
   if ($('akCreditLimit')) $('akCreditLimit').value = item ? String(item.credit_limit || 0) : '0';
   if ($('akMaxConc')) $('akMaxConc').value = item ? String(item.max_concurrency || 0) : '0';
   if ($('akAllowedIps')) $('akAllowedIps').value = (item && Array.isArray(item.allowed_ips)) ? item.allowed_ips.join(', ') : '';
+  if ($('akDefaultCallback')) $('akDefaultCallback').value = item ? (item.default_callback_url || '') : '';
   const selEps = new Set((item && item.allowed_endpoints) || []);
   document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]').forEach(cb => { cb.checked = selEps.has(cb.value); });
   if ($('akExpires')) {
@@ -738,6 +775,7 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
     max_concurrency: Number($('akMaxConc')?.value || 0) || 0,
     allowed_endpoints: Array.from(document.querySelectorAll('#akEndpointsBox input[name="akEndpoint"]:checked')).map(x => x.value),
     allowed_ips: ($('akAllowedIps')?.value || '').split(/[,，;\s]+/).map(s => s.trim()).filter(Boolean),
+    default_callback_url: ($('akDefaultCallback')?.value || '').trim(),
     expires_at: ($('akExpires')?.value || '').trim() || null,
     note: $('akNote').value.trim(),
   };

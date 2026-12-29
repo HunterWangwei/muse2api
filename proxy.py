@@ -279,7 +279,6 @@ class HTTPProxyRelay:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-                sock.close()
             self._sockets.clear()
         self.server.shutdown()
         self.server.server_close()

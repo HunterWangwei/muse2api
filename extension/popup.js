@@ -128,7 +128,7 @@ function normBase(v) {
     s = (isLocal ? 'http://' : 'https://') + s;
   }
   s = s.replace(/\/+$/, '');
-  s = s.replace(/\/v1$/i, '');
+  s = s.replace(/\/(?:v1|admin)$/i, '');
   return s;
 }
 

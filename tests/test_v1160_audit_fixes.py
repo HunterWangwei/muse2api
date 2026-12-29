@@ -331,10 +331,10 @@ def test_round2_backend_security_and_frontend():
     except HTTPException as exc:
         assert exc.status_code == 400
 
-    # 5. images_edits async charges 1x, pinned sub-keys skip federation
-    import inspect
+    # 5. images_edits async charges 1x (via charge_image_credit=True), sync charges n, pinned sub-keys skip federation
     app_src = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert "count=(1 if req_obj.async_ else max(1, min(int(req_obj.n or 1), 4)))" in app_src
+    assert "charge_image_credit=True" in app_src
+    assert '_charge_credits(principal, "image", count=max(1, min(int(req_obj.n or 1), 4)))' in app_src
     assert "if allowed_ids is None:" in app_src
 
     # 6. /portal escapes HTML and handles IDB onblocked; /config.js wraps localStorage & checks muse2api_role
@@ -359,7 +359,8 @@ def test_round2_backend_security_and_frontend():
 
 def test_round3_final_audit_fixes():
     # 1. create_image_task passes principal into _queue_image and allows idempotent retry when max_concurrency=1
-    sub_principal = {"kind": "apikey", "id": "sub_conc1", "is_master": False, "max_concurrency": 1}
+    sub_rec = app.store.add_api_key("conc1", "m2a_conc1_secret", max_concurrency=1)
+    sub_principal = {"kind": "apikey", "id": sub_rec["id"], "is_master": False, "max_concurrency": 1}
     req_obj = app.ImageRequest(prompt="retry me", model="muse-image")
     app.store.tasks = {}
     with patch.object(app.threading, "Thread"):

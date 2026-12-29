@@ -208,6 +208,15 @@ async function loadCanvasInfo(autoMount){
   const extBox = $('canvasExternalBox');
   const extLink = $('canvasExternalLink');
   if (_canvasInfo.mode === 'embedded') {
+    const creds = _selectedCanvasCreds();
+    if (creds.viewerBlocked) {
+      if (badge) { badge.className = 'badge warn'; badge.textContent = '只读模式受限'; }
+      if (wrap) wrap.style.display = 'none';
+      if (miss) miss.style.display = 'none';
+      if (extBox) extBox.style.display = 'none';
+      toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
+      return;
+    }
     if (badge) { badge.className = 'badge ok'; badge.textContent = '已内置就绪'; }
     if (wrap) wrap.style.display = '';
     if (miss) miss.style.display = 'none';

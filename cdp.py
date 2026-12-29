@@ -42,15 +42,15 @@ class CDP:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
-        self.ws.settimeout(max(0.05, min(timeout, remaining)))
         try:
+            self.ws.settimeout(max(0.05, min(timeout, remaining)))
             raw = self.ws.recv()
         except websocket.WebSocketTimeoutException:
             return None
         except websocket.WebSocketConnectionClosedException as exc:
             self.closed = True
             raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
-        except (ConnectionError, OSError) as exc:
+        except (ConnectionError, OSError, AttributeError) as exc:
             self.closed = True
             raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
         try:
@@ -61,19 +61,23 @@ class CDP:
 
     def send(self, method: str, params: dict | None = None, timeout: float | None = None):
         with self._lock:
+            if getattr(self, "closed", False):
+                raise CDPConnectionClosed("CDP WebSocket connection closed")
             budget = timeout if (timeout is not None and timeout > 0) else self.timeout
             deadline = time.monotonic() + budget
             self._id += 1
             mid = self._id
             try:
-                if hasattr(self.ws, "settimeout"):
-                    self.ws.settimeout(budget)
                 try:
+                    if hasattr(self.ws, "settimeout"):
+                        self.ws.settimeout(budget)
                     self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+                except websocket.WebSocketTimeoutException as exc:
+                    raise TimeoutError(f"CDP {method} 超时") from exc
                 except websocket.WebSocketConnectionClosedException as exc:
                     self.closed = True
                     raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
-                except (ConnectionError, OSError) as exc:
+                except (ConnectionError, OSError, AttributeError) as exc:
                     self.closed = True
                     raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
                 while time.monotonic() < deadline:
@@ -104,11 +108,15 @@ class CDP:
         res = outer.get("result", {})
         if "value" in res:
             return res["value"]
+        if isinstance(res, dict) and res.get("type") == "undefined":
+            return None
         return r.get("result")
 
     def pump(self, seconds: float, on_event=None, sock_timeout: float = 2.0):
         """在 seconds 秒内持续读取事件，交给回调处理。"""
         with self._lock:
+            if getattr(self, "closed", False):
+                raise CDPConnectionClosed("CDP WebSocket connection closed")
             end = time.monotonic() + max(0.0, seconds)
             try:
                 while time.monotonic() < end:

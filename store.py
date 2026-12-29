@@ -1,6 +1,7 @@
 """账号池与任务存储（JSON 落盘，原子写）。"""
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import json
 import logging
@@ -192,7 +193,7 @@ def _read(path: str, default):
 
 
 def _write(path: str, obj):
-    d = os.path.dirname(path)
+    d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d)
     try:
@@ -205,10 +206,71 @@ def _write(path: str, obj):
                 os.chmod(tmp, 0o600)
             except OSError:
                 pass
-        os.replace(tmp, path)
+        for _attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or _attempt == 4:
+                    raise
+                time.sleep(0.02 * (_attempt + 1))
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+_TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)(?:\|([^}]*))?\s*\}\}")
+
+
+def extract_template_vars(prompt: str) -> list[dict]:
+    """Extract unique {{var}} / {{var|default}} placeholders in order."""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for m in _TEMPLATE_VAR_RE.finditer(str(prompt or "")):
+        name = m.group(1)
+        if name in seen:
+            continue
+        seen.add(name)
+        has_default = m.group(2) is not None
+        default_val = m.group(2).strip() if has_default else ""
+        out.append({"name": name, "default": default_val, "required": not has_default})
+    return out
+
+
+def render_template_prompt(prompt: str, variables: dict | None = None) -> tuple[str, list[str]]:
+    """Substitute {{var}} / {{var|default}} placeholders; return (rendered, missing_names)."""
+    vals = variables if isinstance(variables, dict) else {}
+    missing: list[str] = []
+    seen_missing: set[str] = set()
+
+    def _sub(match: re.Match) -> str:
+        name = match.group(1)
+        has_default = match.group(2) is not None
+        default_val = match.group(2).strip() if has_default else ""
+        if name in vals and vals[name] is not None and str(vals[name]).strip() != "":
+            return str(vals[name])
+        if has_default:
+            return default_val
+        if name not in seen_missing:
+            seen_missing.add(name)
+            missing.append(name)
+        return match.group(0)
+
+    rendered = _TEMPLATE_VAR_RE.sub(_sub, str(prompt or ""))
+    return rendered, missing
+
+
+def _percentile(samples: list[int], pct: float) -> int:
+    if not samples:
+        return 0
+    s = sorted(samples)
+    if len(s) == 1:
+        return int(s[0])
+    rank = (pct / 100.0) * (len(s) - 1)
+    lo = int(rank)
+    hi = min(len(s) - 1, lo + 1)
+    frac = rank - lo
+    return int(round(s[lo] + (s[hi] - s[lo]) * frac))
 
 
 _DEFAULT_TEMPLATES: tuple[dict, ...] = (
@@ -503,6 +565,8 @@ class Store:
                     parsed = parsed.replace(year=year + 1)
                 except ValueError:
                     return 0
+            if parsed.date() == now_dt.date() and parsed <= now_dt:
+                parsed = parsed.replace(hour=23, minute=59, second=59)
             return int(parsed.timestamp())
         fmts = ("%b %d, %Y", "%B %d, %Y", "%b %d", "%B %d",
                 "%Y-%m-%d", "%Y/%m/%d", "%m-%d", "%m/%d")
@@ -531,6 +595,8 @@ class Store:
                         while not (yr % 4 == 0 and (yr % 100 != 0 or yr % 400 == 0)):
                             yr += 1
                         parsed = parsed.replace(year=yr)
+            if parsed.date() == now_dt.date() and parsed <= now_dt:
+                parsed = parsed.replace(hour=23, minute=59, second=59)
             return int(parsed.timestamp())
         return 0
 
@@ -914,14 +980,14 @@ class Store:
             else:
                 if preferred_id and not rotate and not force_rotate:
                     for a in live:
-                        if a["id"] == preferred_id and a.get("ok") is not False:
+                        if a["id"] == preferred_id and a.get("ok") is not False and (a.get("circuit_open_until") or 0) <= now:
                             self._sticky_id = preferred_id
                             self._sticky_count = 1
                             if record_use:
                                 a["last_used"] = now
                                 a["use_count"] = a.get("use_count", 0) + 1
                                 _write(self.cfg.accounts_file, self.accounts)
-                            return a
+                            return copy.deepcopy(a)
                 healthy = [a for a in live if a.get("ok") is not False]
                 candidates = healthy if healthy else live
 
@@ -938,7 +1004,7 @@ class Store:
                     acc["last_used"] = now
                     acc["use_count"] = acc.get("use_count", 0) + 1
                     _write(self.cfg.accounts_file, self.accounts)
-                return acc
+                return copy.deepcopy(acc)
 
             def _kind_penalty(a: dict) -> int:
                 pref = a.get("preferred_kinds") or []
@@ -973,7 +1039,7 @@ class Store:
                 acc["last_used"] = now
                 acc["use_count"] = acc.get("use_count", 0) + 1
                 _write(self.cfg.accounts_file, self.accounts)
-            return acc
+            return copy.deepcopy(acc)
 
     def touch_keepalive(self, aid: str, ok: bool | None = True, note: str = ""):
         """ok=None 仅记录未确认的检测；保留上次账号状态、成功保活时间和有效期。"""
@@ -1006,7 +1072,7 @@ class Store:
         with _LOCK:
             for a in self.accounts:
                 if a["id"] == aid:
-                    return a
+                    return copy.deepcopy(a)
             return None
 
     def update_account(self, aid: str, **kw) -> dict | None:
@@ -1142,10 +1208,11 @@ class Store:
             return dict(t) if t is not None else None
 
     def list_tasks(self, limit: int = 50) -> list[dict]:
+        lim = max(0, int(limit or 0))
         with _LOCK:
             items = sorted(self.tasks.values(),
                            key=lambda t: t.get("created_at") or 0, reverse=True)
-            return [dict(t) for t in items[:limit]]
+            return [dict(t) for t in items[:lim]]
 
     def delete_task(self, tid: str) -> bool:
         with _LOCK:
@@ -1174,7 +1241,8 @@ class Store:
                 (t for t in self.tasks.values()
                  if t.get("status") not in _ACTIVE_TASK_STATUSES),
                 key=lambda t: t.get("created_at") or 0, reverse=True)
-            keep_ids = active_ids | {t["id"] for t in terminal[:keep]}
+            keep_n = max(0, int(keep or 0))
+            keep_ids = active_ids | {t["id"] for t in terminal[:keep_n]}
             removed = len(self.tasks) - len(keep_ids)
             if removed > 0:
                 self.tasks = {k: v for k, v in self.tasks.items() if k in keep_ids}
@@ -1216,7 +1284,8 @@ class Store:
                     total_limit: int = 0,
                     allowed_endpoints: list[str] | None = None,
                     allowed_ips: list[str] | None = None,
-                    credit_limit: int = 0) -> dict:
+                    credit_limit: int = 0,
+                    default_callback_url: str = "") -> dict:
         with _LOCK:
             now = int(time.time())
             item = {
@@ -1236,6 +1305,7 @@ class Store:
                 "max_concurrency": max(0, int(max_concurrency or 0)),
                 "credit_limit": max(0, int(credit_limit or 0)),
                 "credits_used": 0,
+                "default_callback_url": str(default_callback_url or "").strip()[:500],
                 "expires_at": int(expires_at) if (expires_at is not None and int(expires_at) > 0) else None,
                 "daily_date": "",
                 "daily_count": 0,
@@ -1293,6 +1363,8 @@ class Store:
                     k["max_concurrency"] = max(0, int(kw["max_concurrency"] or 0))
                 if "credit_limit" in kw and kw["credit_limit"] is not None:
                     k["credit_limit"] = max(0, int(kw["credit_limit"] or 0))
+                if "default_callback_url" in kw and kw["default_callback_url"] is not None:
+                    k["default_callback_url"] = str(kw["default_callback_url"] or "").strip()[:500]
                 if "expires_at" in kw:
                     val = kw["expires_at"]
                     k["expires_at"] = int(val) if (val is not None and int(val) > 0) else None
@@ -1367,7 +1439,13 @@ class Store:
                 k["credits_used"] = used + cost_val
                 _write(self._api_keys_file, self.api_keys)
                 return True, ""
-            return True, ""
+            return False, "API Key 不存在或已被删除"
+
+    def flush_api_keys(self) -> None:
+        with _LOCK:
+            if self._last_apikey_disk_write > 0.0:
+                _write(self._api_keys_file, self.api_keys)
+                self._last_apikey_disk_write = time.monotonic()
 
     def consume_api_key_quota(self, kid: str) -> tuple[bool, str]:
         """Atomically enforce daily/monthly/total limits and increment usage counters."""
@@ -1388,36 +1466,52 @@ class Store:
                     k["monthly_count"] = 0
                 d_lim = int(k.get("daily_limit") or 0)
                 if d_lim > 0 and int(k.get("daily_count") or 0) >= d_lim:
+                    _write(self._api_keys_file, self.api_keys)
+                    self._last_apikey_disk_write = now_mono
                     return False, f"当前 API Key 今日调用次数已达上限 ({d_lim}/天)"
                 m_lim = int(k.get("monthly_limit") or 0)
                 if m_lim > 0 and int(k.get("monthly_count") or 0) >= m_lim:
+                    _write(self._api_keys_file, self.api_keys)
+                    self._last_apikey_disk_write = now_mono
                     return False, f"当前 API Key 本月调用次数已达上限 ({m_lim}/月)"
                 t_lim = int(k.get("total_limit") or 0)
                 if t_lim > 0 and int(k.get("use_count") or 0) >= t_lim:
+                    _write(self._api_keys_file, self.api_keys)
+                    self._last_apikey_disk_write = now_mono
                     return False, f"当前 API Key 总调用次数已达上限 ({t_lim} 次)"
                 first = k.get("last_used") is None
                 k["last_used"] = now
                 k["use_count"] = int(k.get("use_count") or 0) + 1
                 k["daily_count"] = int(k.get("daily_count") or 0) + 1
                 k["monthly_count"] = int(k.get("monthly_count") or 0) + 1
-                if first or (now_mono - self._last_apikey_disk_write) >= 5.0:
+                hit_limit = (
+                    (d_lim > 0 and k["daily_count"] >= d_lim)
+                    or (m_lim > 0 and k["monthly_count"] >= m_lim)
+                    or (t_lim > 0 and k["use_count"] >= t_lim)
+                )
+                if first or hit_limit or (now_mono - self._last_apikey_disk_write) >= 5.0:
                     _write(self._api_keys_file, self.api_keys)
                     self._last_apikey_disk_write = now_mono
                 return True, ""
-            return True, ""
+            return False, "API Key 不存在或已被删除"
 
     def touch_api_key(self, kid: str, enforce_daily: bool = True) -> tuple[bool, int]:
         """Record one API key call and enforce optional daily_limit.
         Returns (allowed, daily_limit)."""
         with _LOCK:
             now = int(time.time())
-            today = time.strftime("%Y-%m-%d", time.localtime(now))
+            lt = time.localtime(now)
+            today = time.strftime("%Y-%m-%d", lt)
+            ym = time.strftime("%Y-%m", lt)
             now_mono = time.monotonic()
             for k in self.api_keys:
                 if k.get("id") == kid:
                     if k.get("daily_date") != today:
                         k["daily_date"] = today
                         k["daily_count"] = 0
+                    if k.get("monthly_ym") != ym:
+                        k["monthly_ym"] = ym
+                        k["monthly_count"] = 0
                     limit = int(k.get("daily_limit") or 0)
                     if enforce_daily and limit > 0 and int(k.get("daily_count") or 0) >= limit:
                         return False, limit
@@ -1425,11 +1519,12 @@ class Store:
                     k["last_used"] = now
                     k["use_count"] = int(k.get("use_count") or 0) + 1
                     k["daily_count"] = int(k.get("daily_count") or 0) + 1
+                    k["monthly_count"] = int(k.get("monthly_count") or 0) + 1
                     if first or (now_mono - self._last_apikey_disk_write) >= 5.0:
                         _write(self._api_keys_file, self.api_keys)
                         self._last_apikey_disk_write = now_mono
                     return True, limit
-            return True, 0
+            return False, 0
 
     # ---------- Webhook 通知配置 ----------
     def get_webhook(self) -> dict:
@@ -1527,7 +1622,8 @@ class Store:
 
     # ---------- 用量统计 ----------
     def record_usage_event(self, kind: str, model: str, key_id: str | None,
-                           account_id: str | None, ok: bool, latency_ms: int = 0) -> None:
+                           account_id: str | None, ok: bool, latency_ms: int = 0,
+                           error_category: str = "") -> None:
         with _LOCK:
             now = int(time.time())
             lt = time.localtime(now)
@@ -1537,6 +1633,7 @@ class Store:
             d_rec = daily.setdefault(day, {
                 "calls": 0, "ok": 0, "fail": 0,
                 "latency_ms_sum": 0, "latency_count": 0,
+                "latency_samples": [], "fail_by_reason": {},
                 "by_model": {}, "by_key": {}, "by_account": {}, "by_kind": {},
             })
             d_rec["calls"] = int(d_rec.get("calls") or 0) + 1
@@ -1544,12 +1641,19 @@ class Store:
                 d_rec["ok"] = int(d_rec.get("ok") or 0) + 1
             else:
                 d_rec["fail"] = int(d_rec.get("fail") or 0) + 1
+                reason_key = str(error_category or "other").strip().lower()[:40] or "other"
+                fbr = d_rec.setdefault("fail_by_reason", {})
+                fbr[reason_key] = int(fbr.get(reason_key) or 0) + 1
             lat = int(latency_ms or 0)
             if lat > 0:
                 d_rec["latency_ms_sum"] = int(d_rec.get("latency_ms_sum") or 0) + lat
                 d_rec["latency_count"] = int(d_rec.get("latency_count") or 0) + 1
+                samples = d_rec.setdefault("latency_samples", [])
+                samples.append(lat)
+                if len(samples) > 200:
+                    del samples[:-200]
 
-            def _bump(bucket_name: str, item_key: str):
+            def _bump(bucket_name: str, item_key: str, *, keep_samples: bool = False):
                 bucket = d_rec.setdefault(bucket_name, {})
                 row = bucket.setdefault(item_key, {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0})
                 row["calls"] = int(row.get("calls") or 0) + 1
@@ -1557,9 +1661,14 @@ class Store:
                 if lat > 0:
                     row["latency_ms_sum"] = int(row.get("latency_ms_sum") or 0) + lat
                     row["latency_count"] = int(row.get("latency_count") or 0) + 1
+                    if keep_samples:
+                        rs = row.setdefault("latency_samples", [])
+                        rs.append(lat)
+                        if len(rs) > 200:
+                            del rs[:-200]
 
-            _bump("by_kind", str(kind or "unknown"))
-            _bump("by_model", str(model or "unknown"))
+            _bump("by_kind", str(kind or "unknown"), keep_samples=True)
+            _bump("by_model", str(model or "unknown"), keep_samples=True)
             _bump("by_key", str(key_id or "master"))
             if account_id:
                 _bump("by_account", str(account_id))
@@ -1603,17 +1712,27 @@ class Store:
                 for i in range(23, -1, -1)
             ]
             totals = {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0}
+            total_samples: list[int] = []
+            failure_reasons: dict[str, int] = {}
             by_model: dict[str, dict] = {}
             by_key: dict[str, dict] = {}
             by_account: dict[str, dict] = {}
             by_kind: dict[str, dict] = {}
             daily_series = []
 
-            def _merge(dst: dict[str, dict], src: dict | None):
+            def _merge(dst: dict[str, dict], src: dict | None, *, keep_samples: bool = False):
                 for k, v in (src or {}).items():
-                    row = dst.setdefault(k, {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0})
+                    row = dst.setdefault(k, {
+                        "calls": 0, "ok": 0, "fail": 0,
+                        "latency_ms_sum": 0, "latency_count": 0,
+                        "latency_samples": [],
+                    })
                     for fld in ("calls", "ok", "fail", "latency_ms_sum", "latency_count"):
                         row[fld] += int(v.get(fld) or 0)
+                    if keep_samples and isinstance(v.get("latency_samples"), list):
+                        row["latency_samples"].extend(int(x) for x in v["latency_samples"] if isinstance(x, (int, float)) and x > 0)
+                        if len(row["latency_samples"]) > 600:
+                            del row["latency_samples"][:-600]
 
             for dk in day_keys:
                 rec = daily.get(dk) or {}
@@ -1627,6 +1746,10 @@ class Store:
                 totals["fail"] += f
                 totals["latency_ms_sum"] += ls
                 totals["latency_count"] += lc
+                if isinstance(rec.get("latency_samples"), list):
+                    total_samples.extend(int(x) for x in rec["latency_samples"] if isinstance(x, (int, float)) and x > 0)
+                for rk, rv in (rec.get("fail_by_reason") or {}).items():
+                    failure_reasons[str(rk)] = failure_reasons.get(str(rk), 0) + int(rv or 0)
                 daily_series.append({
                     "date": dk,
                     "calls": c,
@@ -1634,10 +1757,10 @@ class Store:
                     "fail": f,
                     "avg_latency_ms": int(round(ls / lc)) if lc > 0 else 0,
                 })
-                _merge(by_model, rec.get("by_model"))
+                _merge(by_model, rec.get("by_model"), keep_samples=True)
                 _merge(by_key, rec.get("by_key"))
                 _merge(by_account, rec.get("by_account"))
-                _merge(by_kind, rec.get("by_kind"))
+                _merge(by_kind, rec.get("by_kind"), keep_samples=True)
 
             hourly_24h = []
             for hk in hour_keys:
@@ -1655,11 +1778,11 @@ class Store:
                 key_names[str(k.get("id"))] = str(k.get("name") or k.get("id"))
             acc_names = {str(a.get("id")): str(a.get("label") or a.get("id")) for a in self.accounts}
 
-            def _fmt_rows(bucket: dict[str, dict], names: dict[str, str] | None = None):
+            def _fmt_rows(bucket: dict[str, dict], names: dict[str, str] | None = None, *, with_pct: bool = False):
                 out = []
                 for k, v in bucket.items():
                     c = v["calls"]
-                    out.append({
+                    row = {
                         "id": k,
                         "name": (names or {}).get(k, k),
                         "calls": c,
@@ -1667,11 +1790,18 @@ class Store:
                         "fail": v["fail"],
                         "success_rate": round((v["ok"] / c) * 100, 1) if c > 0 else 0.0,
                         "avg_latency_ms": int(round(v["latency_ms_sum"] / v["latency_count"])) if v["latency_count"] > 0 else 0,
-                    })
+                    }
+                    if with_pct:
+                        smp = v.get("latency_samples") or []
+                        row["p50_ms"] = _percentile(smp, 50)
+                        row["p95_ms"] = _percentile(smp, 95)
+                        row["p99_ms"] = _percentile(smp, 99)
+                    out.append(row)
                 out.sort(key=lambda r: (-r["calls"], r["id"]))
                 return out
 
             tot_c = totals["calls"]
+            sorted_reasons = dict(sorted(failure_reasons.items(), key=lambda kv: (-kv[1], kv[0])))
             return {
                 "days": days,
                 "totals": {
@@ -1680,13 +1810,27 @@ class Store:
                     "fail": totals["fail"],
                     "success_rate": round((totals["ok"] / tot_c) * 100, 1) if tot_c > 0 else 0.0,
                     "avg_latency_ms": int(round(totals["latency_ms_sum"] / totals["latency_count"])) if totals["latency_count"] > 0 else 0,
+                    "p50_ms": _percentile(total_samples, 50),
+                    "p95_ms": _percentile(total_samples, 95),
+                    "p99_ms": _percentile(total_samples, 99),
                 },
+                "failure_reasons": sorted_reasons,
                 "daily_series": daily_series,
                 "hourly_24h": hourly_24h,
-                "by_model": _fmt_rows(by_model),
+                "by_model": _fmt_rows(by_model, with_pct=True),
                 "by_key": _fmt_rows(by_key, key_names),
                 "by_account": _fmt_rows(by_account, acc_names),
-                "by_kind": {k: {"calls": v["calls"], "ok": v["ok"], "fail": v["fail"]} for k, v in by_kind.items()},
+                "by_kind": {
+                    k: {
+                        "calls": v["calls"],
+                        "ok": v["ok"],
+                        "fail": v["fail"],
+                        "p50_ms": _percentile(v.get("latency_samples") or [], 50),
+                        "p95_ms": _percentile(v.get("latency_samples") or [], 95),
+                        "p99_ms": _percentile(v.get("latency_samples") or [], 99),
+                    }
+                    for k, v in by_kind.items()
+                },
             }
 
     # ---------- 定时维护配置 ----------
@@ -1936,8 +2080,8 @@ class Store:
             raise ValueError("不支持的备份文件格式")
         if mode not in ("merge", "replace"):
             raise ValueError("mode 仅支持 merge 或 replace")
-        if mode == "replace" and bundle.get("include_secrets") is False:
-            raise ValueError("脱敏备份不含 Cookie 与密钥，禁止使用覆盖模式 (replace)，请改用合并模式 (merge) 或导出含凭据的完整备份")
+        if mode == "replace" and bundle.get("include_secrets") is not True:
+            raise ValueError("覆盖模式 (replace) 仅接受含完整凭据的备份 (include_secrets=true)，请改用合并模式 (merge) 或导出完整备份")
         counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0, "templates": 0, "s3": 0, "nodes": 0}
         with _LOCK:
             if isinstance(bundle.get("accounts"), list):
@@ -1949,8 +2093,12 @@ class Store:
                         ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
                         item["cookies"] = ck
                         item["cookies_exp"] = ce
+                        item["expires_at"] = account_expiry(ce, item.get("expiry_anchor") or item.get("created_at"))
                         item["groups"] = normalize_groups(item.get("groups"))
-                        if item.get("proxy") is not None and not isinstance(item.get("proxy"), dict):
+                        if isinstance(item.get("proxy"), dict):
+                            item["proxy"] = dict(item["proxy"])
+                            item["proxy"].pop("has_password", None)
+                        elif item.get("proxy") is not None:
                             item["proxy"] = {}
                         new_accs.append(item)
                     self.accounts = new_accs
@@ -1980,6 +2128,7 @@ class Store:
                                 ck, ce = clean_auth_cookies(a.get("cookies"), a.get("cookies_exp") or target.get("cookies_exp"))
                                 target["cookies"] = ck
                                 target["cookies_exp"] = ce
+                                target["expires_at"] = account_expiry(ce, a.get("expiry_anchor") or target.get("expiry_anchor") or target.get("created_at"))
                             if isinstance(a.get("proxy"), dict) and a["proxy"].get("server"):
                                 px = dict(a["proxy"])
                                 if not px.get("password") and isinstance(target.get("proxy"), dict) and target["proxy"].get("server") == px.get("server"):
@@ -1987,17 +2136,22 @@ class Store:
                                         px["password"] = target["proxy"]["password"]
                                 px.pop("has_password", None)
                                 target["proxy"] = px
-                        else:
+                            counts["accounts"] += 1
+                        elif a.get("cookies"):
                             item = dict(a)
                             ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
+                            if not ck:
+                                continue
                             item["cookies"] = ck
                             item["cookies_exp"] = ce
+                            item["expires_at"] = account_expiry(ce, item.get("expiry_anchor") or item.get("created_at"))
                             item["groups"] = normalize_groups(item.get("groups"))
                             if isinstance(item.get("proxy"), dict):
+                                item["proxy"] = dict(item["proxy"])
                                 item["proxy"].pop("has_password", None)
                             self.accounts.append(item)
                             by_id[aid] = item
-                        counts["accounts"] += 1
+                            counts["accounts"] += 1
                 _write(self.cfg.accounts_file, self.accounts)
 
             if isinstance(bundle.get("api_keys"), list):
@@ -2014,7 +2168,8 @@ class Store:
                             target = by_id[kid]
                             for fld in ("name", "enabled", "allowed_accounts", "allowed_groups", "allowed_models",
                                         "allowed_endpoints", "allowed_ips", "rpm_limit", "daily_limit",
-                                        "monthly_limit", "total_limit", "credit_limit", "max_concurrency", "expires_at", "note"):
+                                        "monthly_limit", "total_limit", "credit_limit", "max_concurrency",
+                                        "expires_at", "note", "default_callback_url"):
                                 if fld in k:
                                     target[fld] = k[fld]
                             if k.get("key"):
@@ -2282,6 +2437,26 @@ class Store:
             return False
 
     # ---------- 提示词模板库 ----------
+    def get_template(self, tid: str) -> dict | None:
+        tid_s = str(tid or "").strip()
+        if not tid_s:
+            return None
+        with _LOCK:
+            for t in self.templates:
+                if isinstance(t, dict) and t.get("id") == tid_s:
+                    row = dict(t)
+                    row["builtin"] = False
+                    row["tags"] = list(t.get("tags") or [])
+                    row["variables"] = extract_template_vars(row.get("prompt") or "")
+                    return row
+            for bt in _DEFAULT_TEMPLATES:
+                if bt.get("id") == tid_s:
+                    row = dict(bt)
+                    row["tags"] = list(bt.get("tags") or [])
+                    row["variables"] = extract_template_vars(row.get("prompt") or "")
+                    return row
+        return None
+
     def list_templates(self, kind: str | None = None, include_builtin: bool = True) -> list[dict]:
         k_filter = str(kind or "").strip().lower()
         if k_filter not in ("", "chat", "image", "video"):
@@ -2296,6 +2471,7 @@ class Store:
                 row = dict(t)
                 row["builtin"] = False
                 row["tags"] = list(t.get("tags") or [])
+                row["variables"] = extract_template_vars(row.get("prompt") or "")
                 items.append(row)
             if include_builtin:
                 for bt in _DEFAULT_TEMPLATES:
@@ -2303,6 +2479,7 @@ class Store:
                         continue
                     row = dict(bt)
                     row["tags"] = list(bt.get("tags") or [])
+                    row["variables"] = extract_template_vars(row.get("prompt") or "")
                     items.append(row)
             return items
 
@@ -2345,7 +2522,7 @@ class Store:
             }
             self.templates.insert(0, item)
             _write(self._templates_file, self.templates)
-            return dict(item)
+            return {**item, "tags": list(item.get("tags") or []), "variables": extract_template_vars(item.get("prompt") or "")}
 
     def update_template(self, tid: str, **kw) -> dict | None:
         with _LOCK:
@@ -2383,7 +2560,7 @@ class Store:
                     t["tags"] = normalize_groups(kw["tags"])
                 t["updated_at"] = int(time.time())
                 _write(self._templates_file, self.templates)
-                return dict(t)
+                return {**t, "tags": list(t.get("tags") or []), "variables": extract_template_vars(t.get("prompt") or "")}
             return None
 
     def delete_template(self, tid: str) -> bool:
