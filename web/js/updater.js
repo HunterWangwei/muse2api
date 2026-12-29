@@ -352,6 +352,7 @@ async function loadStatus(){
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
     $('pBr').innerHTML = `<span class="led"></span>浏览器 <b>${d.browser_running ? '运行中' : '空闲'}</b>`;
+    if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
     if ($('rtVersion')) $('rtVersion').textContent = d.version ? ('v' + d.version) : '—';
@@ -451,6 +452,8 @@ async function loadMaintenance(){
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
     if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
+    if ($('mtAutoDisableExpired')) $('mtAutoDisableExpired').checked = !!d.auto_disable_expired;
+    if ($('mtChatCacheTtl')) $('mtChatCacheTtl').value = String(d.chat_cache_ttl ?? 0);
     const cw = d.credit_weights || {};
     if ($('mtWtChat')) $('mtWtChat').value = String(cw.chat ?? 1);
     if ($('mtWtImage')) $('mtWtImage').value = String(cw.image ?? 5);
@@ -465,6 +468,8 @@ async function saveMaintenance(){
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
     daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
+    auto_disable_expired: !!$('mtAutoDisableExpired')?.checked,
+    chat_cache_ttl: Number($('mtChatCacheTtl')?.value || 0),
     credit_weights: {
       chat: Number($('mtWtChat')?.value ?? 1),
       image: Number($('mtWtImage')?.value ?? 5),
@@ -484,6 +489,13 @@ async function sendDigestNow(){
     toast('✓ 日报已推送到 Webhook', 'ok');
     loadMaintenance();
   }catch(e){ toast('推送失败：' + e.message, 'bad'); }
+}
+
+async function clearChatCache(){
+  try{
+    const r = await api('/admin/cache/clear', {method:'POST'});
+    toast(`✓ 已清空对话缓存（${r.cleared || 0} 条）`, 'ok');
+  }catch(e){ toast('清空失败：' + e.message, 'bad'); }
 }
 
 async function exportBackup(){
@@ -639,7 +651,7 @@ async function loadRequests(){
   }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

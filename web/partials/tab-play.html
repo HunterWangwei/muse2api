@@ -15,10 +15,18 @@
         <div style="flex:1"><label for="chatPrompt">对话内容</label>
           <input type="text" id="chatPrompt" value="请用三句话介绍一下 muse2api 的核心功能。"></div>
       </div>
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',0)">功能介绍</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',1)">Python 快排</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',2)">英文翻译</button>
+        <select id="tplSelectChat" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('chat')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="chatMultiTurn"> 多轮上下文</label>
+        <span class="badge mute" id="chatTurnBadge">0 轮</span>
+        <button type="button" class="ghost mini" onclick="clearChatHistory()">清空上下文</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="chatRefs">看图附件（可选，最多 5 张）</label>
@@ -57,6 +65,9 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',1)">极简海报</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',2)">国风山水</button>
         <button type="button" class="ghost mini" id="btnEnhanceImg" onclick="enhancePlayPrompt('image')">✨ AI 润色</button>
+        <select id="tplSelectImg" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('image')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('image')">存为模板</button>
       </div>
       <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -89,6 +100,9 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',1)">海边日落</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',2)">赛博街景</button>
         <button type="button" class="ghost mini" id="btnEnhanceVid" onclick="enhancePlayPrompt('video')">✨ AI 润色</button>
+        <select id="tplSelectVid" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('video')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('video')">存为模板</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考素材（可选，图片/视频/音频，最多 10 个）</label>

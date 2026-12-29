@@ -1,17 +1,17 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.7.0 里程碑版本（正式切换 SemVer 语义化版本号，MINOR 升级）：全量上线 13 项新功能，涵盖创作流闭环、智能路由、对象存储、多节点联邦、自助门户、加权积分、MCP Server 与全站体验升级。",
-    "创作闭环与生态：新增基于内置 ffmpeg 的视频首帧/尾帧/指定秒抽帧（POST /admin/media/{name}/frame）与媒体库一键带入测试页作参考图；新增 AI 提示词润色（POST /v1/prompts/enhance 与 enhance_prompt）；新增原生轻量 MCP Server（POST /mcp，支持 muse_chat / muse_generate_image / muse_generate_video / muse_get_video_status）及独立子密钥自助查询门户（GET /portal）。",
-    "架构与计费进阶：新增纯标准库 SigV4 对象存储同步（S3 / Cloudflare R2 / MinIO）；新增多节点集群联邦转发（/admin/nodes）；新增加权积分扣减（credit_weights + credit_limit）；新增单任务回调 callback_url（SSRF 安全校验）；新增失败/取消任务一键重试（POST /admin/tasks/{tid}/retry）。",
-    "运维与体验升级：新增账号临期提前预警 Webhook（account_expiring）；新增账号近 10 次健康明细弹窗、调度优先级 priority 与偏好类型 preferred_kinds；新增 API 请求链路追踪面板（GET /admin/requests，脱敏）；新增亮色/暗色主题切换与 Ctrl+K 全局快捷命令面板。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
+    "1.8.0 版本（SemVer MINOR）：修复 6 项深度审计缺陷，并新增提示词模板库、纯文本对话/润色 LRU 缓存、媒体标签与批量收藏、账号过期治理与安全报表导出、子密钥额度预警 Webhook、动态积分费用展示、只读观察者密钥、增强健康检查及测试页多轮对话与续拍快捷流程。",
+    "安全与缺陷修复：修复 POST /mcp 生成工具绕过子密钥 RPM/配额校验；补全备份导入对 S3 endpoint_url 与联邦节点 base_url 的 SSRF 校验；修复 S3 external_url 未落盘持久化与 b64_json + delete_local=True 返回 404；补齐非流式对话联邦节点溢出转发；修复 multipart /v1/videos 解析 enhance_prompt 与 callback_url。",
+    "创作与运维升级：新增内置+自定义提示词模板库（GET /v1/templates 与 /admin/templates）；新增可选 LRU 缓存（X-Muse2api-Cache: HIT、POST /admin/cache/clear 与 Prometheus 指标）；新增媒体批量收藏/打标与标签筛选；新增禁用已过期账号（含保活自动策略）与脱敏 CSV/JSON 报表导出。",
+    "治理与体验升级：新增 subkey_quota_low 80%/100% 每日去重预警；/v1/models 动态返回 credit_cost；新增只读观察者密钥 MUSE2API_VIEWER_KEY（支持只读查看管理台与 /metrics，修改操作返回 403）；/healthz?detail=1 返回详细运行指标；测试页支持多轮上下文与视频尾帧一键续拍。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.7.0 milestone release (adopting Semantic Versioning MINOR bump): delivers 13 major features across creative workflows, smart routing, object storage, multi-node federation, self-service portal, weighted credits, native MCP server, and admin UX.",
-    "Creative workflows & ecosystem: adds ffmpeg-powered video first/last/timestamp frame extraction (POST /admin/media/{name}/frame) and one-click send-to-Playground reference staging; adds AI Prompt Enhancer (POST /v1/prompts/enhance & enhance_prompt); adds native MCP Server (POST /mcp) and standalone sub-key self-service portal (GET /portal).",
-    "Scaling & billing: adds pure-stdlib SigV4 S3 / Cloudflare R2 / MinIO sync, multi-node federation overflow forwarding (/admin/nodes), weighted credits quota accounting (credit_weights + credit_limit), per-task SSRF-guarded callback_url, and one-click failed/cancelled task retry (POST /admin/tasks/{tid}/retry).",
-    "Observability & UX: adds proactive account_expiring webhook alerts, account health-events drawer with priority/preferred_kinds routing, redacted API Request Inspector (GET /admin/requests), light/dark theme toggle, and Ctrl+K command palette. Extension stays 1.0.4 and userscript 1.1.3."
+    "1.8.0 release (SemVer MINOR): fixes 6 deep-audit bugs and adds Prompt Template Library, opt-in Chat/Enhance LRU Cache, Media Tagging & Batch Favorite, Account Expiry Governance & safe CSV/JSON Export, subkey_quota_low Webhook alerts, dynamic credit_cost on /v1/models, Read-Only Viewer Key (MUSE2API_VIEWER_KEY), enhanced /healthz?detail=1, and Playground multi-turn chat + one-click video extend.",
+    "Security & bug fixes: enforces sub-key RPM/quota checks on POST /mcp generation tools; validates s3.endpoint_url and nodes[].base_url against SSRF during backup import; persists S3 external_url atomically to media_meta.json; fixes 404 when b64_json is combined with S3 delete_local=True; adds peer-node overflow for non-stream /v1/chat/completions; parses enhance_prompt and callback_url on multipart POST /v1/videos.",
+    "Workflow & ops upgrades: adds built-in + custom Prompt Templates (GET /v1/templates & /admin/templates); adds opt-in LRU cache (X-Muse2api-Cache header, POST /admin/cache/clear, Prometheus metrics); adds media batch favorite/tagging and tag filter; adds POST /admin/accounts/disable-expired (plus optional keepalive auto-disable) and redacted CSV/JSON account export.",
+    "Governance & UX: adds once-per-day 80%/100% subkey_quota_low webhook alerts; returns dynamic credit_cost on /v1/models & /v1/models/{id}; adds MUSE2API_VIEWER_KEY for read-only admin/metrics access (403 on mutations); adds /healthz?detail=1 telemetry; adds Playground multi-turn context and extract-last-frame-to-extend shortcut. Extension stays 1.0.4 (update manually in every browser profile if needed) and userscript 1.1.3."
   ]
 }

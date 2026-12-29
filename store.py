@@ -211,6 +211,76 @@ def _write(path: str, obj):
             os.unlink(tmp)
 
 
+_DEFAULT_TEMPLATES: tuple[dict, ...] = (
+    {
+        "id": "tpl_builtin_chat_review",
+        "name": "代码审查专家",
+        "kind": "chat",
+        "prompt": "请从安全性、边界条件、性能与可读性四个维度审查下面的代码，并给出可直接替换的最小修改建议：",
+        "model": "muse-spark",
+        "size": "",
+        "duration": None,
+        "tags": ["coding", "review"],
+        "builtin": True,
+    },
+    {
+        "id": "tpl_builtin_chat_translate",
+        "name": "中英技术润色",
+        "kind": "chat",
+        "prompt": "请将以下内容准确翻译并润色为地道、简洁的英文技术文档风格，保留所有代码标识与专有名词：",
+        "model": "muse-spark",
+        "size": "",
+        "duration": None,
+        "tags": ["writing", "translate"],
+        "builtin": True,
+    },
+    {
+        "id": "tpl_builtin_img_product",
+        "name": "极简电商主图",
+        "kind": "image",
+        "prompt": "极简北欧风商业摄影，柔和自然侧逆光，浅米灰微水泥台面，超高质感景深，干净留白构图，无多余文字水印，8K 产品级细节",
+        "model": "muse-image-2.0",
+        "size": "1:1",
+        "duration": None,
+        "tags": ["commercial", "product"],
+        "builtin": True,
+    },
+    {
+        "id": "tpl_builtin_img_poster",
+        "name": "赛博朋克海报",
+        "kind": "image",
+        "prompt": "赛博朋克雨夜霓虹都市街道，湿润沥青路面反射青紫光影，电影级广角构图，强对比体积雾，超精细科幻质感海报",
+        "model": "muse-image-2.0",
+        "size": "3:4",
+        "duration": None,
+        "tags": ["poster", "cyberpunk"],
+        "builtin": True,
+    },
+    {
+        "id": "tpl_builtin_vid_cinematic",
+        "name": "电影感推进镜头",
+        "kind": "video",
+        "prompt": "黄金时刻柔和逆光，缓慢平稳的电影级 dolly-in 推进运镜，微风吹动发丝与衣角，自然环境光影流动，搭配轻柔写实环境音",
+        "model": "muse-video-2.0",
+        "size": "16:9",
+        "duration": 5,
+        "tags": ["cinematic", "camera"],
+        "builtin": True,
+    },
+    {
+        "id": "tpl_builtin_vid_loop",
+        "name": "产品微动展示",
+        "kind": "video",
+        "prompt": "暗调摄影棚环绕慢速运镜展示产品质感，细微金属高光扫过表面，浅景深虚化背景，节奏平稳适合社媒展示",
+        "model": "muse-video-2.0",
+        "size": "9:16",
+        "duration": 5,
+        "tags": ["product", "shorts"],
+        "builtin": True,
+    },
+)
+
+
 class Store:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -258,6 +328,9 @@ class Store:
         self._nodes_file = getattr(cfg, "nodes_file", os.path.join(base_data, "nodes.json"))
         raw_nd = _read(self._nodes_file, [])
         self.nodes: list[dict] = raw_nd if isinstance(raw_nd, list) else []
+        self._templates_file = getattr(cfg, "templates_file", os.path.join(base_data, "templates.json"))
+        raw_tpl = _read(self._templates_file, [])
+        self.templates: list[dict] = raw_tpl if isinstance(raw_tpl, list) else []
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
@@ -1592,6 +1665,8 @@ class Store:
             "daily_digest_enabled": False,
             "daily_digest_hour": 9,
             "daily_quota_refresh": False,
+            "auto_disable_expired": False,
+            "chat_cache_ttl": 0,
             "last_digest_date": "",
             "last_quota_refresh_date": "",
             "credit_weights": {"chat": 1, "image": 5, "video": 20},
@@ -1600,6 +1675,11 @@ class Store:
             merged = dict(defaults)
             if isinstance(self.maintenance, dict):
                 merged.update(self.maintenance)
+            try:
+                merged["chat_cache_ttl"] = max(0, min(86400, int(merged.get("chat_cache_ttl") or 0)))
+            except (TypeError, ValueError):
+                merged["chat_cache_ttl"] = 0
+            merged["auto_disable_expired"] = bool(merged.get("auto_disable_expired", False))
             cw = dict(defaults["credit_weights"])
             if isinstance(merged.get("credit_weights"), dict):
                 for ck in ("chat", "image", "video"):
@@ -1628,6 +1708,13 @@ class Store:
                     pass
             if "daily_quota_refresh" in cfg_dict:
                 cur["daily_quota_refresh"] = bool(cfg_dict["daily_quota_refresh"])
+            if "auto_disable_expired" in cfg_dict:
+                cur["auto_disable_expired"] = bool(cfg_dict["auto_disable_expired"])
+            if "chat_cache_ttl" in cfg_dict:
+                try:
+                    cur["chat_cache_ttl"] = max(0, min(86400, int(cfg_dict["chat_cache_ttl"])))
+                except (TypeError, ValueError):
+                    pass
             if "last_digest_date" in cfg_dict and isinstance(cfg_dict["last_digest_date"], str):
                 cur["last_digest_date"] = cfg_dict["last_digest_date"][:20]
             if "last_quota_refresh_date" in cfg_dict and isinstance(cfg_dict["last_quota_refresh_date"], str):
@@ -1646,6 +1733,10 @@ class Store:
             return dict(cur)
 
     # ---------- 媒体收藏元数据 ----------
+    @staticmethod
+    def _has_media_info(rec: dict) -> bool:
+        return any(rec.get(k) for k in ("prompt", "model", "task_id", "external_url", "tags"))
+
     def is_media_favorite(self, name: str) -> bool:
         with _LOCK:
             rec = self.media_meta.get(name)
@@ -1665,7 +1756,8 @@ class Store:
 
     def set_media_info(self, name: str, *, prompt: str = "", model: str = "",
                        account: str = "", elapsed: float | None = None,
-                       task_id: str | None = None) -> dict:
+                       task_id: str | None = None, external_url: str = "",
+                       tags: list[str] | None = None) -> dict:
         with _LOCK:
             rec = dict(self.media_meta.get(name) or {})
             if prompt:
@@ -1678,6 +1770,10 @@ class Store:
                 rec["elapsed"] = round(float(elapsed), 2)
             if task_id:
                 rec["task_id"] = str(task_id)[:64]
+            if external_url:
+                rec["external_url"] = str(external_url).strip()[:1000]
+            if tags is not None:
+                rec["tags"] = normalize_groups(tags)
             rec["updated_at"] = int(time.time())
             self.media_meta[name] = rec
             _write(self._media_meta_file, self.media_meta)
@@ -1688,13 +1784,66 @@ class Store:
             rec = dict(self.media_meta.get(name) or {})
             rec["favorite"] = bool(favorite)
             rec["updated_at"] = int(time.time())
-            has_info = any(rec.get(k) for k in ("prompt", "model", "task_id"))
-            if rec["favorite"] or has_info:
+            if rec["favorite"] or self._has_media_info(rec):
                 self.media_meta[name] = rec
             else:
                 self.media_meta.pop(name, None)
             _write(self._media_meta_file, self.media_meta)
             return {"name": name, "favorite": bool(favorite)}
+
+    def set_media_favorites_batch(self, names: list[str], favorite: bool) -> int:
+        fav = bool(favorite)
+        updated = 0
+        now = int(time.time())
+        with _LOCK:
+            for name in names:
+                if not name:
+                    continue
+                rec = dict(self.media_meta.get(name) or {})
+                rec["favorite"] = fav
+                rec["updated_at"] = now
+                if fav or self._has_media_info(rec):
+                    self.media_meta[name] = rec
+                else:
+                    self.media_meta.pop(name, None)
+                updated += 1
+            if updated:
+                _write(self._media_meta_file, self.media_meta)
+        return updated
+
+    def set_media_tags(self, names: list[str], tags: list[str] | str, mode: str = "set") -> int:
+        norm = normalize_groups(tags)
+        op = str(mode or "set").strip().lower()
+        if op not in ("set", "add", "remove"):
+            raise ValueError("mode 仅支持 set / add / remove")
+        updated = 0
+        now = int(time.time())
+        with _LOCK:
+            for name in names:
+                if not name:
+                    continue
+                rec = dict(self.media_meta.get(name) or {})
+                cur_tags = normalize_groups(rec.get("tags"))
+                if op == "set":
+                    new_tags = list(norm)
+                elif op == "add":
+                    new_tags = normalize_groups(cur_tags + norm)
+                else:
+                    drop = set(norm)
+                    new_tags = [t for t in cur_tags if t not in drop]
+                if new_tags:
+                    rec["tags"] = new_tags
+                else:
+                    rec.pop("tags", None)
+                rec["updated_at"] = now
+                if rec.get("favorite") or self._has_media_info(rec):
+                    self.media_meta[name] = rec
+                else:
+                    self.media_meta.pop(name, None)
+                updated += 1
+            if updated:
+                _write(self._media_meta_file, self.media_meta)
+        return updated
 
     def remove_media_meta(self, name: str) -> None:
         with _LOCK:
@@ -1729,6 +1878,7 @@ class Store:
                 "queue_settings": dict(queue_settings or {}),
                 "s3": (dict(self.s3) if include_secrets else self.public_s3()),
                 "nodes": ([dict(n) for n in self.nodes] if include_secrets else self.list_nodes()),
+                "templates": [dict(t) for t in self.templates],
             }
 
     def import_backup(self, bundle: dict, mode: str = "merge") -> dict:
@@ -1863,7 +2013,7 @@ class Store:
 
             if isinstance(bundle.get("media_meta"), dict):
                 def _keep_meta(v):
-                    return isinstance(v, dict) and (v.get("favorite") or v.get("prompt") or v.get("model") or v.get("task_id"))
+                    return isinstance(v, dict) and (v.get("favorite") or self._has_media_info(v))
                 if mode == "replace":
                     self.media_meta = {
                         str(k): dict(v) for k, v in bundle["media_meta"].items()
@@ -1877,6 +2027,34 @@ class Store:
                             self.media_meta[str(k)] = merged
                 _write(self._media_meta_file, self.media_meta)
                 counts["media_meta"] = len(self.media_meta)
+
+            if isinstance(bundle.get("templates"), list):
+                incoming_tpl = [
+                    t for t in bundle["templates"]
+                    if isinstance(t, dict) and t.get("id") and not t.get("builtin")
+                    and str(t.get("kind") or "").strip().lower() in ("chat", "image", "video")
+                    and str(t.get("name") or "").strip() and str(t.get("prompt") or "").strip()
+                ]
+                if mode == "replace":
+                    self.templates = [dict(t) for t in incoming_tpl[:200]]
+                    counts["templates"] = len(self.templates)
+                else:
+                    by_id = {t.get("id"): t for t in self.templates}
+                    t_cnt = 0
+                    for t in incoming_tpl:
+                        tid = str(t["id"])
+                        item = dict(t)
+                        item["builtin"] = False
+                        item["tags"] = normalize_groups(item.get("tags"))
+                        if tid in by_id:
+                            by_id[tid].update(item)
+                            t_cnt += 1
+                        elif len(self.templates) < 200:
+                            self.templates.append(item)
+                            by_id[tid] = item
+                            t_cnt += 1
+                    counts["templates"] = t_cnt
+                _write(self._templates_file, self.templates)
 
             if isinstance(bundle.get("s3"), dict) and bundle["s3"]:
                 s3_in = dict(bundle["s3"])
@@ -2040,5 +2218,119 @@ class Store:
             self.nodes = [x for x in self.nodes if x.get("id") != nid]
             if len(self.nodes) != n:
                 _write(self._nodes_file, self.nodes)
+                return True
+            return False
+
+    # ---------- 提示词模板库 ----------
+    def list_templates(self, kind: str | None = None, include_builtin: bool = True) -> list[dict]:
+        k_filter = str(kind or "").strip().lower()
+        if k_filter not in ("", "chat", "image", "video"):
+            k_filter = ""
+        with _LOCK:
+            items: list[dict] = []
+            for t in self.templates:
+                if not isinstance(t, dict):
+                    continue
+                if k_filter and str(t.get("kind") or "").lower() != k_filter:
+                    continue
+                row = dict(t)
+                row["builtin"] = False
+                row["tags"] = list(t.get("tags") or [])
+                items.append(row)
+            if include_builtin:
+                for bt in _DEFAULT_TEMPLATES:
+                    if k_filter and bt["kind"] != k_filter:
+                        continue
+                    row = dict(bt)
+                    row["tags"] = list(bt.get("tags") or [])
+                    items.append(row)
+            return items
+
+    def add_template(self, name: str, kind: str, prompt: str, *,
+                     model: str = "", size: str = "",
+                     duration: int | None = None,
+                     tags: list[str] | str | None = None) -> dict:
+        clean_kind = str(kind or "").strip().lower()
+        if clean_kind not in ("chat", "image", "video"):
+            raise ValueError("kind 仅支持 chat / image / video")
+        clean_name = str(name or "").strip()[:80]
+        clean_prompt = str(prompt or "").strip()[:2000]
+        if not clean_name:
+            raise ValueError("模板名称不能为空")
+        if not clean_prompt:
+            raise ValueError("模板提示词不能为空")
+        dur_val: int | None = None
+        if duration is not None and str(duration).strip() != "":
+            try:
+                dur_val = max(4, min(30, int(duration)))
+            except (TypeError, ValueError):
+                dur_val = None
+        with _LOCK:
+            if len(self.templates) >= 200:
+                raise ValueError("自定义模板数量已达上限 (200)")
+            now = int(time.time())
+            tid = "tpl_" + uuid.uuid4().hex[:10]
+            item = {
+                "id": tid,
+                "name": clean_name,
+                "kind": clean_kind,
+                "prompt": clean_prompt,
+                "model": str(model or "").strip()[:80],
+                "size": str(size or "").strip()[:20],
+                "duration": dur_val,
+                "tags": normalize_groups(tags),
+                "builtin": False,
+                "created_at": now,
+                "updated_at": now,
+            }
+            self.templates.insert(0, item)
+            _write(self._templates_file, self.templates)
+            return dict(item)
+
+    def update_template(self, tid: str, **kw) -> dict | None:
+        with _LOCK:
+            for t in self.templates:
+                if t.get("id") != tid:
+                    continue
+                if "name" in kw and kw["name"] is not None:
+                    nm = str(kw["name"]).strip()[:80]
+                    if not nm:
+                        raise ValueError("模板名称不能为空")
+                    t["name"] = nm
+                if "kind" in kw and kw["kind"] is not None:
+                    kd = str(kw["kind"]).strip().lower()
+                    if kd not in ("chat", "image", "video"):
+                        raise ValueError("kind 仅支持 chat / image / video")
+                    t["kind"] = kd
+                if "prompt" in kw and kw["prompt"] is not None:
+                    pm = str(kw["prompt"]).strip()[:2000]
+                    if not pm:
+                        raise ValueError("模板提示词不能为空")
+                    t["prompt"] = pm
+                if "model" in kw and kw["model"] is not None:
+                    t["model"] = str(kw["model"]).strip()[:80]
+                if "size" in kw and kw["size"] is not None:
+                    t["size"] = str(kw["size"]).strip()[:20]
+                if "duration" in kw:
+                    if kw["duration"] is None or str(kw["duration"]).strip() == "":
+                        t["duration"] = None
+                    else:
+                        try:
+                            t["duration"] = max(4, min(30, int(kw["duration"])))
+                        except (TypeError, ValueError):
+                            t["duration"] = None
+                if "tags" in kw and kw["tags"] is not None:
+                    t["tags"] = normalize_groups(kw["tags"])
+                t["updated_at"] = int(time.time())
+                _write(self._templates_file, self.templates)
+                return dict(t)
+            return None
+
+    def delete_template(self, tid: str) -> bool:
+        with _LOCK:
+            n = len(self.templates)
+            self.templates = [t for t in self.templates if t.get("id") != tid]
+            if len(self.templates) != n:
+                _write(self._templates_file, self.templates)
                 return True
             return False

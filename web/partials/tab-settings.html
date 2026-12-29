@@ -151,6 +151,7 @@
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_expiring"> 账号临期预警</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="subkey_quota_low"> 子密钥额度预警</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
@@ -208,6 +209,8 @@
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtAutoDisableExpired"> 保活时自动禁用已过期账号</label>
+          <div><label for="mtChatCacheTtl">纯文本对话缓存 TTL（秒，0=关闭）</label><input id="mtChatCacheTtl" type="number" min="0" max="86400" value="0"></div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
             <div><label for="mtWtChat">对话积分权重</label><input id="mtWtChat" type="number" min="0" max="10000" value="1"></div>
             <div><label for="mtWtImage">生图积分权重</label><input id="mtWtImage" type="number" min="0" max="10000" value="5"></div>
@@ -216,6 +219,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
+            <button type="button" class="ghost mini" onclick="clearChatCache()">清空对话缓存</button>
           </div>
           <div id="mtLastDigest" class="hint" style="margin:0"></div>
         </div>

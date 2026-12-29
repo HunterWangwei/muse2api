@@ -1,4 +1,102 @@
 let _chatAbort = null;
+let _chatTurns = [];
+let _playTemplates = [];
+
+function _updateChatTurnBadge(){
+  const badge = $('chatTurnBadge');
+  if (!badge) return;
+  const turns = Math.floor(_chatTurns.length / 2);
+  badge.textContent = LANG === 'en' ? `${turns} turns` : `${turns} 轮`;
+}
+
+function clearChatHistory(){
+  _chatTurns = [];
+  _updateChatTurnBadge();
+  toast('已清空对话上下文', 'ok');
+}
+
+async function loadTemplates(){
+  try{
+    const d = await api('/admin/templates');
+    _playTemplates = Array.isArray(d.templates) ? d.templates : [];
+  }catch(_){
+    try{
+      const d2 = await _playApi('/v1/templates');
+      _playTemplates = Array.isArray(d2.data) ? d2.data : [];
+    }catch(__){ _playTemplates = []; }
+  }
+  const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
+  for (const [kind, id] of Object.entries(map)) {
+    const sel = $(id);
+    if (!sel) continue;
+    const prev = sel.value;
+    const items = _playTemplates.filter(t => t.kind === kind);
+    sel.innerHTML = `<option value="">${LANG === 'en' ? 'Select template…' : '选择模板…'}</option>` +
+      items.map(t => `<option value="${esc(t.id)}">${t.builtin ? '[内置] ' : ''}${esc(t.name)}</option>`).join('');
+    if (prev && items.some(t => t.id === prev)) sel.value = prev;
+  }
+}
+
+function applyTemplate(kind){
+  const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
+  const tid = $(map[kind])?.value || '';
+  if (!tid) return toast('请先选择一个模板', 'warn');
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  if (kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = tpl.prompt || '';
+  } else if (kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = tpl.prompt || '';
+    if ($('imgModel') && tpl.model) $('imgModel').value = tpl.model;
+    if ($('imgSize') && tpl.size) $('imgSize').value = tpl.size;
+  } else if (kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = tpl.prompt || '';
+    if ($('vidModel') && tpl.model) $('vidModel').value = tpl.model;
+    if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
+    if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
+  }
+  toast(`已载入模板：${tpl.name}`, 'ok');
+}
+
+async function saveCurrentAsTemplate(kind){
+  const promptEl = $(kind === 'chat' ? 'chatPrompt' : kind === 'image' ? 'imgPrompt' : 'vidPrompt');
+  const promptTxt = (promptEl?.value || '').trim();
+  if (!promptTxt) return toast('当前提示词为空，无法保存模板', 'warn');
+  const name = (prompt('请输入模板名称：', promptTxt.slice(0, 16)) || '').trim();
+  if (!name) return;
+  const payload = {name, kind, prompt: promptTxt};
+  if (kind === 'image') {
+    payload.model = $('imgModel')?.value || '';
+    payload.size = $('imgSize')?.value || '';
+  } else if (kind === 'video') {
+    payload.model = $('vidModel')?.value || '';
+    payload.size = $('vidSize')?.value || '';
+    payload.duration = Number($('vidDur')?.value || 5);
+  } else {
+    payload.model = 'muse-spark';
+  }
+  try{
+    await api('/admin/templates', {method: 'POST', body: JSON.stringify(payload)});
+    toast('✓ 已保存为模板', 'ok');
+    loadTemplates();
+  }catch(e){
+    toast('保存模板失败：' + e.message, 'bad');
+  }
+}
+
+async function extendFromVideoResult(filename){
+  if (!filename) return;
+  toast('正在截取尾帧并准备续拍…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(filename) + '/frame', {method: 'POST', body: JSON.stringify({mode: 'last'})});
+    stagePlayRef(r.filename, r.url, 'image');
+    if ($('vidMode')) $('vidMode').value = 'extend';
+    if ($('vidPrompt')) $('vidPrompt').focus();
+    toast('✓ 已截取尾帧并切换至续拍模式', 'ok');
+  }catch(e){
+    toast('截取尾帧失败：' + e.message, 'bad');
+  }
+}
 
 function renderPlaygroundKeySelect(){
   const sel = $('playApiKey');
@@ -61,11 +159,15 @@ async function runChat(){
     const headers = {'Content-Type': 'application/json'};
     const tok = _playKey();
     if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const multiTurn = !!$('chatMultiTurn')?.checked;
+    const reqMessages = multiTurn
+      ? [..._chatTurns, {role: 'user', content: msgContent}]
+      : [{role: 'user', content: msgContent}];
     const res = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers,
       signal: ctrl.signal,
-      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: msgContent}]}),
+      body: JSON.stringify({model: 'muse-spark', stream: true, messages: reqMessages}),
     });
     _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
@@ -107,6 +209,12 @@ async function runChat(){
     }
     const total = ((performance.now() - t0) / 1000).toFixed(1);
     meta.textContent = `✓ 完成 · TTFT ${ttft ?? '—'}ms · 总耗时 ${total}s · ${full.length} 字符`;
+    if (multiTurn && full) {
+      _chatTurns.push({role: 'user', content: prompt});
+      _chatTurns.push({role: 'assistant', content: full});
+      if (_chatTurns.length > 20) _chatTurns = _chatTurns.slice(-20);
+      _updateChatTurnBadge();
+    }
   }catch(e){
     if (e.name === 'AbortError') {
       box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
@@ -335,9 +443,14 @@ async function runVideo(){
       if (s.status === 'succeeded' || s.status === 'completed'){
         const vurl = (s.result && s.result.url) || s.url || '';
         const vbytes = (s.result && s.result.bytes) || 0;
+        const vfile = (s.result && s.result.filename) || (vurl.split('/').pop() || '').split('?')[0];
+        const extendBtn = vfile
+          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" onclick="extendFromVideoResult('${esc(vfile)}')">截取尾帧并续拍下一段</button></div>`
+          : '';
         box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功</b>
           <span class="mono" style="color:var(--muted);margin-left:10px">${el}s · ${fmtBytes(vbytes)}</span>
           <video src="${esc(safeUrl(vurl))}" controls playsinline></video>
+          ${extendBtn}
           <pre class="out">${esc(JSON.stringify(s, null, 2))}</pre>`;
         loadMedia(); loadTasks();
         break;

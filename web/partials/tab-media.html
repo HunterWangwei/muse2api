@@ -23,6 +23,9 @@
             <button type="button" class="seg-btn" data-mkind="image" onclick="setMediaKind('image')">图片</button>
             <button type="button" class="seg-btn" data-mkind="favorite" onclick="setMediaKind('favorite')">⭐ 收藏</button>
           </div>
+          <select id="mediaTagFilter" class="filter-sel" onchange="onMediaSearchChange()" style="padding:5px 8px;font-size:12px;max-width:150px">
+            <option value="">全部标签</option>
+          </select>
           <div class="search-box" style="min-width:200px;max-width:280px">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="text" id="mediaSearch" placeholder="搜索文件名 / 提示词 / 模型…" oninput="onMediaSearchChange()">
@@ -35,6 +38,8 @@
           <button class="ghost mini icon-btn" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </button>
+          <button class="ghost mini" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
+          <button class="ghost mini" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
           <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
           <button class="danger mini icon-btn sel-del-btn" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>

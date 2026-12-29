@@ -134,15 +134,53 @@ $('mediaGrid').addEventListener('click', e => {
 
 function getFilteredMedia(){
   const q = ($('mediaSearch')?.value || '').trim().toLowerCase();
+  const tag = ($('mediaTagFilter')?.value || '').trim().toLowerCase();
   return _allMedia.filter(m => {
     if (_mediaKind === 'favorite') { if (!m.favorite) return false; }
     else if (_mediaKind && m.kind !== _mediaKind) return false;
+    if (tag) {
+      const mtags = Array.isArray(m.tags) ? m.tags.map(x => String(x).toLowerCase()) : [];
+      if (!mtags.includes(tag)) return false;
+    }
     if (q) {
-      const hay = `${m.name || ''} ${m.prompt || ''} ${m.model || ''}`.toLowerCase();
+      const mtags = Array.isArray(m.tags) ? m.tags.join(' ') : '';
+      const hay = `${m.name || ''} ${m.prompt || ''} ${m.model || ''} ${mtags}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+
+function renderMediaTagOptions(){
+  const sel = $('mediaTagFilter');
+  if (!sel) return;
+  const prev = sel.value;
+  const tags = Array.from(new Set(_allMedia.flatMap(m => Array.isArray(m.tags) ? m.tags : []))).sort();
+  sel.innerHTML = `<option value="">${LANG === 'en' ? 'All tags' : '全部标签'}</option>` +
+    tags.map(tg => `<option value="${esc(tg)}">${esc(tg)}</option>`).join('');
+  if (prev && tags.includes(prev)) sel.value = prev;
+}
+
+async function batchFavoriteMedia(fav){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  try{
+    const r = await api('/admin/media/favorite-batch', {method: 'POST', body: JSON.stringify({names, favorite: !!fav})});
+    toast(`已批量更新 ${r.updated || 0} 个文件的收藏状态`, 'ok');
+    loadMedia();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function batchTagMedia(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  const raw = (prompt('输入标签（多个用逗号分隔，追加模式）：', '') || '').trim();
+  if (!raw) return;
+  try{
+    const r = await api('/admin/media/tags', {method: 'POST', body: JSON.stringify({names, tags: raw, mode: 'add'})});
+    toast(`已为 ${r.updated || 0} 个文件添加标签`, 'ok');
+    loadMedia();
+  }catch(e){ toast('打标失败：' + e.message, 'bad'); }
 }
 
 async function extractMediaFrame(name, mode){
@@ -179,12 +217,16 @@ function updateMediaSelectionUI(){
   const btnSelAll = $('btnSelectAllMedia');
   const btnDel = $('btnDelSelectedMedia');
   const btnZip = $('btnDownloadZipMedia');
+  const btnFav = $('btnBatchFavMedia');
+  const btnTag = $('btnBatchTagMedia');
   const countEl = $('selMediaCount');
   const zipCountEl = $('zipMediaCount');
 
   if (countEl) countEl.textContent = count;
   if (zipCountEl) zipCountEl.textContent = count;
   if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnFav) btnFav.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnTag) btnTag.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;
@@ -255,7 +297,7 @@ function renderMedia(){
   const start = (_mediaPage - 1) * _mediaPageSize;
   const slice = list.slice(start, start + _mediaPageSize);
 
-  const hasMediaFilter = !!(_mediaKind || ($('mediaSearch')?.value || '').trim());
+  const hasMediaFilter = !!(_mediaKind || ($('mediaSearch')?.value || '').trim() || ($('mediaTagFilter')?.value || '').trim());
   if ($('mediaPagerInfo')){
     $('mediaPagerInfo').textContent = hasMediaFilter
       ? (LANG === 'en' ? `Showing ${total} of ${_allMedia.length} files` : `筛选出 ${total} / ${_allMedia.length} 个文件`)
@@ -306,7 +348,7 @@ function renderMedia(){
       <div class="meta">
         <div class="nm" title="${esc(m.prompt || m.name)}">${m.favorite ? '★ ' : ''}${esc(m.name)}</div>
         ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
-        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
+        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
           <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
@@ -425,6 +467,7 @@ async function loadMedia(){
     }
     $('mediaCount').textContent = ms.length;
     $('sMedia').textContent = ms.length;
+    renderMediaTagOptions();
     renderMedia();
   }catch(e){ $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
 }

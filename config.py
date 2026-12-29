@@ -171,6 +171,10 @@ class Config:
         default_factory=lambda: _env("MUSE2API_TRUST_PROXY", "0").strip() == "1")
     trusted_proxies: str = field(
         default_factory=lambda: _env("MUSE2API_TRUSTED_PROXIES", "").strip())
+    viewer_key: str = field(
+        default_factory=lambda: _env("MUSE2API_VIEWER_KEY", "").strip())
+    chat_cache_ttl: int = field(
+        default_factory=lambda: _env_int("MUSE2API_CHAT_CACHE_TTL", 0, min_val=0))
 
     @property
     def data_dir(self) -> str:
@@ -228,6 +232,10 @@ class Config:
     @property
     def nodes_file(self) -> str:
         return os.path.join(self.data_dir, "nodes.json")
+
+    @property
+    def templates_file(self) -> str:
+        return os.path.join(self.data_dir, "templates.json")
 
     def ensure_dirs(self):
         for d in (self.base_dir, self.data_dir, self.media_dir, self.download_dir,

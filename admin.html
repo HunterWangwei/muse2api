@@ -656,6 +656,7 @@
       <span class="pill" id="pSvc"><span class="led"></span>服务 <b>—</b></span>
       <span class="pill" id="pAcc"><span class="led"></span>账号 <b>—</b></span>
       <span class="pill" id="pBr"><span class="led"></span>浏览器 <b>—</b></span>
+      <span class="pill" id="roleViewerPill" style="display:none;color:var(--warn);border-color:var(--warn)">只读观察模式</span>
       <span class="live" id="live"><span class="led"></span>自动刷新</span>
       <span class="keybox" id="keyBox">
         <span class="lbl" id="keyLbl">API Key</span>
@@ -868,6 +869,8 @@
           </select>
           <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
+          <button class="ghost" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
+          <button class="ghost" id="btnExportAccountsCsv" onclick="exportAccountsCsv()" style="font-size:12px;padding:6px 12px">导出 CSV</button>
           <button class="ghost" id="btnClearAllCircuits" onclick="clearAllCircuits()" style="display:none;font-size:12px;padding:6px 12px">解除全部熔断</button>
           <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
           <button class="ghost" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
@@ -1303,6 +1306,9 @@
             <button type="button" class="seg-btn" data-mkind="image" onclick="setMediaKind('image')">图片</button>
             <button type="button" class="seg-btn" data-mkind="favorite" onclick="setMediaKind('favorite')">⭐ 收藏</button>
           </div>
+          <select id="mediaTagFilter" class="filter-sel" onchange="onMediaSearchChange()" style="padding:5px 8px;font-size:12px;max-width:150px">
+            <option value="">全部标签</option>
+          </select>
           <div class="search-box" style="min-width:200px;max-width:280px">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="text" id="mediaSearch" placeholder="搜索文件名 / 提示词 / 模型…" oninput="onMediaSearchChange()">
@@ -1315,6 +1321,8 @@
           <button class="ghost mini icon-btn" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </button>
+          <button class="ghost mini" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
+          <button class="ghost mini" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
           <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
           <button class="danger mini icon-btn sel-del-btn" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
@@ -1356,10 +1364,18 @@
         <div style="flex:1"><label for="chatPrompt">对话内容</label>
           <input type="text" id="chatPrompt" value="请用三句话介绍一下 muse2api 的核心功能。"></div>
       </div>
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',0)">功能介绍</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',1)">Python 快排</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',2)">英文翻译</button>
+        <select id="tplSelectChat" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('chat')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="chatMultiTurn"> 多轮上下文</label>
+        <span class="badge mute" id="chatTurnBadge">0 轮</span>
+        <button type="button" class="ghost mini" onclick="clearChatHistory()">清空上下文</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="chatRefs">看图附件（可选，最多 5 张）</label>
@@ -1398,6 +1414,9 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',1)">极简海报</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('image',2)">国风山水</button>
         <button type="button" class="ghost mini" id="btnEnhanceImg" onclick="enhancePlayPrompt('image')">✨ AI 润色</button>
+        <select id="tplSelectImg" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('image')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('image')">存为模板</button>
       </div>
       <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -1430,6 +1449,9 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',1)">海边日落</button>
         <button type="button" class="ghost mini" onclick="applyPlayPreset('video',2)">赛博街景</button>
         <button type="button" class="ghost mini" id="btnEnhanceVid" onclick="enhancePlayPrompt('video')">✨ AI 润色</button>
+        <select id="tplSelectVid" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
+        <button type="button" class="ghost mini" onclick="applyTemplate('video')">载入模板</button>
+        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('video')">存为模板</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考素材（可选，图片/视频/音频，最多 10 个）</label>
@@ -1458,6 +1480,8 @@
       <div class="hint" data-i18n="docs-intro">
         接口与 OpenAI 风格对齐，下游项目只需改 <code>base_url</code> 和 <code>api_key</code>。
         <br>BASE URL：<code id="dBase">—</code>
+        · <a href="/docs" target="_blank" rel="noopener noreferrer">OpenAPI Swagger (/docs) ↗</a>
+        · <a href="/portal" target="_blank" rel="noopener noreferrer">自助查询门户 (/portal) ↗</a>
       </div>
 
       <h4>1. 可用模型与能力发现</h4>
@@ -1779,6 +1803,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_expiring"> 账号临期预警</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="subkey_quota_low"> 子密钥额度预警</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
           <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
         </div>
@@ -1836,6 +1861,8 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           </div>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtAutoDisableExpired"> 保活时自动禁用已过期账号</label>
+          <div><label for="mtChatCacheTtl">纯文本对话缓存 TTL（秒，0=关闭）</label><input id="mtChatCacheTtl" type="number" min="0" max="86400" value="0"></div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
             <div><label for="mtWtChat">对话积分权重</label><input id="mtWtChat" type="number" min="0" max="10000" value="1"></div>
             <div><label for="mtWtImage">生图积分权重</label><input id="mtWtImage" type="number" min="0" max="10000" value="5"></div>
@@ -1844,6 +1871,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" onclick="saveMaintenance()">保存维护设置</button>
             <button type="button" class="ghost mini" onclick="sendDigestNow()">立即推送一次日报</button>
+            <button type="button" class="ghost mini" onclick="clearChatCache()">清空对话缓存</button>
           </div>
           <div id="mtLastDigest" class="hint" style="margin:0"></div>
         </div>
@@ -2338,6 +2366,23 @@ const I18N_EN = {
   "截首帧": "First frame",
   "截尾帧": "Last frame",
   "✨ AI 润色": "✨ Enhance",
+  "只读观察模式": "Read-only viewer",
+  "多轮上下文": "Multi-turn",
+  "清空上下文": "Clear context",
+  "选择模板…": "Select template…",
+  "载入模板": "Load template",
+  "存为模板": "Save template",
+  "截取尾帧并续拍下一段": "Extract last frame & extend",
+  "全部标签": "All tags",
+  "批量收藏": "Batch favorite",
+  "批量打标": "Batch tag",
+  "禁用已过期": "Disable expired",
+  "导出 CSV": "Export CSV",
+  "子密钥额度预警": "Sub-key quota low",
+  "保活时自动禁用已过期账号": "Auto-disable expired accounts during keepalive",
+  "纯文本对话缓存 TTL（秒，0=关闭）": "Chat LRU cache TTL (sec, 0=off)",
+  "清空对话缓存": "Clear chat cache",
+  "0 轮": "0 turns",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -4299,6 +4344,35 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function disableExpiredAccounts(){
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expCnt = accounts.filter(a => a.enabled && a.expires_at && a.expires_at <= nowSec).length;
+  if (!expCnt) return toast('当前没有已过期的启用账号', 'warn');
+  if (!confirm(LANG === 'en' ? `Disable all ${expCnt} expired account(s)?` : `确定禁用当前 ${expCnt} 个已过期账号？`)) return;
+  try{
+    const r = await api('/admin/accounts/disable-expired', {method:'POST'});
+    toast(`已禁用 ${r.disabled || 0} 个已过期账号${r.skipped_busy ? `，跳过忙碌 ${r.skipped_busy} 个` : ''}`, 'ok');
+    loadPool();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function exportAccountsCsv(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/accounts/export?format=csv', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-accounts-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('账号报表 CSV 已导出（不含敏感凭据）', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
+
 async function clearCircuit(aid){
   try{
     await api(`/admin/accounts/${encodeURIComponent(aid)}/clear-circuit`, {method:'POST'});
@@ -5166,15 +5240,53 @@ $('mediaGrid').addEventListener('click', e => {
 
 function getFilteredMedia(){
   const q = ($('mediaSearch')?.value || '').trim().toLowerCase();
+  const tag = ($('mediaTagFilter')?.value || '').trim().toLowerCase();
   return _allMedia.filter(m => {
     if (_mediaKind === 'favorite') { if (!m.favorite) return false; }
     else if (_mediaKind && m.kind !== _mediaKind) return false;
+    if (tag) {
+      const mtags = Array.isArray(m.tags) ? m.tags.map(x => String(x).toLowerCase()) : [];
+      if (!mtags.includes(tag)) return false;
+    }
     if (q) {
-      const hay = `${m.name || ''} ${m.prompt || ''} ${m.model || ''}`.toLowerCase();
+      const mtags = Array.isArray(m.tags) ? m.tags.join(' ') : '';
+      const hay = `${m.name || ''} ${m.prompt || ''} ${m.model || ''} ${mtags}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+
+function renderMediaTagOptions(){
+  const sel = $('mediaTagFilter');
+  if (!sel) return;
+  const prev = sel.value;
+  const tags = Array.from(new Set(_allMedia.flatMap(m => Array.isArray(m.tags) ? m.tags : []))).sort();
+  sel.innerHTML = `<option value="">${LANG === 'en' ? 'All tags' : '全部标签'}</option>` +
+    tags.map(tg => `<option value="${esc(tg)}">${esc(tg)}</option>`).join('');
+  if (prev && tags.includes(prev)) sel.value = prev;
+}
+
+async function batchFavoriteMedia(fav){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  try{
+    const r = await api('/admin/media/favorite-batch', {method: 'POST', body: JSON.stringify({names, favorite: !!fav})});
+    toast(`已批量更新 ${r.updated || 0} 个文件的收藏状态`, 'ok');
+    loadMedia();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function batchTagMedia(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择媒体文件', 'warn');
+  const raw = (prompt('输入标签（多个用逗号分隔，追加模式）：', '') || '').trim();
+  if (!raw) return;
+  try{
+    const r = await api('/admin/media/tags', {method: 'POST', body: JSON.stringify({names, tags: raw, mode: 'add'})});
+    toast(`已为 ${r.updated || 0} 个文件添加标签`, 'ok');
+    loadMedia();
+  }catch(e){ toast('打标失败：' + e.message, 'bad'); }
 }
 
 async function extractMediaFrame(name, mode){
@@ -5211,12 +5323,16 @@ function updateMediaSelectionUI(){
   const btnSelAll = $('btnSelectAllMedia');
   const btnDel = $('btnDelSelectedMedia');
   const btnZip = $('btnDownloadZipMedia');
+  const btnFav = $('btnBatchFavMedia');
+  const btnTag = $('btnBatchTagMedia');
   const countEl = $('selMediaCount');
   const zipCountEl = $('zipMediaCount');
 
   if (countEl) countEl.textContent = count;
   if (zipCountEl) zipCountEl.textContent = count;
   if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnFav) btnFav.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btnTag) btnTag.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;
@@ -5287,7 +5403,7 @@ function renderMedia(){
   const start = (_mediaPage - 1) * _mediaPageSize;
   const slice = list.slice(start, start + _mediaPageSize);
 
-  const hasMediaFilter = !!(_mediaKind || ($('mediaSearch')?.value || '').trim());
+  const hasMediaFilter = !!(_mediaKind || ($('mediaSearch')?.value || '').trim() || ($('mediaTagFilter')?.value || '').trim());
   if ($('mediaPagerInfo')){
     $('mediaPagerInfo').textContent = hasMediaFilter
       ? (LANG === 'en' ? `Showing ${total} of ${_allMedia.length} files` : `筛选出 ${total} / ${_allMedia.length} 个文件`)
@@ -5338,7 +5454,7 @@ function renderMedia(){
       <div class="meta">
         <div class="nm" title="${esc(m.prompt || m.name)}">${m.favorite ? '★ ' : ''}${esc(m.name)}</div>
         ${m.prompt ? `<div class="ellip" style="font-size:11px;color:var(--muted);margin-top:2px" title="${esc(m.prompt)}">${esc(m.prompt)}</div>` : ''}
-        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
+        <div style="margin-top:3px">${m.model ? `<span class="badge info" style="font-size:10px;padding:0 5px;margin-right:4px">${esc(m.model)}</span>` : ''}${Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 3).map(tg => `<span class="badge mute" style="font-size:10px;padding:0 5px;margin-right:3px">#${esc(tg)}</span>`).join('') : ''}${fmtBytes(m.bytes)} · ${fmtTime(m.mtime)}</div>
         <div class="ac">
           <button type="button" class="tile-ic-btn" data-fav-media="${esc(m.name)}" data-fav-next="${m.favorite ? '0' : '1'}" title="${m.favorite ? '取消收藏' : '收藏保护'}" aria-label="收藏" style="${m.favorite ? 'color:var(--warn)' : ''}">${m.favorite ? '★' : '☆'}</button>
           <a class="tile-ic-btn info" href="${esc(safeUrl(m.url))}" target="_blank" rel="noopener noreferrer" ${m.kind === 'video' ? 'data-play-video' : ''} title="${openTip}" aria-label="${openTip}">
@@ -5457,11 +5573,110 @@ async function loadMedia(){
     }
     $('mediaCount').textContent = ms.length;
     $('sMedia').textContent = ms.length;
+    renderMediaTagOptions();
     renderMedia();
   }catch(e){ $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
 }
 
 let _chatAbort = null;
+let _chatTurns = [];
+let _playTemplates = [];
+
+function _updateChatTurnBadge(){
+  const badge = $('chatTurnBadge');
+  if (!badge) return;
+  const turns = Math.floor(_chatTurns.length / 2);
+  badge.textContent = LANG === 'en' ? `${turns} turns` : `${turns} 轮`;
+}
+
+function clearChatHistory(){
+  _chatTurns = [];
+  _updateChatTurnBadge();
+  toast('已清空对话上下文', 'ok');
+}
+
+async function loadTemplates(){
+  try{
+    const d = await api('/admin/templates');
+    _playTemplates = Array.isArray(d.templates) ? d.templates : [];
+  }catch(_){
+    try{
+      const d2 = await _playApi('/v1/templates');
+      _playTemplates = Array.isArray(d2.data) ? d2.data : [];
+    }catch(__){ _playTemplates = []; }
+  }
+  const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
+  for (const [kind, id] of Object.entries(map)) {
+    const sel = $(id);
+    if (!sel) continue;
+    const prev = sel.value;
+    const items = _playTemplates.filter(t => t.kind === kind);
+    sel.innerHTML = `<option value="">${LANG === 'en' ? 'Select template…' : '选择模板…'}</option>` +
+      items.map(t => `<option value="${esc(t.id)}">${t.builtin ? '[内置] ' : ''}${esc(t.name)}</option>`).join('');
+    if (prev && items.some(t => t.id === prev)) sel.value = prev;
+  }
+}
+
+function applyTemplate(kind){
+  const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
+  const tid = $(map[kind])?.value || '';
+  if (!tid) return toast('请先选择一个模板', 'warn');
+  const tpl = _playTemplates.find(t => t.id === tid);
+  if (!tpl) return;
+  if (kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = tpl.prompt || '';
+  } else if (kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = tpl.prompt || '';
+    if ($('imgModel') && tpl.model) $('imgModel').value = tpl.model;
+    if ($('imgSize') && tpl.size) $('imgSize').value = tpl.size;
+  } else if (kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = tpl.prompt || '';
+    if ($('vidModel') && tpl.model) $('vidModel').value = tpl.model;
+    if ($('vidSize') && tpl.size) $('vidSize').value = tpl.size;
+    if ($('vidDur') && tpl.duration) $('vidDur').value = String(tpl.duration);
+  }
+  toast(`已载入模板：${tpl.name}`, 'ok');
+}
+
+async function saveCurrentAsTemplate(kind){
+  const promptEl = $(kind === 'chat' ? 'chatPrompt' : kind === 'image' ? 'imgPrompt' : 'vidPrompt');
+  const promptTxt = (promptEl?.value || '').trim();
+  if (!promptTxt) return toast('当前提示词为空，无法保存模板', 'warn');
+  const name = (prompt('请输入模板名称：', promptTxt.slice(0, 16)) || '').trim();
+  if (!name) return;
+  const payload = {name, kind, prompt: promptTxt};
+  if (kind === 'image') {
+    payload.model = $('imgModel')?.value || '';
+    payload.size = $('imgSize')?.value || '';
+  } else if (kind === 'video') {
+    payload.model = $('vidModel')?.value || '';
+    payload.size = $('vidSize')?.value || '';
+    payload.duration = Number($('vidDur')?.value || 5);
+  } else {
+    payload.model = 'muse-spark';
+  }
+  try{
+    await api('/admin/templates', {method: 'POST', body: JSON.stringify(payload)});
+    toast('✓ 已保存为模板', 'ok');
+    loadTemplates();
+  }catch(e){
+    toast('保存模板失败：' + e.message, 'bad');
+  }
+}
+
+async function extendFromVideoResult(filename){
+  if (!filename) return;
+  toast('正在截取尾帧并准备续拍…');
+  try{
+    const r = await api('/admin/media/' + encodeURIComponent(filename) + '/frame', {method: 'POST', body: JSON.stringify({mode: 'last'})});
+    stagePlayRef(r.filename, r.url, 'image');
+    if ($('vidMode')) $('vidMode').value = 'extend';
+    if ($('vidPrompt')) $('vidPrompt').focus();
+    toast('✓ 已截取尾帧并切换至续拍模式', 'ok');
+  }catch(e){
+    toast('截取尾帧失败：' + e.message, 'bad');
+  }
+}
 
 function renderPlaygroundKeySelect(){
   const sel = $('playApiKey');
@@ -5524,11 +5739,15 @@ async function runChat(){
     const headers = {'Content-Type': 'application/json'};
     const tok = _playKey();
     if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const multiTurn = !!$('chatMultiTurn')?.checked;
+    const reqMessages = multiTurn
+      ? [..._chatTurns, {role: 'user', content: msgContent}]
+      : [{role: 'user', content: msgContent}];
     const res = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers,
       signal: ctrl.signal,
-      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: msgContent}]}),
+      body: JSON.stringify({model: 'muse-spark', stream: true, messages: reqMessages}),
     });
     _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
@@ -5570,6 +5789,12 @@ async function runChat(){
     }
     const total = ((performance.now() - t0) / 1000).toFixed(1);
     meta.textContent = `✓ 完成 · TTFT ${ttft ?? '—'}ms · 总耗时 ${total}s · ${full.length} 字符`;
+    if (multiTurn && full) {
+      _chatTurns.push({role: 'user', content: prompt});
+      _chatTurns.push({role: 'assistant', content: full});
+      if (_chatTurns.length > 20) _chatTurns = _chatTurns.slice(-20);
+      _updateChatTurnBadge();
+    }
   }catch(e){
     if (e.name === 'AbortError') {
       box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
@@ -5798,9 +6023,14 @@ async function runVideo(){
       if (s.status === 'succeeded' || s.status === 'completed'){
         const vurl = (s.result && s.result.url) || s.url || '';
         const vbytes = (s.result && s.result.bytes) || 0;
+        const vfile = (s.result && s.result.filename) || (vurl.split('/').pop() || '').split('?')[0];
+        const extendBtn = vfile
+          ? `<div style="margin-top:8px"><button type="button" class="ghost mini" onclick="extendFromVideoResult('${esc(vfile)}')">截取尾帧并续拍下一段</button></div>`
+          : '';
         box.innerHTML = `<b style="color:var(--ok)">✓ 生成成功</b>
           <span class="mono" style="color:var(--muted);margin-left:10px">${el}s · ${fmtBytes(vbytes)}</span>
           <video src="${esc(safeUrl(vurl))}" controls playsinline></video>
+          ${extendBtn}
           <pre class="out">${esc(JSON.stringify(s, null, 2))}</pre>`;
         loadMedia(); loadTasks();
         break;
@@ -6267,6 +6497,7 @@ async function loadStatus(){
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
     $('pBr').innerHTML = `<span class="led"></span>浏览器 <b>${d.browser_running ? '运行中' : '空闲'}</b>`;
+    if ($('roleViewerPill')) $('roleViewerPill').style.display = d.role === 'viewer' ? '' : 'none';
     $('sMedia').textContent = d.media_count ?? 0;
     if (d.base_url){ $('dBase').textContent = d.base_url; $('inBase').value = d.base_url; }
     if ($('rtVersion')) $('rtVersion').textContent = d.version ? ('v' + d.version) : '—';
@@ -6366,6 +6597,8 @@ async function loadMaintenance(){
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
     if ($('mtQuotaRefresh')) $('mtQuotaRefresh').checked = !!d.daily_quota_refresh;
+    if ($('mtAutoDisableExpired')) $('mtAutoDisableExpired').checked = !!d.auto_disable_expired;
+    if ($('mtChatCacheTtl')) $('mtChatCacheTtl').value = String(d.chat_cache_ttl ?? 0);
     const cw = d.credit_weights || {};
     if ($('mtWtChat')) $('mtWtChat').value = String(cw.chat ?? 1);
     if ($('mtWtImage')) $('mtWtImage').value = String(cw.image ?? 5);
@@ -6380,6 +6613,8 @@ async function saveMaintenance(){
     daily_digest_hour: Number($('mtHour')?.value ?? 9),
     daily_digest_enabled: !!$('mtDigestEnabled')?.checked,
     daily_quota_refresh: !!$('mtQuotaRefresh')?.checked,
+    auto_disable_expired: !!$('mtAutoDisableExpired')?.checked,
+    chat_cache_ttl: Number($('mtChatCacheTtl')?.value || 0),
     credit_weights: {
       chat: Number($('mtWtChat')?.value ?? 1),
       image: Number($('mtWtImage')?.value ?? 5),
@@ -6399,6 +6634,13 @@ async function sendDigestNow(){
     toast('✓ 日报已推送到 Webhook', 'ok');
     loadMaintenance();
   }catch(e){ toast('推送失败：' + e.message, 'bad'); }
+}
+
+async function clearChatCache(){
+  try{
+    const r = await api('/admin/cache/clear', {method:'POST'});
+    toast(`✓ 已清空对话缓存（${r.cleared || 0} 条）`, 'ok');
+  }catch(e){ toast('清空失败：' + e.message, 'bad'); }
 }
 
 async function exportBackup(){
@@ -6554,7 +6796,7 @@ async function loadRequests(){
   }catch(e){ body.innerHTML = `<tr><td colspan="7" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); if (typeof loadProxies === 'function') loadProxies(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); if (typeof loadTemplates === 'function') loadTemplates(); loadAnalytics(); loadMaintenance(); loadS3Config(); loadNodes(); loadRequests(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

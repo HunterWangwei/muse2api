@@ -406,6 +406,35 @@ async function disableErrorAccounts(){
   }catch(e){ toast('操作失败：' + e.message, 'bad'); }
 }
 
+async function disableExpiredAccounts(){
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expCnt = accounts.filter(a => a.enabled && a.expires_at && a.expires_at <= nowSec).length;
+  if (!expCnt) return toast('当前没有已过期的启用账号', 'warn');
+  if (!confirm(LANG === 'en' ? `Disable all ${expCnt} expired account(s)?` : `确定禁用当前 ${expCnt} 个已过期账号？`)) return;
+  try{
+    const r = await api('/admin/accounts/disable-expired', {method:'POST'});
+    toast(`已禁用 ${r.disabled || 0} 个已过期账号${r.skipped_busy ? `，跳过忙碌 ${r.skipped_busy} 个` : ''}`, 'ok');
+    loadPool();
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+}
+
+async function exportAccountsCsv(){
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/accounts/export?format=csv', {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-accounts-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('账号报表 CSV 已导出（不含敏感凭据）', 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+}
+
 async function clearCircuit(aid){
   try{
     await api(`/admin/accounts/${encodeURIComponent(aid)}/clear-circuit`, {method:'POST'});
