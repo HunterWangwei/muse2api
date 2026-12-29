@@ -176,9 +176,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.6.38")
+            return str(json.load(handle).get("version") or "1.6.39")
     except Exception:
-        return "1.6.38"
+        return "1.6.39"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -796,6 +796,7 @@ def _authenticate_v1(authorization: str | None, x_api_key: str | None, *,
                 "id": sub["id"],
                 "name": sub.get("name") or sub["id"],
                 "allowed_accounts": list(sub.get("allowed_accounts") or []),
+                "allowed_groups": list(sub.get("allowed_groups") or []),
                 "allowed_models": list(sub.get("allowed_models") or []),
             }
     if not CFG.api_key:
@@ -822,7 +823,13 @@ def _principal_allowed_accounts(principal) -> set[str] | None:
     if not isinstance(principal, dict) or principal.get("is_master"):
         return None
     accs = [str(x).strip() for x in (principal.get("allowed_accounts") or []) if str(x).strip()]
-    return set(accs) if accs else None
+    groups = [str(x).strip().lower() for x in (principal.get("allowed_groups") or []) if str(x).strip()]
+    if not accs and not groups:
+        return None
+    allowed = set(accs)
+    if groups:
+        allowed |= store.account_ids_for_groups(groups)
+    return allowed
 
 
 def _model_allowed(principal, model_id: str) -> bool:
@@ -935,6 +942,7 @@ def _public_apikey(item: dict) -> dict:
         "masked_key": masked,
         "enabled": bool(item.get("enabled", True)),
         "allowed_accounts": list(item.get("allowed_accounts") or []),
+        "allowed_groups": list(item.get("allowed_groups") or []),
         "allowed_models": list(item.get("allowed_models") or []),
         "rpm_limit": int(item.get("rpm_limit") or 0),
         "daily_limit": int(item.get("daily_limit") or 0),
@@ -1304,12 +1312,14 @@ class AccountRequest(BaseModel):
     batch: str | None = None          # 多行文本，每行一个账号
     expires: dict[str, int] = Field(default_factory=dict)   # cookie 名 -> 过期时间戳
     proxy: AccountProxy | None = None
+    groups: list[str] | None = None
 
 
 class AccountPatch(BaseModel):
     label: str | None = None
     enabled: bool | None = None
     note: str | None = None
+    groups: list[str] | None = None
     proxy: AccountProxy | None = None
 
 
@@ -2267,6 +2277,8 @@ def _record_generation_failure(cur_acc: dict, exc: Exception, kind: str = "video
     """Book one failed attempt against its account and return the error to keep."""
     if isinstance(exc, MuseAuthError):
         store.mark(cur_acc["id"], False, str(exc))
+        _emit_webhook("account_error", {"account": cur_acc["id"], "label": cur_acc.get("label") or cur_acc["id"],
+                                        "error": str(exc)[:300]})
         engine.close_current_page()
         return exc
     if isinstance(exc, MuseProxyError):
@@ -2446,14 +2458,19 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 on_acquired=_on_acquired, on_account=timing.account,
                 on_queue=timing.queued, on_error=timing.error, **gen_kw)
             # Store only media metadata, not large base64 payloads or reference credentials.
+            img_url = media_url(res["filename"])
             store.update_task(tid, status="completed", progress=100, account=acc_id,
                               **timing.finish(),
-                              url=media_url(res["filename"]),
+                              url=img_url,
                               result={**{k: res[k] for k in ("filename", "size", "kind")},
-                                      "url": media_url(res["filename"])})
+                                      "url": img_url})
+            _emit_webhook("task_completed", {"task_id": tid, "kind": "image", "account": acc_id,
+                                             "url": img_url, "prompt": req.prompt[:160]})
         except Exception as exc:  # noqa: BLE001
             store.update_task(tid, status="failed", error=str(exc),
                               **timing.finish())
+            _emit_webhook("task_failed", {"task_id": tid, "kind": "image",
+                                          "error": str(exc)[:300], "prompt": req.prompt[:160]})
 
     threading.Thread(target=worker, daemon=True).start()
     return JSONResponse(status_code=202, content={
@@ -2701,9 +2718,13 @@ async def create_video(req: VideoRequest, principal: dict = Depends(api_auth)):
                               result={"url": vurl,
                                       "filename": res["filename"],
                                       "bytes": res["size"], "kind": res["kind"]})
+            _emit_webhook("task_completed", {"task_id": task["id"], "kind": "video", "account": acc_id,
+                                             "url": vurl, "prompt": req.prompt[:160]})
         except Exception as exc:  # noqa: BLE001
             store.update_task(task["id"], status="failed",
                               **timing.finish(), error=str(exc))
+            _emit_webhook("task_failed", {"task_id": task["id"], "kind": "video",
+                                          "error": str(exc)[:300], "prompt": req.prompt[:160]})
 
     threading.Thread(target=worker, daemon=True).start()
     return {"id": task["id"], "task_id": task["id"], "object": "video.task", "status": "queued",
@@ -3493,6 +3514,187 @@ def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth)):
     return {"logs": items[:safe_limit], "total": len(items)}
 
 
+WEBHOOK_EVENTS = ("task_completed", "task_failed", "account_error")
+WEBHOOK_FORMATS = ("generic", "feishu", "telegram")
+
+
+def _validate_webhook_url(raw_url: str) -> str:
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+    url = str(raw_url or "").strip()
+    if not url:
+        raise HTTPException(400, "请填写 Webhook URL")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(400, "Webhook URL 仅支持 http:// 或 https://")
+    if any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise HTTPException(400, "Webhook URL 包含非法字符")
+    if not getattr(CFG, "webhook_allow_private", False):
+        host = parsed.hostname
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        except OSError:
+            raise HTTPException(400, f"无法解析 Webhook 域名: {host}") from None
+        for info in infos:
+            ip_str = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+            except ValueError:
+                raise HTTPException(400, "Webhook 目标地址无效") from None
+            if (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
+                    or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified):
+                raise HTTPException(400, "默认禁止向内网/回环地址发送 Webhook（可设 MUSE2API_WEBHOOK_ALLOW_PRIVATE=1 解除）")
+    return url
+
+
+def _public_webhook(cfg_obj: dict) -> dict:
+    events = [e for e in (cfg_obj.get("events") or list(WEBHOOK_EVENTS)) if e in WEBHOOK_EVENTS]
+    return {
+        "enabled": bool(cfg_obj.get("enabled", False)),
+        "url": str(cfg_obj.get("url") or ""),
+        "format": str(cfg_obj.get("format") or "generic") if cfg_obj.get("format") in WEBHOOK_FORMATS else "generic",
+        "telegram_chat_id": str(cfg_obj.get("telegram_chat_id") or ""),
+        "events": events,
+        "has_secret": bool(cfg_obj.get("secret")),
+    }
+
+
+def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "", secret: str = "") -> tuple[dict, dict]:
+    title_map = {
+        "task_completed": "✅ 任务完成",
+        "task_failed": "❌ 任务失败",
+        "account_error": "⚠️ 账号异常",
+        "webhook_test": "🔔 测试通知",
+    }
+    head = title_map.get(event, event)
+    parts = [f"[muse2api] {head}"]
+    if data.get("task_id"):
+        parts.append(f"任务：{data['task_id']} ({data.get('kind', '')})")
+    if data.get("account"):
+        parts.append(f"账号：{data.get('label') or data['account']}")
+    if data.get("url"):
+        parts.append(f"结果：{data['url']}")
+    if data.get("prompt"):
+        parts.append(f"提示词：{str(data['prompt'])[:120]}")
+    if data.get("error"):
+        parts.append(f"错误：{str(data['error'])[:200]}")
+    if data.get("message"):
+        parts.append(str(data["message"])[:200])
+    summary = "\n".join(parts)
+
+    headers = {"Content-Type": "application/json", "User-Agent": "muse2api-webhook"}
+    if fmt == "feishu":
+        payload = {"msg_type": "text", "content": {"text": summary}}
+    elif fmt == "telegram":
+        payload = {"chat_id": chat_id, "text": summary}
+    else:
+        payload = {"event": event, "timestamp": int(time.time()), "version": _runtime_app_version(), "data": data}
+    if secret:
+        import hmac
+        raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        sig = hmac.new(secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+        headers["X-Muse2api-Signature"] = f"sha256={sig}"
+    return payload, headers
+
+
+def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
+    import requests
+    url = _validate_webhook_url(cfg_obj.get("url") or "")
+    fmt = str(cfg_obj.get("format") or "generic")
+    if fmt not in WEBHOOK_FORMATS:
+        fmt = "generic"
+    chat_id = str(cfg_obj.get("telegram_chat_id") or "").strip()
+    if fmt == "telegram" and not chat_id:
+        raise HTTPException(400, "Telegram 格式需填写 Chat ID")
+    payload, headers = _format_webhook_payload(fmt, event, data, chat_id=chat_id, secret=str(cfg_obj.get("secret") or ""))
+    raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    try:
+        resp = requests.post(url, data=raw_bytes, headers=headers, timeout=10, allow_redirects=False)
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"Webhook 推送失败: {type(exc).__name__}") from None
+    if resp.status_code >= 400:
+        raise HTTPException(502, f"Webhook 目标返回 HTTP {resp.status_code}")
+    return {"ok": True, "status_code": resp.status_code}
+
+
+def _emit_webhook(event: str, data: dict) -> None:
+    try:
+        cfg_obj = store.get_webhook()
+        if not cfg_obj.get("enabled") or not cfg_obj.get("url"):
+            return
+        events = cfg_obj.get("events") or list(WEBHOOK_EVENTS)
+        if event not in events:
+            return
+    except Exception:
+        return
+
+    def _run():
+        try:
+            _send_webhook_sync(cfg_obj, event, data)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Webhook 通知发送失败 (%s): %s", event, type(exc).__name__)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+@app.get("/admin/webhook")
+def get_webhook_config(_=Depends(auth)):
+    return _public_webhook(store.get_webhook())
+
+
+@app.put("/admin/webhook")
+def save_webhook_config(payload: dict = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    old = store.get_webhook()
+    enabled = bool(payload.get("enabled", False))
+    url = str(payload.get("url") or "").strip()
+    if enabled or url:
+        url = _validate_webhook_url(url)
+    fmt = str(payload.get("format") or "generic").strip().lower()
+    if fmt not in WEBHOOK_FORMATS:
+        raise HTTPException(400, f"format 仅支持 {', '.join(WEBHOOK_FORMATS)}")
+    chat_id = str(payload.get("telegram_chat_id") or "").strip()
+    if enabled and fmt == "telegram" and not chat_id:
+        raise HTTPException(400, "启用 Telegram 通知需填写 Chat ID")
+    raw_events = payload.get("events")
+    if raw_events is None:
+        events = list(WEBHOOK_EVENTS)
+    elif isinstance(raw_events, list):
+        events = [str(e).strip() for e in raw_events if str(e).strip() in WEBHOOK_EVENTS]
+    else:
+        raise HTTPException(400, "events 必须是数组")
+    if payload.get("clear_secret"):
+        secret = ""
+    elif "secret" in payload and str(payload.get("secret") or "").strip():
+        secret = str(payload["secret"]).strip()[:200]
+    else:
+        secret = str(old.get("secret") or "")
+    saved = store.save_webhook({
+        "enabled": enabled,
+        "url": url,
+        "format": fmt,
+        "telegram_chat_id": chat_id,
+        "events": events,
+        "secret": secret,
+    })
+    _record_audit("webhook_updated", f"enabled={enabled},format={fmt},events={','.join(events)}")
+    return {"ok": True, "webhook": _public_webhook(saved)}
+
+
+@app.post("/admin/webhook/test")
+async def test_webhook_config(_=Depends(auth)):
+    cfg_obj = store.get_webhook()
+    if not cfg_obj.get("url"):
+        raise HTTPException(400, "请先保存 Webhook URL")
+    res = await asyncio.to_thread(
+        _send_webhook_sync, cfg_obj, "webhook_test",
+        {"message": "来自 muse2api 管理台的测试通知"},
+    )
+    return res
+
+
 @app.get("/admin/diagnostics")
 def admin_diagnostics(_=Depends(auth)):
     """返回不含任何密钥/Cookie 的系统诊断快照，便于排障或提交反馈。"""
@@ -3622,7 +3824,7 @@ def add_account(req: AccountRequest, _=Depends(auth)):
 
     if req.batch:
         for label, cookies in parse_batch(req.batch):
-            acc = store.add_account(cookies, label, proxy=proxy)
+            acc = store.add_account(cookies, label, proxy=proxy, groups=req.groups)
             seen.append(cookies)
             added.append({"id": acc["id"], "label": acc["label"],
                           "cookie_count": len(cookies),
@@ -3632,7 +3834,7 @@ def add_account(req: AccountRequest, _=Depends(auth)):
     if req.cookie_header:
         cookies.update(parse_cookie_text(req.cookie_header))
     if cookies:
-        acc = store.add_account(cookies, req.label, cookies_exp=req.expires, proxy=proxy)
+        acc = store.add_account(cookies, req.label, cookies_exp=req.expires, proxy=proxy, groups=req.groups)
         seen.append(cookies)
         added.append({"id": acc["id"], "label": acc["label"],
                       "cookie_count": len(cookies),
@@ -3671,6 +3873,8 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
         changes = {"label": req.label, "enabled": req.enabled}
         if req.note is not None:
             changes["note"] = str(req.note).strip()[:300]
+        if req.groups is not None:
+            changes["groups"] = req.groups
         if "proxy" in req.model_fields_set:
             if aid in ACCOUNT_POOL.busy_accounts:
                 raise HTTPException(409, "账号正在执行任务或检测，请稍后再修改代理")
@@ -3799,6 +4003,7 @@ async def test_account(aid: str, _=Depends(auth)):
                         "quota_error": quota_error}
             except MuseAuthError as exc:
                 store.mark(aid, False, str(exc)[:200])
+                _emit_webhook("account_error", {"account": aid, "error": str(exc)[:200]})
                 return {"ok": False, "message": str(exc)[:200]}
             except Exception as exc:  # noqa: BLE001
                 store.touch_keepalive(aid, None, f"测试未确认（保留账号状态）: {str(exc)[:200]}")
@@ -4056,11 +4261,15 @@ def create_apikey(payload: dict = Body(...), _=Depends(auth)):
     allowed_accounts = payload.get("allowed_accounts") or []
     if not isinstance(allowed_accounts, list):
         raise HTTPException(400, "allowed_accounts 必须是数组")
+    allowed_groups = payload.get("allowed_groups") or []
+    if not isinstance(allowed_groups, list):
+        raise HTTPException(400, "allowed_groups 必须是数组")
     allowed_models = _validate_allowed_models(payload.get("allowed_models"))
     item = store.add_api_key(
         name=name,
         key=key_val,
         allowed_accounts=[str(x).strip() for x in allowed_accounts if str(x).strip()],
+        allowed_groups=allowed_groups,
         allowed_models=allowed_models,
         enabled=bool(payload.get("enabled", True)),
         note=str(payload.get("note") or ""),
@@ -4100,6 +4309,11 @@ def patch_apikey(kid: str, payload: dict = Body(...), _=Depends(auth)):
         if not isinstance(raw_accs, list):
             raise HTTPException(400, "allowed_accounts 必须是数组")
         updates["allowed_accounts"] = [str(x).strip() for x in raw_accs if str(x).strip()]
+    if "allowed_groups" in payload:
+        raw_grps = payload.get("allowed_groups") or []
+        if not isinstance(raw_grps, list):
+            raise HTTPException(400, "allowed_groups 必须是数组")
+        updates["allowed_groups"] = raw_grps
     if "allowed_models" in payload:
         updates["allowed_models"] = _validate_allowed_models(payload.get("allowed_models"))
     if "rpm_limit" in payload:
@@ -4315,6 +4529,62 @@ def admin_media(_=Depends(auth)):
         items.append(item)
     items.sort(key=lambda x: (-x["mtime"], x["name"]))
     return {"media": items, "count": len(items)}
+
+
+@app.post("/admin/media/download-zip")
+def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
+    from starlette.background import BackgroundTask
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    names = payload.get("names", [])
+    if isinstance(names, str):
+        names = [names]
+    if not isinstance(names, list) or not names:
+        raise HTTPException(400, "请选择至少一个媒体文件")
+    if len(names) > 100:
+        raise HTTPException(400, "单次打包下载最多支持 100 个文件")
+    max_total_bytes = 512 * 1024 * 1024
+    total_bytes = 0
+    files: list[tuple[str, str]] = []
+    seen_names: set[str] = set()
+    for name in names:
+        p = _safe_media_path(name)
+        if name in seen_names:
+            continue
+        if os.path.islink(p) or not os.path.isfile(p):
+            raise HTTPException(404, f"文件不存在: {name}")
+        size = os.stat(p).st_size
+        total_bytes += size
+        if total_bytes > max_total_bytes:
+            raise HTTPException(413, "所选文件总大小超过 512 MiB 上限")
+        seen_names.add(name)
+        files.append((name, p))
+    tmp_fd, tmp_path = tempfile.mkstemp(prefix="m2a-media-", suffix=".zip")
+    os.close(tmp_fd)
+    try:
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            for arc_name, full_path in files:
+                zf.write(full_path, arcname=arc_name)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise HTTPException(500, "生成 ZIP 包失败") from None
+
+    def _cleanup_zip(path: str):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    return FileResponse(
+        tmp_path,
+        media_type="application/zip",
+        filename=f"muse2api-media-{stamp}.zip",
+        background=BackgroundTask(_cleanup_zip, tmp_path),
+    )
 
 
 @app.post("/admin/media/delete")

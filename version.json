@@ -1,17 +1,17 @@
 {
-  "version": "1.6.38",
+  "version": "1.6.39",
   "updated_at": "2026-12-29",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.6.38 基于 v1.6.37 全面功能补全：系统设置新增「实时运行日志」面板与 GET /admin/logs 接口（内存环形缓冲最近 300 条，自动脱敏 API Key、Bearer、Cookie 与代理账密，支持级别筛选、关键字搜索与一键复制）。",
-    "接口测试与审计升级：在线生图/生视频测试支持直接上传参考图片（最多 10 张，支持图生图/编辑与图生视频）；审计日志面板新增分类筛选（密钥与安全 / 账号管理 / 任务与存储）、彩色徽章与 JSON 导出。",
-    "账号池管理增强：账号更多操作菜单新增「编辑备注」（PATCH /admin/accounts/{aid} 支持 note 字段）；工具栏新增「启用全部」按钮与 POST /admin/accounts/enable-all 接口（自动跳过无 Cookie 账号）。",
-    "1.6.37 延续：存储清理预览、活跃下载目录保护、媒体库扫描容错与任务历史分页加载。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
+    "1.6.39 四大重磅功能全量上线：新增 SSRF 安全防护的 Webhook 消息通知引擎（支持飞书群机器人、Telegram Bot、通用 JSON + HMAC-SHA256 签名，订阅任务完成/失败/账号异常事件）；新增媒体库多选一键打包下载 ZIP（POST /admin/media/download-zip）。",
+    "账号分组与动态子密钥路由：账号支持多分组标签（PATCH/POST /admin/accounts 支持 groups），账号池新增分组筛选与「设置分组」；子 API Key 支持绑定 allowed_groups 按分组动态路由账号池，新增账号自动生效。",
+    "接口测试页全面升级：对话测试支持上传看图图片（最多 5 张多模态视觉对话）；对话/生图/生视频新增一键快捷预设与本地测试历史记录（muse2api_play_history，一键回填提示词与参数）。",
+    "1.6.38 延续：实时脱敏运行日志、审计筛选与导出、账号备注编辑与批量启用。浏览器扩展仍为 1.0.4，油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.6.38 feature expansion on top of v1.6.37: adds a Live Server Logs panel in Settings and GET /admin/logs (300-entry redacted ring buffer stripping API keys, Bearer tokens, cookies, and proxy credentials, with level/keyword filtering and copy).",
-    "Playground & audit upgrades: adds reference image file upload (up to 10 images) to Image and Video Playground cards for image-to-image/edit and image-to-video testing; adds category filtering, status badges, and JSON export to the Audit Log panel.",
-    "Account pool enhancements: adds Edit note in row menus (note field on PATCH /admin/accounts/{aid}) and an Enable all button with POST /admin/accounts/enable-all (skips accounts without cookies).",
-    "Carries forward 1.6.37: storage cleanup preview, active download directory protection, resilient media scanning, and paginated task history. Extension stays 1.0.4 and userscript 1.1.3."
+    "1.6.39 major feature release: adds SSRF-safe Webhook notifications (Feishu bot, Telegram bot, generic JSON with optional HMAC-SHA256 signature for task_completed, task_failed, and account_error events); adds Media Library multi-select ZIP download (POST /admin/media/download-zip).",
+    "Account groups & dynamic sub-key routing: accounts support multiple group tags (groups field on POST/PATCH /admin/accounts) with pool filtering and Edit groups action; sub-API-keys support allowed_groups for dynamic pool routing as accounts join or leave groups.",
+    "Playground upgrades: adds multimodal vision image upload (up to 5 images) to Streaming Chat Test, one-click quick presets for chat/image/video, and local test history with one-click restore.",
+    "Carries forward 1.6.38: live redacted server logs, audit log filters/export, account note editing, and batch enable. Extension stays 1.0.4 and userscript 1.1.3."
   ]
 }

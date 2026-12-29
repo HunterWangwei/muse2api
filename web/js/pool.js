@@ -129,6 +129,14 @@ async function loadPool(){
       bar.style.display = 'none';
     }
 
+    const grpSel = $('poolGroupFilter');
+    if (grpSel) {
+      const prevGrp = grpSel.value;
+      const allGrps = Array.from(new Set(accounts.flatMap(a => Array.isArray(a.groups) ? a.groups : []))).sort();
+      grpSel.innerHTML = '<option value="">全部分组</option>' +
+        allGrps.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+      if (prevGrp && allGrps.includes(prevGrp)) grpSel.value = prevGrp;
+    }
     const disabledReadyCount = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
     const enAllBtn = $('btnEnableAllAccs');
     if (enAllBtn) {
@@ -177,6 +185,7 @@ function bindPoolActions(){
       else if (act === 'quota') queryQuota(id, btn);
       else if (act === 'proxy') openProxy(id);
       else if (act === 'rename') renameAcc(id, label);
+      else if (act === 'groups') editGroups(id, acc ? (acc.groups || []) : []);
       else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
@@ -406,13 +415,15 @@ function renderPool(){
   }
   const q = ($('poolSearch')?.value || '').trim().toLowerCase();
   const st = ($('poolFilter')?.value || '').trim();
+  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
   const filtered = accounts.filter(a => {
     if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
     if (st === 'error' && !(a.enabled && a.ok === false)) return false;
     if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
     if (st === 'disabled' && a.enabled) return false;
+    if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
     if (q) {
-      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''}`.toLowerCase();
+      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -432,8 +443,11 @@ function renderPool(){
                 ? ` <span class="badge warn" title="视频自动冷却至 ${fmtTime(a.video_cooldown_until)}（期间自动跳过该号发视频，图片/对话不受影响）\n原因：${esc(a.video_cooldown_reason || '')}">⏳ 冷却 ${fmtCooldownLeft(a.video_cooldown_left)}</span>`
                 : '';
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
+    const grpBadges = (Array.isArray(a.groups) && a.groups.length)
+      ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
+      : '';
     return `<tr>
-      <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
+      <td><b>${esc(a.label)}</b>${grpBadges}<div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
       <td class="mono">${esc(a.id)}</td>
       <td>${badge}${cool}${miss}</td>
       <td>${expiryBadge(a)}</td>
@@ -451,6 +465,7 @@ function renderPool(){
           <div class="more-menu" role="menu">
             <button type="button" role="menuitem" data-pool-act="proxy" data-aid="${safeId}">代理</button>
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
+            <button type="button" role="menuitem" data-pool-act="groups" data-aid="${safeId}">设置分组</button>
             <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}
@@ -556,6 +571,17 @@ async function renameAcc(id, old){
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({label: label.trim()})});
     toast('标签已更新', 'ok'); loadPool();
   }catch(e){ toast('改名失败：' + e.message, 'bad'); }
+}
+
+async function editGroups(id, oldGroups){
+  const cur = Array.isArray(oldGroups) ? oldGroups.join(', ') : '';
+  const raw = prompt('输入账号分组标签（逗号分隔，如 vip, us-node；留空清空）：', cur);
+  if (raw === null) return;
+  const groups = raw.split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  try{
+    await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({groups})});
+    toast('分组已更新', 'ok'); loadPool();
+  }catch(e){ toast('更新分组失败：' + e.message, 'bad'); }
 }
 
 async function editNote(id, oldNote){

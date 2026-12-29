@@ -54,6 +54,10 @@ async function runChat(){
   let ttft = null;
   let full = '';
   try{
+    const refImgs = await _readFilesAsDataUrls('chatRefs', 5);
+    const msgContent = refImgs.length
+      ? [{type: 'text', text: prompt}, ...refImgs.map(u => ({type: 'image_url', image_url: {url: u}}))]
+      : prompt;
     const headers = {'Content-Type': 'application/json'};
     const tok = _playKey();
     if (tok) headers['Authorization'] = 'Bearer ' + tok;
@@ -61,8 +65,9 @@ async function runChat(){
       method: 'POST',
       headers,
       signal: ctrl.signal,
-      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: prompt}]}),
+      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: msgContent}]}),
     });
+    _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
       const txt = await res.text();
       throw new Error(`HTTP ${res.status}: ${txt.slice(0, 200)}`);
@@ -154,8 +159,11 @@ async function runImage(){
   const t0 = Date.now();
   try{
     const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
-    const imgPayload = {model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600};
+    const imgModel = $('imgModel')?.value || 'muse-image';
+    const imgSize = $('imgSize').value;
+    const imgPayload = {model: imgModel, prompt, size: imgSize, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
+    _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
     let r = await _playApi('/v1/images/tasks', {method:'POST',
       body: JSON.stringify(imgPayload)});
     const taskId = r.id;
@@ -195,8 +203,12 @@ async function runVideo(){
   const t0 = Date.now();
   try{
     const refImgs = await _readFilesAsDataUrls('vidRefs', 10);
-    const vidPayload = {model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
+    const vidModel = $('vidModel')?.value || 'muse-video';
+    const vidDur = parseInt($('vidDur').value) || 5;
+    const vidSize = $('vidSize').value;
+    const vidPayload = {model: vidModel, prompt, duration: vidDur, size: vidSize};
     if (refImgs.length) vidPayload.images = refImgs;
+    _savePlayHistory({kind: 'video', model: vidModel, duration: vidDur, size: vidSize, prompt, ts: Date.now()});
     const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
@@ -234,5 +246,99 @@ async function runVideo(){
   }finally{
     btn.disabled = false; btn.textContent = '开始生成视频';
   }
+}
+
+const _PLAY_HIST_KEY = 'muse2api_play_history';
+const _PLAY_PRESETS = {
+  chat: [
+    '请用三句话介绍一下 muse2api 的核心功能。',
+    '用 Python 写一个简洁的快速排序函数并附带类型注解和测试用例。',
+    'Translate the following into natural English: 这个服务支持多账号轮转、独立代理和自动会话续签。',
+  ],
+  image: [
+    {prompt: '一只戴宇航头盔的柴犬，赛博朋克风格，霓虹灯背景', size: '1:1'},
+    {prompt: '极简北欧风咖啡品牌海报，留白构图，顶部清晰文字「MUSE COFFEE」', size: '3:4'},
+    {prompt: '水墨国风山水画卷，云雾缭绕的青峰与孤舟，细腻宣纸质感', size: '16:9'},
+  ],
+  video: [
+    {prompt: '一只橙色小猫在草地上慢慢走动，阳光明媚，微风吹动青草', size: '16:9', duration: 5},
+    {prompt: '金色日落海边，海浪轻拍沙滩，镜头缓慢向前推进，电影感', size: '16:9', duration: 8},
+    {prompt: '雨夜赛博朋克街道，霓虹灯倒映在湿漉漉的地面上，慢镜头穿行', size: '9:16', duration: 6},
+  ],
+};
+
+function applyPlayPreset(kind, idx){
+  const list = _PLAY_PRESETS[kind];
+  if (!list || !list[idx]) return;
+  const item = list[idx];
+  if (kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = item;
+  } else if (kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = item.prompt;
+    if ($('imgSize')) $('imgSize').value = item.size;
+  } else if (kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = item.prompt;
+    if ($('vidSize')) $('vidSize').value = item.size;
+    if ($('vidDur')) $('vidDur').value = String(item.duration);
+  }
+}
+
+function _loadPlayHistory(){
+  try {
+    const arr = JSON.parse(localStorage.getItem(_PLAY_HIST_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch(_) { return []; }
+}
+
+function _savePlayHistory(entry){
+  try {
+    const arr = _loadPlayHistory();
+    arr.unshift(entry);
+    localStorage.setItem(_PLAY_HIST_KEY, JSON.stringify(arr.slice(0, 15)));
+    renderPlayHistory();
+  } catch(_) {}
+}
+
+function clearPlayHistory(){
+  try { localStorage.removeItem(_PLAY_HIST_KEY); } catch(_) {}
+  renderPlayHistory();
+}
+
+function restorePlayHistory(idx){
+  const item = _loadPlayHistory()[idx];
+  if (!item) return;
+  if (item.kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = item.prompt || '';
+  } else if (item.kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = item.prompt || '';
+    if ($('imgModel') && item.model) $('imgModel').value = item.model;
+    if ($('imgSize') && item.size) $('imgSize').value = item.size;
+  } else if (item.kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = item.prompt || '';
+    if ($('vidModel') && item.model) $('vidModel').value = item.model;
+    if ($('vidSize') && item.size) $('vidSize').value = item.size;
+    if ($('vidDur') && item.duration) $('vidDur').value = String(item.duration);
+  }
+  toast('已回填测试参数', 'ok');
+}
+
+function renderPlayHistory(){
+  const box = $('playHistoryList');
+  if (!box) return;
+  const arr = _loadPlayHistory();
+  if (!arr.length) {
+    box.innerHTML = '<span style="color:var(--muted);font-size:12px">暂无测试记录</span>';
+    return;
+  }
+  box.innerHTML = arr.map((item, i) => {
+    const badgeCls = item.kind === 'video' ? 'info' : item.kind === 'image' ? 'purple' : 'ok';
+    const meta = [item.model, item.size, item.duration ? `${item.duration}s` : ''].filter(Boolean).join(' · ');
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px">` +
+      `<span class="badge ${badgeCls}">${esc(item.kind)}</span>` +
+      `<span class="mono" style="color:var(--muted);white-space:nowrap">${esc(meta)}</span>` +
+      `<span class="ellip" style="flex:1;min-width:0" title="${esc(item.prompt || '')}">${esc(item.prompt || '')}</span>` +
+      `<button type="button" class="ghost mini" onclick="restorePlayHistory(${i})">回填</button>` +
+      `</div>`;
+  }).join('');
 }
 

@@ -294,6 +294,29 @@ class ApiKeysAndModelsTests(unittest.TestCase):
         self.assertEqual(st_new, 200)
         self.assertEqual([m["id"] for m in json.loads(body_new)["data"]], ["muse-image-2.0"])
 
+    def test_subkey_allowed_groups_dynamic_account_routing(self):
+        self.store.update_account(self.a2["id"], groups=["VIP", "us-node"])
+        st, body = asyncio.run(_req("POST", "/admin/apikeys", _auth("master-key-1234"), json.dumps({
+            "name": "VipGroup",
+            "key": "vip-group-secret-12345",
+            "allowed_groups": ["vip"],
+        }).encode()))
+        self.assertEqual(st, 200, body)
+        self.assertEqual(json.loads(body)["api_key"]["allowed_groups"], ["vip"])
+
+        principal = app._authenticate_v1("Bearer vip-group-secret-12345", None, consume_quota=False)
+        allowed = app._principal_allowed_accounts(principal)
+        self.assertEqual(allowed, {self.a2["id"]})
+
+        # Dynamically adding a1 to "vip" expands routing without editing the key
+        self.store.update_account(self.a1["id"], groups=["vip"])
+        self.assertEqual(app._principal_allowed_accounts(principal), {self.a1["id"], self.a2["id"]})
+
+        # Removing both leaves empty set (blocks access instead of falling back to all accounts)
+        self.store.update_account(self.a1["id"], groups=[])
+        self.store.update_account(self.a2["id"], groups=[])
+        self.assertEqual(app._principal_allowed_accounts(principal), set())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

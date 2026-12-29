@@ -59,6 +59,29 @@ def _is_pos(v) -> bool:
         return False
 
 
+def normalize_groups(raw) -> list[str]:
+    """Normalize account/key group tags (lowercase, trimmed, deduplicated, max 20 tags)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = re.split(r"[,，;；\s]+", raw)
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(x) for x in raw]
+    else:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        tag = str(item or "").strip().lower()[:32]
+        if not tag or tag in seen:
+            continue
+        seen.add(tag)
+        out.append(tag)
+        if len(out) >= 20:
+            break
+    return out
+
+
 def clean_auth_cookies(cookies: dict | None,
                        cookies_exp: dict | None = None) -> tuple[dict, dict]:
     """清理瞬时认证握手 cookie 与无效过期时间戳，保留有效业务及免密续签凭据。"""
@@ -207,12 +230,19 @@ class Store:
         )
         self.api_keys: list[dict] = _read(self._api_keys_file, [])
         self._last_apikey_disk_write = 0.0
+        self._webhook_file = getattr(
+            cfg, "webhook_file",
+            os.path.join(os.path.dirname(cfg.accounts_file), "webhook.json"),
+        )
+        raw_wh = _read(self._webhook_file, {})
+        self.webhook: dict = raw_wh if isinstance(raw_wh, dict) else {}
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
     def add_account(self, cookies: dict, label: str = "",
                     cookies_exp: dict | None = None,
-                    proxy: dict | None = None) -> dict:
+                    proxy: dict | None = None,
+                    groups: list[str] | str | None = None) -> dict:
         with _LOCK:
             aid = uuid.uuid4().hex[:12]
             ck, exp = clean_auth_cookies(cookies, cookies_exp)
@@ -220,6 +250,7 @@ class Store:
             acc = {"id": aid, "label": label or aid, "cookies": ck,
                    "cookies_exp": exp, "expires_at": account_expiry(exp, now),
                    "expiry_anchor": None,
+                   "groups": normalize_groups(groups),
                    "enabled": True, "created_at": now,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
@@ -234,7 +265,18 @@ class Store:
         item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
+        item["groups"] = list(account.get("groups") or [])
         return item
+
+    def account_ids_for_groups(self, groups: list[str] | set[str]) -> set[str]:
+        target = set(normalize_groups(list(groups)))
+        if not target:
+            return set()
+        with _LOCK:
+            return {
+                a["id"] for a in self.accounts
+                if target.intersection(normalize_groups(a.get("groups")))
+            }
 
     def list_accounts(self) -> list[dict]:
         with _LOCK:
@@ -772,6 +814,8 @@ class Store:
                         kw["cookies"], _ = clean_auth_cookies(kw["cookies"], None)
                     if "cookies_exp" in kw and kw["cookies_exp"] is not None:
                         _, kw["cookies_exp"] = clean_auth_cookies(None, kw["cookies_exp"])
+                    if "groups" in kw and kw["groups"] is not None:
+                        kw["groups"] = normalize_groups(kw["groups"])
                     for k, v in kw.items():
                         if v is not None or k == "ok":
                             a[k] = v
@@ -932,6 +976,7 @@ class Store:
 
     def add_api_key(self, name: str, key: str,
                     allowed_accounts: list[str] | None = None,
+                    allowed_groups: list[str] | str | None = None,
                     allowed_models: list[str] | None = None,
                     enabled: bool = True, note: str = "",
                     rpm_limit: int = 0, daily_limit: int = 0,
@@ -944,6 +989,7 @@ class Store:
                 "key": str(key).strip(),
                 "enabled": bool(enabled),
                 "allowed_accounts": list(dict.fromkeys(str(x).strip() for x in (allowed_accounts or []) if str(x).strip())),
+                "allowed_groups": normalize_groups(allowed_groups),
                 "allowed_models": list(dict.fromkeys(str(x).strip() for x in (allowed_models or []) if str(x).strip())),
                 "rpm_limit": max(0, int(rpm_limit or 0)),
                 "daily_limit": max(0, int(daily_limit or 0)),
@@ -975,6 +1021,8 @@ class Store:
                     k["allowed_accounts"] = list(dict.fromkeys(
                         str(x).strip() for x in kw["allowed_accounts"] if str(x).strip()
                     ))
+                if "allowed_groups" in kw and kw["allowed_groups"] is not None:
+                    k["allowed_groups"] = normalize_groups(kw["allowed_groups"])
                 if "allowed_models" in kw and kw["allowed_models"] is not None:
                     k["allowed_models"] = list(dict.fromkeys(
                         str(x).strip() for x in kw["allowed_models"] if str(x).strip()
@@ -1039,3 +1087,14 @@ class Store:
                         self._last_apikey_disk_write = now_mono
                     return True, limit
             return True, 0
+
+    # ---------- Webhook 通知配置 ----------
+    def get_webhook(self) -> dict:
+        with _LOCK:
+            return dict(self.webhook)
+
+    def save_webhook(self, cfg_dict: dict) -> dict:
+        with _LOCK:
+            self.webhook = dict(cfg_dict or {})
+            _write(self._webhook_file, self.webhook)
+            return dict(self.webhook)

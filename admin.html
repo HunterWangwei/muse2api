@@ -851,6 +851,9 @@
             <option value="cooling">冷却中</option>
             <option value="disabled">已禁用</option>
           </select>
+          <select id="poolGroupFilter" onchange="renderPool()" style="padding:6px 8px;font-size:12px">
+            <option value="">全部分组</option>
+          </select>
           <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
           <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
@@ -1263,6 +1266,7 @@
           <button class="ghost mini icon-btn" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </button>
+          <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
           <button class="danger mini icon-btn sel-del-btn" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             <span id="selMediaCount">0</span>
@@ -1303,6 +1307,17 @@
         <div style="flex:1"><label for="chatPrompt">对话内容</label>
           <input type="text" id="chatPrompt" value="请用三句话介绍一下 muse2api 的核心功能。"></div>
       </div>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',0)">功能介绍</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',1)">Python 快排</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',2)">英文翻译</button>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0;font-size:12px;color:var(--muted)" for="chatRefs">看图附件（可选，最多 5 张）</label>
+        <input type="file" id="chatRefs" accept="image/*" multiple onchange="onPlayRefChange('chatRefs','chatRefsInfo')" style="font-size:12px;max-width:240px">
+        <span id="chatRefsInfo" class="mono" style="font-size:11px;color:var(--muted)"></span>
+        <button type="button" class="ghost mini" onclick="clearPlayRefs('chatRefs','chatRefsInfo')">清除</button>
+      </div>
       <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
         <button class="primary-lg" id="chatBtn" onclick="runChat()">开始对话</button>
         <button class="ghost" id="chatStopBtn" onclick="stopChat()" style="display:none">停止</button>
@@ -1320,6 +1335,11 @@
           <select id="imgModel"><option value="muse-image">muse-image</option><option value="muse-image-2.0">muse-image-2.0</option></select></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="imgSize"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option><option>3:2</option><option>2:3</option></select></div>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('image',0)">赛博柴犬</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('image',1)">极简海报</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('image',2)">国风山水</button>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="imgRefs">参考图（可选，最多 10 张，支持图生图/编辑）</label>
@@ -1344,6 +1364,11 @@
         <div style="max-width:140px"><label>比例</label>
           <select id="vidSize"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></div>
       </div>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('video',0)">草地小猫</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('video',1)">海边日落</button>
+        <button type="button" class="ghost mini" onclick="applyPlayPreset('video',2)">赛博街景</button>
+      </div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="margin:0;font-size:12px;color:var(--muted)" for="vidRefs">参考图（可选，最多 10 张，支持图生视频）</label>
         <input type="file" id="vidRefs" accept="image/*" multiple onchange="onPlayRefChange('vidRefs','vidRefsInfo')" style="font-size:12px;max-width:240px">
@@ -1352,6 +1377,15 @@
       </div>
       <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
       <div class="result" id="vidRes"></div>
+    </div>
+
+    <div class="card" id="playHistoryCard">
+      <div class="card-bar">
+        <div class="card-bar-left"><h3 style="margin:0">最近测试记录</h3></div>
+        <div class="card-bar-right"><button type="button" class="ghost mini" onclick="clearPlayHistory()">清空历史</button></div>
+      </div>
+      <div class="hint">仅保存在当前浏览器本地（最多 15 条），点击可一键回填提示词与参数。</div>
+      <div id="playHistoryList" style="display:flex;flex-direction:column;gap:6px"><span style="color:var(--muted);font-size:12px">暂无测试记录</span></div>
     </div>
   </section>
 
@@ -1619,6 +1653,56 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </table></div>
       </div>
 
+      <div class="card" id="webhookPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              Webhook 消息通知
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+            <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="whEnabled"> 启用通知</label>
+          </div>
+        </div>
+        <div class="hint">当异步生图/生视频完成、失败或账号认证异常时，主动推送到飞书群机器人、Telegram 或自定义 HTTP JSON 接口（默认拦截内网地址防 SSRF）。</div>
+        <div style="display:grid;grid-template-columns:160px 1fr;gap:10px;margin-top:8px">
+          <div>
+            <label for="whFormat">通知格式</label>
+            <select id="whFormat" onchange="onWebhookFormatChange()">
+              <option value="generic">通用 JSON</option>
+              <option value="feishu">飞书机器人</option>
+              <option value="telegram">Telegram Bot</option>
+            </select>
+          </div>
+          <div>
+            <label for="whUrl">Webhook URL</label>
+            <input type="url" id="whUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autocomplete="off">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
+          <div id="whChatIdWrap" style="display:none">
+            <label for="whChatId">Telegram Chat ID</label>
+            <input type="text" id="whChatId" placeholder="例如：-1001234567890" autocomplete="off">
+          </div>
+          <div>
+            <label for="whSecret">签名密钥（可选，通用 JSON 使用 HMAC-SHA256）</label>
+            <input type="password" id="whSecret" placeholder="留空保留原有密钥" autocomplete="new-password">
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:center;font-size:13px">
+          <span style="color:var(--muted)">订阅事件：</span>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_completed" checked> 任务完成</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
+          <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
+          <button type="button" class="ghost mini" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+        </div>
+      </div>
+
       <div class="card" id="auditLogPanel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left">
@@ -1735,6 +1819,9 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
     <div id="akModelsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px"></div>
     <label>绑定可用账号（不勾选 = 全部账号）</label>
     <div id="akAccountsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px;max-height:140px;overflow-y:auto"></div>
+    <label>绑定账号分组（按分组动态路由，不勾选 = 不按分组限制）</label>
+    <div id="akGroupsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 6px"></div>
+    <input id="akGroupsCustom" type="text" placeholder="或手动输入分组名（逗号分隔，如 vip, us-node）" autocomplete="off" style="margin-bottom:10px">
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
       <div><label for="akRpm">RPM 限流（0=不限）</label><input id="akRpm" type="number" min="0" max="100000" value="0"></div>
       <div><label for="akDaily">每日限额（0=不限）</label><input id="akDaily" type="number" min="0" max="10000000" value="0"></div>
@@ -1826,6 +1913,23 @@ const I18N_EN = {
   "清除": "Clear",
   "参考图（可选，最多 10 张，支持图生图/编辑）": "Reference images (optional, up to 10, image-to-image/edit)",
   "参考图（可选，最多 10 张，支持图生视频）": "Reference images (optional, up to 10, image-to-video)",
+  "全部分组": "All groups",
+  "设置分组": "Edit groups",
+  "打包下载 ZIP": "Download ZIP",
+  "Webhook 消息通知": "Webhook Notifications",
+  "启用通知": "Enable notifications",
+  "通知格式": "Format",
+  "通用 JSON": "Generic JSON",
+  "飞书机器人": "Feishu Bot",
+  "保存通知设置": "Save webhook",
+  "发送测试通知": "Send test",
+  "任务完成": "Task completed",
+  "任务失败": "Task failed",
+  "账号异常": "Account error",
+  "看图附件（可选，最多 5 张）": "Vision images (optional, up to 5)",
+  "最近测试记录": "Recent Playground History",
+  "清空历史": "Clear history",
+  "暂无测试记录": "No test history yet",
 
 "播放视频": "Play video",
   "关闭预览": "Close preview",
@@ -2729,7 +2833,8 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
+    if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
 });
@@ -2884,11 +2989,17 @@ function renderApiKeys(){
     const modelsTxt = (k.allowed_models && k.allowed_models.length)
       ? k.allowed_models.map(m => `<span class="badge info" style="margin:1px">${esc(m)}</span>`).join(' ')
       : '<span class="badge mute">全部模型</span>';
-    const accsTxt = (k.allowed_accounts && k.allowed_accounts.length)
+    const accBadges = (k.allowed_accounts && k.allowed_accounts.length)
       ? k.allowed_accounts.map(aid => {
           const hit = accList.find(a => a.id === aid);
           return `<span class="badge ok" style="margin:1px">${esc(hit ? hit.label : aid)}</span>`;
-        }).join(' ')
+        })
+      : [];
+    const grpBadges = (k.allowed_groups && k.allowed_groups.length)
+      ? k.allowed_groups.map(g => `<span class="badge info" style="margin:1px">#${esc(g)}</span>`)
+      : [];
+    const accsTxt = (accBadges.length || grpBadges.length)
+      ? [...grpBadges, ...accBadges].join(' ')
       : '<span class="badge mute">全部账号</span>';
     const limits = [];
     if (k.rpm_limit > 0) limits.push(`${k.rpm_limit} RPM`);
@@ -3007,16 +3118,37 @@ function openApiKeyDialog(kid){
     ? boxes.join('')
     : '<span style="color:var(--muted);font-size:12px">暂无账号，请先在账号池导入。</span>';
 
+  const selGroups = new Set((item && item.allowed_groups) || []);
+  const gBox = $('akGroupsBox');
+  if (gBox) {
+    const knownGroups = Array.from(new Set([
+      ...accList.flatMap(a => Array.isArray(a.groups) ? a.groups : []),
+      ...Array.from(selGroups),
+    ])).sort();
+    gBox.innerHTML = knownGroups.length
+      ? knownGroups.map(g =>
+          `<label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer">` +
+          `<input type="checkbox" name="akGroup" value="${esc(g)}" ${selGroups.has(g) ? 'checked' : ''}>` +
+          `<span>#${esc(g)}</span></label>`
+        ).join('')
+      : '<span style="color:var(--muted);font-size:12px">暂无账号分组（可在账号池菜单设置分组或下方手动填写）。</span>';
+  }
+  if ($('akGroupsCustom')) $('akGroupsCustom').value = '';
+
   if (!dlg.open) dlg.showModal();
 }
 
 $('apiKeyForm')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const kid = $('akId').value.trim();
+  const checkedGroups = Array.from(document.querySelectorAll('#akGroupsBox input[name="akGroup"]:checked')).map(x => x.value);
+  const customGroups = ($('akGroupsCustom')?.value || '').split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const allowedGroups = Array.from(new Set([...checkedGroups, ...customGroups]));
   const payload = {
     name: $('akName').value.trim(),
     allowed_models: Array.from(document.querySelectorAll('#akModelsBox input[name="akModel"]:checked')).map(x => x.value),
     allowed_accounts: Array.from(document.querySelectorAll('#akAccountsBox input[name="akAcc"]:checked')).map(x => x.value),
+    allowed_groups: allowedGroups,
     rpm_limit: Number($('akRpm')?.value || 0) || 0,
     daily_limit: Number($('akDaily')?.value || 0) || 0,
     expires_at: ($('akExpires')?.value || '').trim() || null,
@@ -3239,6 +3371,14 @@ async function loadPool(){
       bar.style.display = 'none';
     }
 
+    const grpSel = $('poolGroupFilter');
+    if (grpSel) {
+      const prevGrp = grpSel.value;
+      const allGrps = Array.from(new Set(accounts.flatMap(a => Array.isArray(a.groups) ? a.groups : []))).sort();
+      grpSel.innerHTML = '<option value="">全部分组</option>' +
+        allGrps.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+      if (prevGrp && allGrps.includes(prevGrp)) grpSel.value = prevGrp;
+    }
     const disabledReadyCount = accounts.filter(a => !a.enabled && (a.cookie_count || 0) > 0).length;
     const enAllBtn = $('btnEnableAllAccs');
     if (enAllBtn) {
@@ -3287,6 +3427,7 @@ function bindPoolActions(){
       else if (act === 'quota') queryQuota(id, btn);
       else if (act === 'proxy') openProxy(id);
       else if (act === 'rename') renameAcc(id, label);
+      else if (act === 'groups') editGroups(id, acc ? (acc.groups || []) : []);
       else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
@@ -3516,13 +3657,15 @@ function renderPool(){
   }
   const q = ($('poolSearch')?.value || '').trim().toLowerCase();
   const st = ($('poolFilter')?.value || '').trim();
+  const grp = ($('poolGroupFilter')?.value || '').trim().toLowerCase();
   const filtered = accounts.filter(a => {
     if (st === 'healthy' && !(a.enabled && a.ok === true)) return false;
     if (st === 'error' && !(a.enabled && a.ok === false)) return false;
     if (st === 'cooling' && !(a.enabled && a.video_cooldown_left > 0)) return false;
     if (st === 'disabled' && a.enabled) return false;
+    if (grp && !(Array.isArray(a.groups) && a.groups.includes(grp))) return false;
     if (q) {
-      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''}`.toLowerCase();
+      const hay = `${a.label || ''} ${a.id || ''} ${a.proxy?.server || ''} ${a.note || ''} ${(a.groups || []).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -3542,8 +3685,11 @@ function renderPool(){
                 ? ` <span class="badge warn" title="视频自动冷却至 ${fmtTime(a.video_cooldown_until)}（期间自动跳过该号发视频，图片/对话不受影响）\n原因：${esc(a.video_cooldown_reason || '')}">⏳ 冷却 ${fmtCooldownLeft(a.video_cooldown_left)}</span>`
                 : '';
     const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
+    const grpBadges = (Array.isArray(a.groups) && a.groups.length)
+      ? '<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">' + a.groups.map(g => `<span class="badge info" style="font-size:10px;padding:1px 5px">${esc(g)}</span>`).join('') + '</div>'
+      : '';
     return `<tr>
-      <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
+      <td><b>${esc(a.label)}</b>${grpBadges}<div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
       <td class="mono">${esc(a.id)}</td>
       <td>${badge}${cool}${miss}</td>
       <td>${expiryBadge(a)}</td>
@@ -3561,6 +3707,7 @@ function renderPool(){
           <div class="more-menu" role="menu">
             <button type="button" role="menuitem" data-pool-act="proxy" data-aid="${safeId}">代理</button>
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
+            <button type="button" role="menuitem" data-pool-act="groups" data-aid="${safeId}">设置分组</button>
             <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}
@@ -3666,6 +3813,17 @@ async function renameAcc(id, old){
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({label: label.trim()})});
     toast('标签已更新', 'ok'); loadPool();
   }catch(e){ toast('改名失败：' + e.message, 'bad'); }
+}
+
+async function editGroups(id, oldGroups){
+  const cur = Array.isArray(oldGroups) ? oldGroups.join(', ') : '';
+  const raw = prompt('输入账号分组标签（逗号分隔，如 vip, us-node；留空清空）：', cur);
+  if (raw === null) return;
+  const groups = raw.split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  try{
+    await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({groups})});
+    toast('分组已更新', 'ok'); loadPool();
+  }catch(e){ toast('更新分组失败：' + e.message, 'bad'); }
 }
 
 async function editNote(id, oldNote){
@@ -4086,9 +4244,13 @@ function updateMediaSelectionUI(){
   const allSelected = list.length > 0 && list.every(m => _selectedMedia.has(m.name));
   const btnSelAll = $('btnSelectAllMedia');
   const btnDel = $('btnDelSelectedMedia');
+  const btnZip = $('btnDownloadZipMedia');
   const countEl = $('selMediaCount');
+  const zipCountEl = $('zipMediaCount');
 
   if (countEl) countEl.textContent = count;
+  if (zipCountEl) zipCountEl.textContent = count;
+  if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;
@@ -4253,6 +4415,42 @@ async function delSingleMedia(name){
   }
 }
 
+async function downloadSelectedMediaZip(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择要打包下载的媒体文件', 'warn');
+  const btn = $('btnDownloadZipMedia');
+  if (btn) btn.disabled = true;
+  try{
+    const headers = {'Content-Type': 'application/json'};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/media/download-zip', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({names}),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j?.detail) msg = j.detail; } catch(_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('content-disposition') || '';
+    const m = disp.match(/filename="?([^";]+)"?/i);
+    const fname = m ? m[1] : `muse2api-media-${Date.now()}.zip`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast(`已打包下载 ${names.length} 个文件`, 'ok');
+  }catch(e){
+    toast('打包下载失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function delSelectedMedia(){
   const count = _selectedMedia.size;
   if (!count) return toast('请先选择要删除的媒体文件', 'warn');
@@ -4351,6 +4549,10 @@ async function runChat(){
   let ttft = null;
   let full = '';
   try{
+    const refImgs = await _readFilesAsDataUrls('chatRefs', 5);
+    const msgContent = refImgs.length
+      ? [{type: 'text', text: prompt}, ...refImgs.map(u => ({type: 'image_url', image_url: {url: u}}))]
+      : prompt;
     const headers = {'Content-Type': 'application/json'};
     const tok = _playKey();
     if (tok) headers['Authorization'] = 'Bearer ' + tok;
@@ -4358,8 +4560,9 @@ async function runChat(){
       method: 'POST',
       headers,
       signal: ctrl.signal,
-      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: prompt}]}),
+      body: JSON.stringify({model: 'muse-spark', stream: true, messages: [{role: 'user', content: msgContent}]}),
     });
+    _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
       const txt = await res.text();
       throw new Error(`HTTP ${res.status}: ${txt.slice(0, 200)}`);
@@ -4451,8 +4654,11 @@ async function runImage(){
   const t0 = Date.now();
   try{
     const refImgs = await _readFilesAsDataUrls('imgRefs', 10);
-    const imgPayload = {model: $('imgModel')?.value || 'muse-image', prompt, size: $('imgSize').value, timeout:600};
+    const imgModel = $('imgModel')?.value || 'muse-image';
+    const imgSize = $('imgSize').value;
+    const imgPayload = {model: imgModel, prompt, size: imgSize, timeout:600};
     if (refImgs.length) imgPayload.images = refImgs;
+    _savePlayHistory({kind: 'image', model: imgModel, size: imgSize, prompt, ts: Date.now()});
     let r = await _playApi('/v1/images/tasks', {method:'POST',
       body: JSON.stringify(imgPayload)});
     const taskId = r.id;
@@ -4492,8 +4698,12 @@ async function runVideo(){
   const t0 = Date.now();
   try{
     const refImgs = await _readFilesAsDataUrls('vidRefs', 10);
-    const vidPayload = {model: $('vidModel')?.value || 'muse-video', prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
+    const vidModel = $('vidModel')?.value || 'muse-video';
+    const vidDur = parseInt($('vidDur').value) || 5;
+    const vidSize = $('vidSize').value;
+    const vidPayload = {model: vidModel, prompt, duration: vidDur, size: vidSize};
     if (refImgs.length) vidPayload.images = refImgs;
+    _savePlayHistory({kind: 'video', model: vidModel, duration: vidDur, size: vidSize, prompt, ts: Date.now()});
     const t = await _playApi('/v1/videos', {method:'POST', body: JSON.stringify(vidPayload)});
     const deadline = Date.now() + 20 * 60 * 1000;
     let failures = 0;
@@ -4531,6 +4741,100 @@ async function runVideo(){
   }finally{
     btn.disabled = false; btn.textContent = '开始生成视频';
   }
+}
+
+const _PLAY_HIST_KEY = 'muse2api_play_history';
+const _PLAY_PRESETS = {
+  chat: [
+    '请用三句话介绍一下 muse2api 的核心功能。',
+    '用 Python 写一个简洁的快速排序函数并附带类型注解和测试用例。',
+    'Translate the following into natural English: 这个服务支持多账号轮转、独立代理和自动会话续签。',
+  ],
+  image: [
+    {prompt: '一只戴宇航头盔的柴犬，赛博朋克风格，霓虹灯背景', size: '1:1'},
+    {prompt: '极简北欧风咖啡品牌海报，留白构图，顶部清晰文字「MUSE COFFEE」', size: '3:4'},
+    {prompt: '水墨国风山水画卷，云雾缭绕的青峰与孤舟，细腻宣纸质感', size: '16:9'},
+  ],
+  video: [
+    {prompt: '一只橙色小猫在草地上慢慢走动，阳光明媚，微风吹动青草', size: '16:9', duration: 5},
+    {prompt: '金色日落海边，海浪轻拍沙滩，镜头缓慢向前推进，电影感', size: '16:9', duration: 8},
+    {prompt: '雨夜赛博朋克街道，霓虹灯倒映在湿漉漉的地面上，慢镜头穿行', size: '9:16', duration: 6},
+  ],
+};
+
+function applyPlayPreset(kind, idx){
+  const list = _PLAY_PRESETS[kind];
+  if (!list || !list[idx]) return;
+  const item = list[idx];
+  if (kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = item;
+  } else if (kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = item.prompt;
+    if ($('imgSize')) $('imgSize').value = item.size;
+  } else if (kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = item.prompt;
+    if ($('vidSize')) $('vidSize').value = item.size;
+    if ($('vidDur')) $('vidDur').value = String(item.duration);
+  }
+}
+
+function _loadPlayHistory(){
+  try {
+    const arr = JSON.parse(localStorage.getItem(_PLAY_HIST_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch(_) { return []; }
+}
+
+function _savePlayHistory(entry){
+  try {
+    const arr = _loadPlayHistory();
+    arr.unshift(entry);
+    localStorage.setItem(_PLAY_HIST_KEY, JSON.stringify(arr.slice(0, 15)));
+    renderPlayHistory();
+  } catch(_) {}
+}
+
+function clearPlayHistory(){
+  try { localStorage.removeItem(_PLAY_HIST_KEY); } catch(_) {}
+  renderPlayHistory();
+}
+
+function restorePlayHistory(idx){
+  const item = _loadPlayHistory()[idx];
+  if (!item) return;
+  if (item.kind === 'chat') {
+    if ($('chatPrompt')) $('chatPrompt').value = item.prompt || '';
+  } else if (item.kind === 'image') {
+    if ($('imgPrompt')) $('imgPrompt').value = item.prompt || '';
+    if ($('imgModel') && item.model) $('imgModel').value = item.model;
+    if ($('imgSize') && item.size) $('imgSize').value = item.size;
+  } else if (item.kind === 'video') {
+    if ($('vidPrompt')) $('vidPrompt').value = item.prompt || '';
+    if ($('vidModel') && item.model) $('vidModel').value = item.model;
+    if ($('vidSize') && item.size) $('vidSize').value = item.size;
+    if ($('vidDur') && item.duration) $('vidDur').value = String(item.duration);
+  }
+  toast('已回填测试参数', 'ok');
+}
+
+function renderPlayHistory(){
+  const box = $('playHistoryList');
+  if (!box) return;
+  const arr = _loadPlayHistory();
+  if (!arr.length) {
+    box.innerHTML = '<span style="color:var(--muted);font-size:12px">暂无测试记录</span>';
+    return;
+  }
+  box.innerHTML = arr.map((item, i) => {
+    const badgeCls = item.kind === 'video' ? 'info' : item.kind === 'image' ? 'purple' : 'ok';
+    const meta = [item.model, item.size, item.duration ? `${item.duration}s` : ''].filter(Boolean).join(' · ');
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px">` +
+      `<span class="badge ${badgeCls}">${esc(item.kind)}</span>` +
+      `<span class="mono" style="color:var(--muted);white-space:nowrap">${esc(meta)}</span>` +
+      `<span class="ellip" style="flex:1;min-width:0" title="${esc(item.prompt || '')}">${esc(item.prompt || '')}</span>` +
+      `<button type="button" class="ghost mini" onclick="restorePlayHistory(${i})">回填</button>` +
+      `</div>`;
+  }).join('');
 }
 
 /* ================= 官方仓库实时更新检测、弹窗通知与一键升级 ================= */
@@ -4683,6 +4987,63 @@ function taskDuration(task) {
   return `${LANG === 'en' ? 'Queue' : '排队'} ${queue.toFixed(1)}s<br>${LANG === 'en' ? 'Generate' : '生成'} ${generation.toFixed(1)}s<br>${LANG === 'en' ? 'Total' : '总计'} ${total.toFixed(1)}s`;
 }
 
+
+function onWebhookFormatChange(){
+  const fmt = $('whFormat')?.value || 'generic';
+  if ($('whChatIdWrap')) $('whChatIdWrap').style.display = fmt === 'telegram' ? '' : 'none';
+}
+
+async function loadWebhook(){
+  if (!$('webhookPanel')) return;
+  try{
+    const d = await api('/admin/webhook');
+    if ($('whEnabled')) $('whEnabled').checked = !!d.enabled;
+    if ($('whFormat')) $('whFormat').value = d.format || 'generic';
+    if ($('whUrl')) $('whUrl').value = d.url || '';
+    if ($('whChatId')) $('whChatId').value = d.telegram_chat_id || '';
+    if ($('whSecret')) $('whSecret').value = '';
+    if ($('whSecretStatus')) $('whSecretStatus').textContent = d.has_secret ? '已配置签名密钥' : '';
+    const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
+    document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
+    onWebhookFormatChange();
+  }catch(_){}
+}
+
+async function saveWebhook(){
+  const btn = $('btnSaveWebhook');
+  if (btn) btn.disabled = true;
+  const payload = {
+    enabled: !!$('whEnabled')?.checked,
+    format: $('whFormat')?.value || 'generic',
+    url: ($('whUrl')?.value || '').trim(),
+    telegram_chat_id: ($('whChatId')?.value || '').trim(),
+    events: Array.from(document.querySelectorAll('input[name="whEvent"]:checked')).map(cb => cb.value),
+  };
+  const secretVal = ($('whSecret')?.value || '').trim();
+  if (secretVal) payload.secret = secretVal;
+  try{
+    await api('/admin/webhook', {method: 'PUT', body: JSON.stringify(payload)});
+    toast('Webhook 通知设置已保存', 'ok');
+    loadWebhook();
+  }catch(e){
+    toast('保存失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function testWebhook(){
+  const btn = $('btnTestWebhook');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/webhook/test', {method: 'POST'});
+    toast(`✓ 测试通知发送成功 (HTTP ${r.status_code || 200})`, 'ok');
+  }catch(e){
+    toast('测试通知失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
+  }
+}
 
 let _lastAuditEvents = [];
 let _lastServerLogs = [];
@@ -4850,7 +5211,7 @@ async function loadStatus(){
   }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {

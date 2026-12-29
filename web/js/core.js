@@ -196,7 +196,8 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
     $('tab-' + b.dataset.t).classList.add('active');
     if (b.dataset.t === 'tasks') loadTasks();
     if (b.dataset.t === 'media') loadMedia();
-    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
+    if (b.dataset.t === 'settings') { loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); }
+    if (b.dataset.t === 'play' && typeof renderPlayHistory === 'function') renderPlayHistory();
     if (b.dataset.t === 'cookie') $('cmdText').textContent = buildCmd($('inBase').value);
   };
 });
@@ -351,11 +352,17 @@ function renderApiKeys(){
     const modelsTxt = (k.allowed_models && k.allowed_models.length)
       ? k.allowed_models.map(m => `<span class="badge info" style="margin:1px">${esc(m)}</span>`).join(' ')
       : '<span class="badge mute">全部模型</span>';
-    const accsTxt = (k.allowed_accounts && k.allowed_accounts.length)
+    const accBadges = (k.allowed_accounts && k.allowed_accounts.length)
       ? k.allowed_accounts.map(aid => {
           const hit = accList.find(a => a.id === aid);
           return `<span class="badge ok" style="margin:1px">${esc(hit ? hit.label : aid)}</span>`;
-        }).join(' ')
+        })
+      : [];
+    const grpBadges = (k.allowed_groups && k.allowed_groups.length)
+      ? k.allowed_groups.map(g => `<span class="badge info" style="margin:1px">#${esc(g)}</span>`)
+      : [];
+    const accsTxt = (accBadges.length || grpBadges.length)
+      ? [...grpBadges, ...accBadges].join(' ')
       : '<span class="badge mute">全部账号</span>';
     const limits = [];
     if (k.rpm_limit > 0) limits.push(`${k.rpm_limit} RPM`);
@@ -474,16 +481,37 @@ function openApiKeyDialog(kid){
     ? boxes.join('')
     : '<span style="color:var(--muted);font-size:12px">暂无账号，请先在账号池导入。</span>';
 
+  const selGroups = new Set((item && item.allowed_groups) || []);
+  const gBox = $('akGroupsBox');
+  if (gBox) {
+    const knownGroups = Array.from(new Set([
+      ...accList.flatMap(a => Array.isArray(a.groups) ? a.groups : []),
+      ...Array.from(selGroups),
+    ])).sort();
+    gBox.innerHTML = knownGroups.length
+      ? knownGroups.map(g =>
+          `<label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer">` +
+          `<input type="checkbox" name="akGroup" value="${esc(g)}" ${selGroups.has(g) ? 'checked' : ''}>` +
+          `<span>#${esc(g)}</span></label>`
+        ).join('')
+      : '<span style="color:var(--muted);font-size:12px">暂无账号分组（可在账号池菜单设置分组或下方手动填写）。</span>';
+  }
+  if ($('akGroupsCustom')) $('akGroupsCustom').value = '';
+
   if (!dlg.open) dlg.showModal();
 }
 
 $('apiKeyForm')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const kid = $('akId').value.trim();
+  const checkedGroups = Array.from(document.querySelectorAll('#akGroupsBox input[name="akGroup"]:checked')).map(x => x.value);
+  const customGroups = ($('akGroupsCustom')?.value || '').split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const allowedGroups = Array.from(new Set([...checkedGroups, ...customGroups]));
   const payload = {
     name: $('akName').value.trim(),
     allowed_models: Array.from(document.querySelectorAll('#akModelsBox input[name="akModel"]:checked')).map(x => x.value),
     allowed_accounts: Array.from(document.querySelectorAll('#akAccountsBox input[name="akAcc"]:checked')).map(x => x.value),
+    allowed_groups: allowedGroups,
     rpm_limit: Number($('akRpm')?.value || 0) || 0,
     daily_limit: Number($('akDaily')?.value || 0) || 0,
     expires_at: ($('akExpires')?.value || '').trim() || null,

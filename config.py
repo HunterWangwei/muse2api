@@ -159,6 +159,8 @@ class Config:
         default_factory=lambda: _env_int("MUSE2API_MAX_TASKS", 2000, min_val=0))
     auth_fail_limit: int = field(
         default_factory=lambda: _env_int("MUSE2API_AUTH_FAIL_LIMIT", 30, min_val=0))
+    webhook_allow_private: bool = field(
+        default_factory=lambda: _env("MUSE2API_WEBHOOK_ALLOW_PRIVATE", "0").strip() == "1")
 
     @property
     def data_dir(self) -> str:
@@ -188,6 +190,10 @@ class Config:
     @property
     def api_keys_file(self) -> str:
         return os.path.join(self.data_dir, "api_keys.json")
+
+    @property
+    def webhook_file(self) -> str:
+        return os.path.join(self.data_dir, "webhook.json")
 
     def ensure_dirs(self):
         for d in (self.base_dir, self.data_dir, self.media_dir, self.download_dir,

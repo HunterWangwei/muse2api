@@ -36,10 +36,12 @@ async def _asgi_request(method: str, path: str, headers: dict[str, str] | None =
                         body: bytes = b"") -> tuple[int, dict[str, str], bytes]:
     hdrs = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()]
     sent = False
+    done_ev = asyncio.Event()
 
     async def receive():
         nonlocal sent
         if sent:
+            await done_ev.wait()
             return {"type": "http.disconnect"}
         sent = True
         return {"type": "http.request", "body": body, "more_body": False}
@@ -56,6 +58,8 @@ async def _asgi_request(method: str, path: str, headers: dict[str, str] | None =
                 resp_headers[k.decode("latin-1").lower()] = v.decode("latin-1")
         elif msg["type"] == "http.response.body":
             chunks.append(msg.get("body", b""))
+            if not msg.get("more_body", False):
+                done_ev.set()
 
     raw_path, _, qs = path.partition("?")
     scope = {
@@ -557,7 +561,7 @@ class HealthCheckRegressionTests(unittest.TestCase):
 
     def test_safe_media_path_allows_double_dot_and_blocks_traversal(self):
         with tempfile.TemporaryDirectory() as td:
-            fake_cfg = type("Cfg", (), {"media_dir": td})()
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
             with patch.object(app, "CFG", fake_cfg):
                 ok_path = app._safe_media_path("clip..final.mp4")
                 self.assertTrue(ok_path.endswith("clip..final.mp4"))
@@ -803,7 +807,7 @@ class HealthCheckRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             Path(td, "evil.svg").write_text("<svg><script>alert(1)</script></svg>", encoding="utf-8")
-            fake_cfg = type("Cfg", (), {"media_dir": td})()
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
             with patch.object(app, "CFG", fake_cfg):
                 st_m, hdr_m, _ = asyncio.run(_asgi_request("GET", "/v1/media/evil.svg"))
             self.assertEqual(st_m, 200)
@@ -929,6 +933,99 @@ class HealthCheckRegressionTests(unittest.TestCase):
             "auditCategoryFilter",
             "btnEnableAllAccs",
             "editNote",
+        ):
+            self.assertIn(needle, admin_html)
+
+    def test_webhook_config_ssrf_guard_and_test_delivery(self):
+        import socket
+        import types
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+                "api_keys_file": os.path.join(td, "api_keys.json"),
+                "webhook_file": os.path.join(td, "webhook.json"),
+            })()
+            st = Store(cfg)
+            with patch.object(app, "store", st), patch.object(app.CFG, "webhook_allow_private", False):
+                # Loopback URL blocked
+                with patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]):
+                    st_bad, _, _ = asyncio.run(_asgi_request(
+                        "PUT", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                        body=json.dumps({"enabled": True, "url": "https://evil.test/hook"}).encode(),
+                    ))
+                self.assertEqual(st_bad, 400)
+
+                # Public URL saves cleanly and secret is redacted
+                pub_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+                with patch.object(socket, "getaddrinfo", return_value=pub_info):
+                    st_ok, _, body_ok = asyncio.run(_asgi_request(
+                        "PUT", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                        body=json.dumps({
+                            "enabled": True,
+                            "format": "feishu",
+                            "url": "https://open.feishu.cn/hook/abc",
+                            "secret": "wh-secret-do-not-echo",
+                            "events": ["task_completed", "account_error"],
+                        }).encode(),
+                    ))
+                    self.assertEqual(st_ok, 200)
+                    self.assertNotIn("wh-secret-do-not-echo", body_ok.decode("utf-8"))
+                    st_get, _, body_get = asyncio.run(_asgi_request(
+                        "GET", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key"},
+                    ))
+                    self.assertEqual(st_get, 200)
+                    self.assertNotIn("wh-secret-do-not-echo", body_get.decode("utf-8"))
+                    self.assertTrue(json.loads(body_get)["has_secret"])
+
+                    with patch("requests.post", return_value=types.SimpleNamespace(status_code=200)) as mock_post:
+                        st_t, _, body_t = asyncio.run(_asgi_request(
+                            "POST", "/admin/webhook/test",
+                            headers={"Authorization": "Bearer hc-test-key"},
+                        ))
+                        self.assertEqual(st_t, 200)
+                        self.assertEqual(json.loads(body_t), {"ok": True, "status_code": 200})
+                        sent_payload = json.loads(mock_post.call_args.kwargs["data"].decode("utf-8"))
+                        self.assertEqual(sent_payload["msg_type"], "text")
+
+    def test_media_download_zip_endpoint_and_traversal_guard(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "a.png").write_bytes(b"PNGDATA1")
+            Path(td, "b.mp4").write_bytes(b"MP4DATA2")
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
+            with patch.object(app, "CFG", fake_cfg):
+                st_bad, _, _ = asyncio.run(_asgi_request(
+                    "POST", "/admin/media/download-zip",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"names": ["../secret.txt"]}).encode(),
+                ))
+                self.assertEqual(st_bad, 400)
+
+                st_ok, hdrs, body = asyncio.run(_asgi_request(
+                    "POST", "/admin/media/download-zip",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"names": ["a.png", "b.mp4"]}).encode(),
+                ))
+                self.assertEqual(st_ok, 200)
+                self.assertIn("application/zip", hdrs.get("content-type", ""))
+                with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+                    self.assertEqual(sorted(zf.namelist()), ["a.png", "b.mp4"])
+                    self.assertEqual(zf.read("a.png"), b"PNGDATA1")
+                    self.assertEqual(zf.read("b.mp4"), b"MP4DATA2")
+
+    def test_round13_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in (
+            "webhookPanel",
+            "btnDownloadZipMedia",
+            "poolGroupFilter",
+            "akGroupsBox",
+            "chatRefs",
+            "playHistoryList",
         ):
             self.assertIn(needle, admin_html)
 

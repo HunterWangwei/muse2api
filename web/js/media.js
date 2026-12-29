@@ -93,9 +93,13 @@ function updateMediaSelectionUI(){
   const allSelected = list.length > 0 && list.every(m => _selectedMedia.has(m.name));
   const btnSelAll = $('btnSelectAllMedia');
   const btnDel = $('btnDelSelectedMedia');
+  const btnZip = $('btnDownloadZipMedia');
   const countEl = $('selMediaCount');
+  const zipCountEl = $('zipMediaCount');
 
   if (countEl) countEl.textContent = count;
+  if (zipCountEl) zipCountEl.textContent = count;
+  if (btnZip) btnZip.style.display = count > 0 ? 'inline-flex' : 'none';
   if (btnDel) {
     btnDel.style.display = count > 0 ? 'inline-flex' : 'none';
     const delTip = LANG === 'en' ? `Delete selected (${count})` : `删除选中 (${count})`;
@@ -257,6 +261,42 @@ async function delSingleMedia(name){
     }
   }catch(e){
     toast('删除失败：' + e.message, 'bad');
+  }
+}
+
+async function downloadSelectedMediaZip(){
+  const names = Array.from(_selectedMedia);
+  if (!names.length) return toast('请先选择要打包下载的媒体文件', 'warn');
+  const btn = $('btnDownloadZipMedia');
+  if (btn) btn.disabled = true;
+  try{
+    const headers = {'Content-Type': 'application/json'};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/media/download-zip', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({names}),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j?.detail) msg = j.detail; } catch(_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('content-disposition') || '';
+    const m = disp.match(/filename="?([^";]+)"?/i);
+    const fname = m ? m[1] : `muse2api-media-${Date.now()}.zip`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast(`已打包下载 ${names.length} 个文件`, 'ok');
+  }catch(e){
+    toast('打包下载失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
   }
 }
 

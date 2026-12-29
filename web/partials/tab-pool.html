@@ -94,6 +94,9 @@
             <option value="cooling">冷却中</option>
             <option value="disabled">已禁用</option>
           </select>
+          <select id="poolGroupFilter" onchange="renderPool()" style="padding:6px 8px;font-size:12px">
+            <option value="">全部分组</option>
+          </select>
           <button class="ghost" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
           <button class="ghost" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
           <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>

@@ -149,6 +149,63 @@ function taskDuration(task) {
 }
 
 
+function onWebhookFormatChange(){
+  const fmt = $('whFormat')?.value || 'generic';
+  if ($('whChatIdWrap')) $('whChatIdWrap').style.display = fmt === 'telegram' ? '' : 'none';
+}
+
+async function loadWebhook(){
+  if (!$('webhookPanel')) return;
+  try{
+    const d = await api('/admin/webhook');
+    if ($('whEnabled')) $('whEnabled').checked = !!d.enabled;
+    if ($('whFormat')) $('whFormat').value = d.format || 'generic';
+    if ($('whUrl')) $('whUrl').value = d.url || '';
+    if ($('whChatId')) $('whChatId').value = d.telegram_chat_id || '';
+    if ($('whSecret')) $('whSecret').value = '';
+    if ($('whSecretStatus')) $('whSecretStatus').textContent = d.has_secret ? '已配置签名密钥' : '';
+    const evSet = new Set(d.events || ['task_completed', 'task_failed', 'account_error']);
+    document.querySelectorAll('input[name="whEvent"]').forEach(cb => { cb.checked = evSet.has(cb.value); });
+    onWebhookFormatChange();
+  }catch(_){}
+}
+
+async function saveWebhook(){
+  const btn = $('btnSaveWebhook');
+  if (btn) btn.disabled = true;
+  const payload = {
+    enabled: !!$('whEnabled')?.checked,
+    format: $('whFormat')?.value || 'generic',
+    url: ($('whUrl')?.value || '').trim(),
+    telegram_chat_id: ($('whChatId')?.value || '').trim(),
+    events: Array.from(document.querySelectorAll('input[name="whEvent"]:checked')).map(cb => cb.value),
+  };
+  const secretVal = ($('whSecret')?.value || '').trim();
+  if (secretVal) payload.secret = secretVal;
+  try{
+    await api('/admin/webhook', {method: 'PUT', body: JSON.stringify(payload)});
+    toast('Webhook 通知设置已保存', 'ok');
+    loadWebhook();
+  }catch(e){
+    toast('保存失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function testWebhook(){
+  const btn = $('btnTestWebhook');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/webhook/test', {method: 'POST'});
+    toast(`✓ 测试通知发送成功 (HTTP ${r.status_code || 200})`, 'ok');
+  }catch(e){
+    toast('测试通知失败：' + e.message, 'bad');
+  }finally{
+    if (btn) btn.disabled = false;
+  }
+}
+
 let _lastAuditEvents = [];
 let _lastServerLogs = [];
 
@@ -315,7 +372,7 @@ async function loadStatus(){
   }
 }
 
-function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
+function refreshAll(){ loadStatus(); loadPool(); loadApikey(); if (typeof loadApiKeys === 'function') loadApiKeys(); if (typeof loadWebhook === 'function') loadWebhook(); if (typeof loadAuditLog === 'function') loadAuditLog(); if (typeof loadServerLogs === 'function') loadServerLogs(); loadRepoStatus(false); }
 
 refreshAll();
 setInterval(() => {
