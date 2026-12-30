@@ -54,7 +54,7 @@ function getFilteredTasks(){
       const accountLabel = accounts.find(a => a.id === item.account)?.label || '';
       const akName = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
         ? (_apiKeys.find(k => k.id === item.api_key_id)?.name || '') : '';
-      const hay = `${item.id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
+      const hay = `${item.id || ''} ${item.batch_id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -117,6 +117,8 @@ function renderTasks(){
       ? _apiKeys.find(k => k.id === item.api_key_id) : null;
     const akBadge = item.api_key_id
       ? ` <span class="badge mute" title="API Key">${esc(akObj ? akObj.name : item.api_key_id)}</span>` : '';
+    const batchBadge = item.batch_id
+      ? ` <button type="button" class="badge info mono" style="margin-left:4px;cursor:pointer;border:0;padding:1px 6px" data-filter-batch="${esc(encodeURIComponent(String(item.batch_id)))}" title="点击按批次筛选">${esc(item.batch_id)}</button>` : '';
     let out = '—';
     const resBytes = item.result ? (item.result.bytes ?? item.result.size) : null;
     if (item.result && item.result.url){
@@ -131,7 +133,7 @@ function renderTasks(){
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
     return `<tr>
-      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
+      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${batchBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
       <td>${kindBadge}</td>
       <td><span class="ellip" title="${esc(item.prompt)}">${esc(item.prompt)}</span></td>
       <td><span class="badge ${cls}">${esc(item.status)}</span></td>
@@ -163,6 +165,7 @@ function openTaskDetail(tid){
   body.innerHTML = `
     <div style="display:grid;grid-template-columns:110px 1fr;gap:8px 12px;font-size:13px;align-items:start">
       <div style="color:var(--muted)">任务 ID</div><div class="mono">${esc(item.id)}</div>
+      ${item.batch_id ? `<div style="color:var(--muted)">批次 ID</div><div class="mono">${esc(item.batch_id)}</div>` : ''}
       <div style="color:var(--muted)">类型 / 状态</div><div>${esc(item.kind || '—')} · ${esc(item.status || '—')}</div>
       <div style="color:var(--muted)">账号 / 重试</div><div class="mono">${esc(accountText)} · #${esc(item.attempt || 1)}</div>
       <div style="color:var(--muted)">来源密钥</div><div class="mono">${esc(akText)}</div>
@@ -220,6 +223,13 @@ async function exportTasksCsv(){
 }
 
 $('taskBody')?.addEventListener('click', (e) => {
+  const batchBtn = e.target.closest('button[data-filter-batch]');
+  if (batchBtn) {
+    let bid = batchBtn.dataset.filterBatch || '';
+    try { bid = decodeURIComponent(bid); } catch(_) {}
+    if ($('taskSearch')) { $('taskSearch').value = bid; onTaskFilterChange(); }
+    return;
+  }
   const detailBtn = e.target.closest('button[data-detail-task]');
   if (detailBtn) {
     let tid = detailBtn.dataset.detailTask;

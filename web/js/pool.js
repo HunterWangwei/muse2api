@@ -1017,7 +1017,36 @@ async function loadPoolAdvisor(){
     if (btn) btn.disabled = false;
   }
 }
+async function runPoolAdvisorAutofix(){
+  const btn = $('btnAdvisorAutofix');
+  if (!btn || btn.disabled) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  btn.disabled = true;
+  try{
+    const preview = await api('/admin/pool/advisor/auto-fix', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const total = Number(preview.total_affected || 0);
+    if (!total){
+      toast('✓ 当前无需自动修复的项目', 'ok');
+      return;
+    }
+    const dis = preview.actions?.disable_expired?.count || 0;
+    const cir = preview.actions?.clear_circuits?.count || 0;
+    const msg = `检测到可自动修复项（共 ${total} 个账号）：禁用已过期 ${dis} 个，解除熔断 ${cir} 个。确定执行？`;
+    if (!confirm(msg)) return;
+    const res = await api('/admin/pool/advisor/auto-fix', {method:'POST', body: JSON.stringify({dry_run: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已自动修复 ${res.total_affected || 0} 个账号，当前评分 ${res.advisor?.score ?? '—'}/100`, 'ok');
+    loadPool();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('自动修复失败：' + e.message, 'bad');
+  }finally{
+    btn.disabled = false;
+  }
+}
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-advisor-refresh]')) loadPoolAdvisor();
+  else if (e.target.closest('[data-advisor-autofix]')) runPoolAdvisorAutofix();
 });
 

@@ -32,6 +32,9 @@
     --step-visual-bg:rgba(8,12,21,.65);
     --hover-bg:rgba(255,255,255,.06);
     --zebra-bg:rgba(255,255,255,.014);
+    --surface-subtle:rgba(255,255,255,.03);
+    --surface-subtle-strong:rgba(255,255,255,.05);
+    --surface-subtle-border:rgba(255,255,255,.08);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -60,6 +63,9 @@
     --step-visual-bg:rgba(238,242,248,.88);
     --hover-bg:rgba(15,23,42,.05);
     --zebra-bg:rgba(15,23,42,.022);
+    --surface-subtle:rgba(15,23,42,.035);
+    --surface-subtle-strong:rgba(15,23,42,.06);
+    --surface-subtle-border:rgba(15,23,42,.10);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
@@ -235,7 +241,7 @@
   .subtabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .subtab{
     display:inline-flex;align-items:center;gap:7px;
-    background:rgba(255,255,255,.03);border:1px solid var(--line);color:var(--muted);box-shadow:none;
+    background:var(--surface-subtle);border:1px solid var(--line);color:var(--muted);box-shadow:none;
     padding:8px 14px;font-size:13px;font-weight:500;border-radius:9px;transition:.15s
   }
   .subtab svg{width:15px;height:15px;opacity:.8;flex:0 0 15px}
@@ -337,7 +343,7 @@
   .stat-ic{
     flex:0 0 42px;width:42px;height:42px;border-radius:11px;
     display:grid;place-items:center;
-    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:var(--text)
+    background:var(--surface-subtle-strong);border:1px solid var(--surface-subtle-border);color:var(--text)
   }
   .stat-ic svg{width:20px;height:20px}
   .stat-body{min-width:0}
@@ -395,7 +401,7 @@
     background:rgba(79,140,255,.12);border:1px solid rgba(79,140,255,.36);color:var(--secondary-fg);box-shadow:none
   }
   button.secondary:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.62);color:var(--secondary-hover-fg)}
-  button.ghost{background:rgba(255,255,255,.02);border:1px solid var(--line);color:var(--text);box-shadow:none}
+  button.ghost{background:var(--surface-subtle);border:1px solid var(--line);color:var(--text);box-shadow:none}
   button.ghost:hover{background:var(--hover-bg);border-color:var(--line2)}
   button.danger{background:rgba(248,113,113,.04);border:1px solid rgba(248,113,113,.38);color:var(--bad);box-shadow:none}
   button.danger:hover{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.65)}
@@ -544,7 +550,7 @@
   dialog.media-dialog::backdrop{background:rgba(4,7,14,.8);backdrop-filter:blur(5px)}
   .media-dialog header{display:flex;align-items:center;gap:16px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
   .media-dialog h2{margin:0;flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
-  .media-dialog button.btn{background:rgba(255,255,255,.04);border:1px solid var(--line2);color:var(--text);padding:6px 12px;font-size:12.5px;box-shadow:none}
+  .media-dialog button.btn{background:var(--surface-subtle-strong);border:1px solid var(--line2);color:var(--text);padding:6px 12px;font-size:12.5px;box-shadow:none}
   .media-dialog button.btn:hover{background:var(--hover-bg);border-color:#42567d}
   .media-dialog video{display:block;width:100%;max-height:75dvh;background:#000;border-radius:8px}
   .media-dialog img{display:block;max-width:100%;max-height:75dvh;margin:0 auto;object-fit:contain;border-radius:8px;background:#000}
@@ -554,7 +560,7 @@
   .tile .meta .ac{display:flex;gap:6px;margin-top:9px;align-items:center}
   .tile-ic-btn{
     display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;
-    border-radius:7px;background:rgba(255,255,255,.03);border:1px solid var(--line);color:var(--muted);
+    border-radius:7px;background:var(--surface-subtle);border:1px solid var(--line);color:var(--muted);
     box-shadow:none;cursor:pointer;transition:.15s
   }
   .tile-ic-btn svg{width:14px;height:14px}
@@ -901,6 +907,7 @@
           <h3 style="margin:0">智能巡检建议 <span class="badge ok mono" id="poolAdvisorScore">—</span></h3>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="ghost mini admin-only" id="btnAdvisorAutofix" data-advisor-autofix>一键巡检修复</button>
           <button type="button" class="ghost mini" id="btnAdvisorRefresh" data-advisor-refresh>刷新巡检</button>
         </div>
       </div>
@@ -1303,7 +1310,7 @@
       <div class="filter-bar">
         <div class="search-box">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="taskSearch" placeholder="搜索任务 ID、提示词…" oninput="onTaskFilterChange()">
+          <input type="text" id="taskSearch" placeholder="搜索任务 ID、批次 ID、提示词…" oninput="onTaskFilterChange()">
         </div>
         <select id="taskStatusFilter" class="filter-sel" onchange="onTaskFilterChange()" aria-label="按状态筛选">
           <option value="">状态：全部</option>
@@ -1787,14 +1794,16 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">GET /v1/templates</td><td>提示词模板库</td><td>读取内置与自定义模板（支持 <code>?kind=chat|image|video</code>）</td></tr>
           <tr><td class="mono">POST /v1/prompts/enhance</td><td>提示词 AI 润色</td><td>使用 <code>muse-spark</code> 扩展简短生图/生视频提示词（支持可选 LRU 缓存）</td></tr>
           <tr><td class="mono">POST /v1/videos/{task_id}/frame</td><td>视频抽帧续拍</td><td>从已完成视频抽取 <code>first</code> / <code>last</code> / <code>at</code> 帧图片用于衔接续拍</td></tr>
-          <tr><td class="mono">POST /v1/images/tasks<br>POST /v1/videos</td><td>异步任务幂等提交</td><td>支持请求头 <code>Idempotency-Key</code>（1–128 位可见 ASCII），命中未失败任务时返回 <code>X-Idempotency-Replayed: true</code> 且不重复扣费</td></tr>
-          <tr><td class="mono">POST /v1/batch/tasks<br>GET /v1/batch/tasks/{batch_id}<br>POST /v1/batch/tasks/{batch_id}/cancel</td><td>统一批量任务与追踪</td><td>单次提交 1–10 条图文/视频混合任务，提交前原子校验并发/队列/积分；支持按 <code>batch_id</code> 查询聚合进度或一键取消</td></tr>
+          <tr><td class="mono">POST /v1/images/tasks<br>POST /v1/videos</td><td>异步任务幂等提交</td><td>支持请求头 <code>Idempotency-Key</code>（1–128 位可见 ASCII），持久化防重启重复；请求体不一致返回 <code>409</code>，命中有效任务返回 <code>X-Idempotency-Replayed: true</code> 且不重复扣费</td></tr>
+          <tr><td class="mono">POST /v1/batch/tasks<br>GET /v1/batch/tasks<br>GET /v1/batch/tasks/{batch_id}<br>POST /v1/batch/tasks/{batch_id}/cancel</td><td>统一批量任务与追踪</td><td>单次提交 1–10 条图文/视频混合任务，支持 <code>Idempotency-Key</code> 与原子预检；支持按调用方列出批次、查询聚合进度或一键取消</td></tr>
           <tr><td class="mono">GET /v1/usage/history?days=7</td><td>调用方用量历史</td><td>返回当前主密钥或子密钥隔离的按日统计（生图/生视频/对话/API 调用）、最近 20 条任务与当前配额摘要</td></tr>
+          <tr><td class="mono">GET /portal</td><td>子密钥自助门户 v3</td><td>支持中英文切换、7 日 SVG 用量趋势、最近任务、实时费用/容量预检、批次进度追踪、HTTP 剪贴板回退与画布一键桥接</td></tr>
           <tr><td class="mono">POST /v1/images/tasks/{task_id}/cancel</td><td>取消异步生图</td><td>按子密钥归属隔离取消排队/处理中的图片任务</td></tr>
           <tr><td class="mono">DELETE /v1/images/tasks/{task_id}<br>DELETE /v1/videos/{task_id}</td><td>删除已结束任务</td><td>按子密钥归属隔离删除历史任务（运行中任务返回 409）</td></tr>
-          <tr><td class="mono">GET /mcp &amp; POST /mcp</td><td>MCP v2.4（12 工具）</td><td>供 Claude Desktop / Cursor / 智能体调用对话、生图、生视频、抽帧、润色、模板、批量进度（<code>muse_batch_status</code>）与取消任务</td></tr>
-          <tr><td class="mono">GET /admin/pool/advisor</td><td>智能巡检建议</td><td>综合评估账号过期/熔断/异常、视频额度饱和、代理集中度、子密钥临限与媒体占用，输出 0–100 评分与优化建议</td></tr>
-          <tr><td class="mono">POST /admin/webhook/deliveries/{id}/replay</td><td>Webhook 投递重放</td><td>基于脱敏快照重新推送历史投递事件（重放前再次执行完整 SSRF 校验）</td></tr>
+          <tr><td class="mono">GET /mcp &amp; POST /mcp</td><td>MCP v2.5（13 工具）</td><td>供 Claude Desktop / Cursor / 智能体调用对话、生图、生视频、抽帧、润色、模板、批量进度/列表（<code>muse_batch_status</code> / <code>muse_list_batches</code>）与取消任务</td></tr>
+          <tr><td class="mono">GET /admin/pool/advisor<br>POST /admin/pool/advisor/auto-fix</td><td>智能巡检一键修复</td><td>输出 0–100 评分与 9 类诊断建议，支持 <code>dry_run</code> 预览后一键禁用过期/解除熔断/重置异常/解除冷却</td></tr>
+          <tr><td class="mono">GET /admin/batches</td><td>全站批量任务总览</td><td>按批次汇总全站任务进度、状态分布与来源密钥名称</td></tr>
+          <tr><td class="mono">POST /admin/webhook/deliveries/{id}/replay</td><td>Webhook 投递重放</td><td>单任务回调支持 HMAC-SHA256 签名、瞬时故障重试与投递记录；历史投递可脱敏重放（重放前再次执行完整 SSRF 校验）</td></tr>
           <tr><td class="mono">GET /admin/templates/export<br>POST /admin/templates/import</td><td>模板包导入导出</td><td>导出/导入 <code>muse2api-templates-v1</code> JSON 模板包（支持 merge 更新与 replace 替换自定义模板）</td></tr>
           <tr><td class="mono">GET /admin/summary<br>GET /readyz?detail=1</td><td>外部监控与看板</td><td>只读综合运维快照（账号、任务、子密钥、联邦节点、24h 用量、缓存命中率与体检分）</td></tr>
         </tbody>
@@ -3328,6 +3337,16 @@ const I18N_EN = {
   "清空历史": "Clear History",
   "最近测试记录": "Recent Playground History",
   "正在获取…": "Loading…",
+  /* v1.20.0 Round 5 UI & docs translations */
+  "一键巡检修复": "Auto-Fix Issues",
+  "✓ 当前无需自动修复的项目": "✓ No auto-fixable issues found",
+  "点击按批次筛选": "Click to filter by batch",
+  "批次 ID": "Batch ID",
+  "搜索任务 ID、批次 ID、提示词…": "Search task ID, batch ID, prompt…",
+  "MCP v2.5（13 工具）": "MCP v2.5 (13 Tools)",
+  "智能巡检一键修复": "Pool Advisor Auto-Fix",
+  "全站批量任务总览": "Admin Batch Overview",
+  "子密钥自助门户 v3": "Sub-key Self-Service Portal v3",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3501,6 +3520,9 @@ const I18N_EN_PATTERNS = ([
   ["打标失败：(.*)", "Tagging failed: $1"],
   ["保存失败：(.*)", "Save failed: $1"],
   ["CDP (\\S+) 超时", "CDP $1 timed out"],
+  ["检测到可自动修复项（共 (\\d+) 个账号）：禁用已过期 (\\d+) 个，解除熔断 (\\d+) 个。确定执行？", "Found $1 auto-fixable account(s): disable $2 expired, clear $3 circuit breaker(s). Proceed?"],
+  ["✓ 已自动修复 (\\d+) 个账号，当前评分 ([^/]+)/100", "✓ Auto-fixed $1 account(s), current score $2/100"],
+  ["自动修复失败：(.*)", "Auto-fix failed: $1"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;
@@ -5760,8 +5782,37 @@ async function loadPoolAdvisor(){
     if (btn) btn.disabled = false;
   }
 }
+async function runPoolAdvisorAutofix(){
+  const btn = $('btnAdvisorAutofix');
+  if (!btn || btn.disabled) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  btn.disabled = true;
+  try{
+    const preview = await api('/admin/pool/advisor/auto-fix', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const total = Number(preview.total_affected || 0);
+    if (!total){
+      toast('✓ 当前无需自动修复的项目', 'ok');
+      return;
+    }
+    const dis = preview.actions?.disable_expired?.count || 0;
+    const cir = preview.actions?.clear_circuits?.count || 0;
+    const msg = `检测到可自动修复项（共 ${total} 个账号）：禁用已过期 ${dis} 个，解除熔断 ${cir} 个。确定执行？`;
+    if (!confirm(msg)) return;
+    const res = await api('/admin/pool/advisor/auto-fix', {method:'POST', body: JSON.stringify({dry_run: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 已自动修复 ${res.total_affected || 0} 个账号，当前评分 ${res.advisor?.score ?? '—'}/100`, 'ok');
+    loadPool();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('自动修复失败：' + e.message, 'bad');
+  }finally{
+    btn.disabled = false;
+  }
+}
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-advisor-refresh]')) loadPoolAdvisor();
+  else if (e.target.closest('[data-advisor-autofix]')) runPoolAdvisorAutofix();
 });
 
 /* ================= 任务记录 ================= */
@@ -5820,7 +5871,7 @@ function getFilteredTasks(){
       const accountLabel = accounts.find(a => a.id === item.account)?.label || '';
       const akName = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
         ? (_apiKeys.find(k => k.id === item.api_key_id)?.name || '') : '';
-      const hay = `${item.id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
+      const hay = `${item.id || ''} ${item.batch_id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -5883,6 +5934,8 @@ function renderTasks(){
       ? _apiKeys.find(k => k.id === item.api_key_id) : null;
     const akBadge = item.api_key_id
       ? ` <span class="badge mute" title="API Key">${esc(akObj ? akObj.name : item.api_key_id)}</span>` : '';
+    const batchBadge = item.batch_id
+      ? ` <button type="button" class="badge info mono" style="margin-left:4px;cursor:pointer;border:0;padding:1px 6px" data-filter-batch="${esc(encodeURIComponent(String(item.batch_id)))}" title="点击按批次筛选">${esc(item.batch_id)}</button>` : '';
     let out = '—';
     const resBytes = item.result ? (item.result.bytes ?? item.result.size) : null;
     if (item.result && item.result.url){
@@ -5897,7 +5950,7 @@ function renderTasks(){
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
     return `<tr>
-      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
+      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${batchBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
       <td>${kindBadge}</td>
       <td><span class="ellip" title="${esc(item.prompt)}">${esc(item.prompt)}</span></td>
       <td><span class="badge ${cls}">${esc(item.status)}</span></td>
@@ -5929,6 +5982,7 @@ function openTaskDetail(tid){
   body.innerHTML = `
     <div style="display:grid;grid-template-columns:110px 1fr;gap:8px 12px;font-size:13px;align-items:start">
       <div style="color:var(--muted)">任务 ID</div><div class="mono">${esc(item.id)}</div>
+      ${item.batch_id ? `<div style="color:var(--muted)">批次 ID</div><div class="mono">${esc(item.batch_id)}</div>` : ''}
       <div style="color:var(--muted)">类型 / 状态</div><div>${esc(item.kind || '—')} · ${esc(item.status || '—')}</div>
       <div style="color:var(--muted)">账号 / 重试</div><div class="mono">${esc(accountText)} · #${esc(item.attempt || 1)}</div>
       <div style="color:var(--muted)">来源密钥</div><div class="mono">${esc(akText)}</div>
@@ -5986,6 +6040,13 @@ async function exportTasksCsv(){
 }
 
 $('taskBody')?.addEventListener('click', (e) => {
+  const batchBtn = e.target.closest('button[data-filter-batch]');
+  if (batchBtn) {
+    let bid = batchBtn.dataset.filterBatch || '';
+    try { bid = decodeURIComponent(bid); } catch(_) {}
+    if ($('taskSearch')) { $('taskSearch').value = bid; onTaskFilterChange(); }
+    return;
+  }
   const detailBtn = e.target.closest('button[data-detail-task]');
   if (detailBtn) {
     let tid = detailBtn.dataset.detailTask;

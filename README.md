@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.19.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.20.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -70,9 +70,14 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.19.0
+## 当前版本：v1.20.0
 
-> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.19.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.18.2`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.20.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.18.2`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+
+### v1.20.0 六轮全站深度体检、持久化幂等、批量 v2/MCP v2.5、自动巡检修复、门户 v3 与 Node 24 CI
+- **镜像标签**：`ghcr.io/hetun925/muse2api:1.20.0`（同步 `v1.20.0`、`latest`）
+- **安全、幂等与 CI 加固（R1–R2）**：视频任务 `Idempotency-Key` 持久化（防重启重复、不同参数 `409 Conflict`、取消/失败后可重提）；`_s3_validate_endpoint` 拦截控制字符/空白/内嵌凭据，`_s3_sigv4_put` 强制 `fail_on_dns=True` 并关闭连接；媒体删除接口显式拦截符号链接；画布静态文件补齐 `nosniff`；`BatchTaskItem` 拒绝布尔型数值；`POST /v1/batch/tasks` 支持 `Idempotency-Key` 与 `409`、新增 `GET /v1/batch/tasks`、`GET /admin/batches` 与 MCP v2.5 工具 `muse_list_batches`（共 13 个工具）；单任务回调支持瞬时故障重试、HMAC-SHA256 签名与投递记录；GitHub Actions 全部升级至 Node 24 原生版本。
+- **运维、门户 v3 与主题/UI（R3–R5）**：新增 `POST /admin/pool/advisor/auto-fix`（默认 `dry_run` 预览）与账号池「一键巡检修复」按钮；Prometheus `/metrics` v2 新增 `cancelled` 任务状态、巡检分、幂等缓存、对话缓存命中率与 Webhook 投递指标，`/admin/summary` 增加 `advisor` 摘要；`/portal` 升级至 v3（中英文切换、7 日 SVG 趋势、最近任务、费用预检、批次追踪、HTTP 剪贴板回退、`recommended_script` 保留与零内联 onclick）；补齐 `--surface-subtle*` 浅色主题变量与任务列表可点击 `batch_id` 徽章筛选。
 
 ### v1.19.0 六轮全站深度体检、安全/协议/引擎加固与批量/巡检/重放/模板包新功能
 - **镜像标签**：`ghcr.io/hetun925/muse2api:1.19.0`（同步 `v1.19.0`、`latest`）
@@ -366,7 +371,7 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hetun925/muse2api:1.19.0`
+默认镜像：`ghcr.io/hetun925/muse2api:1.20.0`
 
 > **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u hetun925`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。关联仓库的 CI 已配置 `GHCR_TOKEN`：推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release。
 >
@@ -415,7 +420,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.19.0}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.20.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-hetun925/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -442,7 +447,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.19.0
+MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.20.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -812,7 +817,7 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.19.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.20.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |

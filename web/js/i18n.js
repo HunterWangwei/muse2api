@@ -903,6 +903,16 @@ const I18N_EN = {
   "清空历史": "Clear History",
   "最近测试记录": "Recent Playground History",
   "正在获取…": "Loading…",
+  /* v1.20.0 Round 5 UI & docs translations */
+  "一键巡检修复": "Auto-Fix Issues",
+  "✓ 当前无需自动修复的项目": "✓ No auto-fixable issues found",
+  "点击按批次筛选": "Click to filter by batch",
+  "批次 ID": "Batch ID",
+  "搜索任务 ID、批次 ID、提示词…": "Search task ID, batch ID, prompt…",
+  "MCP v2.5（13 工具）": "MCP v2.5 (13 Tools)",
+  "智能巡检一键修复": "Pool Advisor Auto-Fix",
+  "全站批量任务总览": "Admin Batch Overview",
+  "子密钥自助门户 v3": "Sub-key Self-Service Portal v3",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -1076,6 +1086,9 @@ const I18N_EN_PATTERNS = ([
   ["打标失败：(.*)", "Tagging failed: $1"],
   ["保存失败：(.*)", "Save failed: $1"],
   ["CDP (\\S+) 超时", "CDP $1 timed out"],
+  ["检测到可自动修复项（共 (\\d+) 个账号）：禁用已过期 (\\d+) 个，解除熔断 (\\d+) 个。确定执行？", "Found $1 auto-fixable account(s): disable $2 expired, clear $3 circuit breaker(s). Proceed?"],
+  ["✓ 已自动修复 (\\d+) 个账号，当前评分 ([^/]+)/100", "✓ Auto-fixed $1 account(s), current score $2/100"],
+  ["自动修复失败：(.*)", "Auto-fix failed: $1"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;

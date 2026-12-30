@@ -189,9 +189,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.19.0")
+            return str(json.load(handle).get("version") or "1.20.0")
     except Exception:
-        return "1.19.0"
+        return "1.20.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3580,20 +3580,67 @@ def get_v1_usage_history(days: int = 7, principal: dict = Depends(api_auth_reado
     }
 
 
+def _send_task_callback_sync(url: str, payload: dict) -> bool:
+    import hmac
+    import requests
+    from urllib.parse import urlsplit
+    target_host = ""
+    try:
+        safe_url = _validate_webhook_url(url)
+        pu = urlsplit(safe_url)
+        try:
+            p_port = pu.port
+        except ValueError:
+            p_port = None
+        target_host = f"{pu.hostname}:{p_port}" if p_port else (pu.hostname or "")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("任务回调地址校验失败: %s", type(exc).__name__)
+        return False
+
+    raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    hdrs = {"Content-Type": "application/json", "User-Agent": "muse2api-callback"}
+    try:
+        wh_cfg = store.get_webhook() if hasattr(store, "get_webhook") else {}
+        secret = str((wh_cfg or {}).get("secret") or "")
+        if secret:
+            sig = hmac.new(secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+            hdrs["X-Muse2api-Signature"] = f"sha256={sig}"
+    except Exception:  # noqa: BLE001
+        pass
+
+    t0 = time.monotonic()
+    last_status = 0
+    last_err = ""
+    for attempt in range(2):
+        try:
+            with requests.post(safe_url, data=raw_bytes, timeout=10, allow_redirects=False, headers=hdrs) as resp:
+                last_status = int(resp.status_code)
+                if 200 <= last_status < 300:
+                    lat = int((time.monotonic() - t0) * 1000)
+                    _record_webhook_delivery("task_callback", "callback", target_host, last_status, True, lat, "", payload_data=payload)
+                    return True
+                last_err = f"HTTP {last_status}"
+                if attempt == 0 and (last_status == 429 or last_status >= 500):
+                    time.sleep(1.0)
+                    continue
+                break
+        except requests.RequestException as exc:
+            last_status = 0
+            last_err = type(exc).__name__
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            break
+    lat = int((time.monotonic() - t0) * 1000)
+    _record_webhook_delivery("task_callback", "callback", target_host, last_status, False, lat, last_err, payload_data=payload)
+    log.warning("任务回调发送失败: %s", last_err or last_status)
+    return False
+
+
 def _fire_task_callback(url: str | None, payload: dict) -> None:
     if not url:
         return
-
-    def _post():
-        import requests
-        try:
-            _validate_webhook_url(url)
-            requests.post(url, json=payload, timeout=10, allow_redirects=False,
-                          headers={"Content-Type": "application/json", "User-Agent": "muse2api-callback"})
-        except Exception as exc:  # noqa: BLE001
-            log.warning("任务回调发送失败: %s", type(exc).__name__)
-
-    threading.Thread(target=_post, daemon=True, name="muse-task-cb").start()
+    threading.Thread(target=_send_task_callback_sync, args=(url, payload), daemon=True, name="muse-task-cb").start()
 
 
 def _enhance_prompt_sync_ex(prompt: str, kind: str = "image",
@@ -3682,12 +3729,19 @@ def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
     import ipaddress
     import socket
     from urllib.parse import urlsplit
-    url = str(raw_url or "").strip().rstrip("/")
+    raw_in = str(raw_url or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_in):
+        raise HTTPException(400, "S3 Endpoint 包含非法控制字符")
+    url = raw_in.strip().rstrip("/")
     if not url:
         return ""
+    if any(ch.isspace() for ch in url):
+        raise HTTPException(400, "S3 Endpoint 包含非法空白字符")
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "S3 Endpoint 仅支持 http:// 或 https://")
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(400, "S3 Endpoint 不允许内嵌账号密码")
     try:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError:
@@ -3733,7 +3787,7 @@ def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) ->
     access_key = str(cfg.get("access_key") or "").strip()
     secret_key = str(cfg.get("secret_key") or "").strip()
     _s3_validate_fields({"bucket": bucket, "region": region, "public_url_base": cfg.get("public_url_base") or ""})
-    endpoint = _s3_validate_endpoint(str(cfg.get("endpoint_url") or ""))
+    endpoint = _s3_validate_endpoint(str(cfg.get("endpoint_url") or ""), fail_on_dns=True)
     if not (bucket and access_key and secret_key):
         raise ValueError("S3 配置不完整（需 bucket / access_key / secret_key）")
     if not endpoint:
@@ -3790,8 +3844,13 @@ def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) ->
             "Authorization": auth_hdr,
         },
     )
-    if resp.status_code not in (200, 201, 204):
-        raise RuntimeError(f"S3 上传失败 HTTP {resp.status_code}")
+    try:
+        if resp.status_code not in (200, 201, 204):
+            raise RuntimeError(f"S3 上传失败 HTTP {resp.status_code}")
+    finally:
+        _close_fn = getattr(resp, "close", None)
+        if callable(_close_fn):
+            _close_fn()
     pub_base = str(cfg.get("public_url_base") or "").strip().rstrip("/")
     return f"{pub_base}/{quote(object_key, safe='/')}" if pub_base else put_url
 
@@ -4648,18 +4707,47 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
     idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
     api_key_id_eff = api_key_id_override if api_key_id_override is not None else (principal.get("id") if isinstance(principal, dict) else None)
     idem_scope = str(api_key_id_eff or "master")
-    if idem_key:
+    vid_key_hash = hashlib.sha256(f"{idem_scope}:{idem_key}".encode()).hexdigest() if idem_key else None
+    raw_req_hash = hashlib.sha256(json.dumps({
+        "model": resolved_model,
+        "prompt": req.prompt,
+        "size": req.size or req.aspect_ratio or req.ratio,
+        "duration": req.duration if req.duration is not None else req.seconds,
+        "video_mode": req.video_mode,
+        "references": _video_references(req),
+    }, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idem_key else None
+
+    def _find_video_idem_match() -> dict | None:
+        if not idem_key:
+            return None
         cached_tid = _idempotency_get(idem_scope, "video", idem_key)
         if cached_tid:
-            existing = store.get_task(cached_tid)
-            if existing and existing.get("kind") == "video" and existing.get("status") not in ("failed", "cancelled"):
-                owner_scope = str(existing.get("api_key_id") or "master")
-                if owner_scope == idem_scope:
-                    return JSONResponse(status_code=200, headers={"X-Idempotency-Replayed": "true"}, content={
-                        "id": existing["id"], "task_id": existing["id"], "request_id": existing["id"],
-                        "object": "video.task", "status": existing.get("status", "queued"),
-                        "progress": existing.get("progress", 10), "created_at": existing["created_at"],
-                    })
+            ex = store.get_task(cached_tid)
+            if ex and ex.get("kind") == "video" and ex.get("status") not in ("failed", "cancelled"):
+                if str(ex.get("api_key_id") or "master") == idem_scope:
+                    return ex
+        tasks_snap = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+        for ex in tasks_snap:
+            if ex.get("video_request_key") == vid_key_hash and ex.get("status") not in ("failed", "cancelled"):
+                if str(ex.get("api_key_id") or "master") == idem_scope:
+                    return ex
+        return None
+
+    def _video_replay_response(existing: dict) -> JSONResponse:
+        if existing.get("video_request_hash") and existing.get("video_request_hash") != raw_req_hash:
+            raise HTTPException(409, "Idempotency-Key reused with different request")
+        _idempotency_set(idem_scope, "video", idem_key, existing["id"])
+        return JSONResponse(status_code=200, headers={"X-Idempotency-Replayed": "true"}, content={
+            "id": existing["id"], "task_id": existing["id"], "request_id": existing["id"],
+            "object": "video.task", "status": existing.get("status", "queued"),
+            "progress": existing.get("progress", 10), "created_at": existing["created_at"],
+        })
+
+    if idem_key:
+        with VIDEO_TASK_LOCK:
+            hit = _find_video_idem_match()
+        if hit is not None:
+            return _video_replay_response(hit)
     allowed_ids = _principal_allowed_accounts(principal)
     default_cb = str((principal or {}).get("default_callback_url") or "").strip() if isinstance(principal, dict) and not principal.get("is_master") else ""
     callback_url = str(req.callback_url or "").strip() or default_cb or None
@@ -4687,6 +4775,10 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
     req_dur = req.duration if req.duration is not None else req.seconds
     timeout = req.timeout or default_video_timeout(req_dur, CFG.video_timeout)
     with VIDEO_TASK_LOCK:
+        if idem_key:
+            hit = _find_video_idem_match()
+            if hit is not None:
+                return _video_replay_response(hit)
         with _API_KEY_CONC_LOCK:
             _check_apikey_queue_concurrency_locked(principal)
             active_videos = sum(
@@ -4708,6 +4800,8 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                               video_mode=req.video_mode,
                               enhance_prompt=bool(req.enhance_prompt),
                               callback_url=callback_url,
+                              video_request_key=vid_key_hash,
+                              video_request_hash=raw_req_hash,
                               queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
             if idem_key:
                 _idempotency_set(idem_scope, "video", idem_key, tid)
@@ -4804,6 +4898,13 @@ class BatchTaskItem(BaseModel):
     duration: int | None = None
     callback_url: str | None = None
 
+    @field_validator("n", "duration", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("boolean not allowed")
+        return v
+
 
 class BatchTaskRequest(BaseModel):
     items: list[BatchTaskItem] = Field(min_length=1, max_length=10)
@@ -4811,6 +4912,101 @@ class BatchTaskRequest(BaseModel):
 
 
 _BATCH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+_BATCH_IDEM_LOCK = threading.Lock()
+_BATCH_IDEMPOTENCY_CACHE: OrderedDict[tuple[str, str], tuple[float, str, str]] = OrderedDict()
+_BATCH_IDEM_MAX_ENTRIES = 500
+_BATCH_IDEM_TTL_SEC = 86400.0
+
+
+def _batch_idem_get(scope: str, key: str) -> tuple[str, str] | None:
+    if not key:
+        return None
+    now_m = time.monotonic()
+    ck = (scope, key)
+    with _BATCH_IDEM_LOCK:
+        entry = _BATCH_IDEMPOTENCY_CACHE.get(ck)
+        if not entry:
+            return None
+        ts, bid, req_hash = entry
+        if now_m - ts > _BATCH_IDEM_TTL_SEC:
+            _BATCH_IDEMPOTENCY_CACHE.pop(ck, None)
+            return None
+        _BATCH_IDEMPOTENCY_CACHE.move_to_end(ck)
+        return bid, req_hash
+
+
+def _batch_idem_set(scope: str, key: str, bid: str, req_hash: str) -> None:
+    if not key or not bid:
+        return
+    now_m = time.monotonic()
+    ck = (scope, key)
+    with _BATCH_IDEM_LOCK:
+        while _BATCH_IDEMPOTENCY_CACHE:
+            oldest_k, (oldest_ts, _, _) = next(iter(_BATCH_IDEMPOTENCY_CACHE.items()))
+            if now_m - oldest_ts > _BATCH_IDEM_TTL_SEC:
+                _BATCH_IDEMPOTENCY_CACHE.pop(oldest_k, None)
+            else:
+                break
+        _BATCH_IDEMPOTENCY_CACHE[ck] = (now_m, bid, req_hash)
+        _BATCH_IDEMPOTENCY_CACHE.move_to_end(ck)
+        while len(_BATCH_IDEMPOTENCY_CACHE) > _BATCH_IDEM_MAX_ENTRIES:
+            _BATCH_IDEMPOTENCY_CACHE.popitem(last=False)
+
+
+def _summarize_batches(tasks: list[dict], limit: int = 20, *, include_owner: bool = False) -> list[dict]:
+    safe_limit = max(1, min(int(limit or 20), 100))
+    groups: dict[str, dict[str, Any]] = {}
+    key_names: dict[str, str] = {"master": "主密钥"}
+    if include_owner and hasattr(store, "list_api_keys"):
+        for k in store.list_api_keys():
+            key_names[str(k.get("id"))] = str(k.get("name") or k.get("id"))
+    for t in tasks:
+        bid = str(t.get("batch_id") or "").strip()
+        if not bid:
+            continue
+        cur_st = str(t.get("status") or "").lower()
+        norm_st = "completed" if cur_st in ("succeeded", "success", "done") else cur_st
+        if norm_st == "pending":
+            norm_st = "queued"
+        elif norm_st == "running":
+            norm_st = "processing"
+        elif norm_st == "error":
+            norm_st = "failed"
+        ts_c = int(t.get("created_at") or 0) if not isinstance(t.get("created_at"), bool) else 0
+        ts_u = int(t.get("updated_at") or ts_c) if not isinstance(t.get("updated_at"), bool) else ts_c
+        g = groups.get(bid)
+        if g is None:
+            g = {
+                "batch_id": bid,
+                "total": 0,
+                "queued": 0,
+                "processing": 0,
+                "completed": 0,
+                "failed": 0,
+                "cancelled": 0,
+                "created_at": ts_c,
+                "updated_at": ts_u,
+            }
+            if include_owner:
+                kid = str(t.get("api_key_id") or "") or "master"
+                g["api_key_id"] = None if kid == "master" else kid
+                g["key_name"] = key_names.get(kid, kid)
+            groups[bid] = g
+        g["total"] += 1
+        if norm_st in ("queued", "processing", "completed", "failed", "cancelled"):
+            g[norm_st] += 1
+        if ts_c and (not g["created_at"] or ts_c < g["created_at"]):
+            g["created_at"] = ts_c
+        if ts_u > g["updated_at"]:
+            g["updated_at"] = ts_u
+    out = []
+    for g in groups.values():
+        done = g["completed"] + g["failed"] + g["cancelled"]
+        g["done"] = done
+        g["progress_pct"] = round((done * 100) / g["total"]) if g["total"] > 0 else 0
+        out.append(g)
+    out.sort(key=lambda x: (-int(x["created_at"] or 0), x["batch_id"]))
+    return out[:safe_limit]
 
 
 def _extract_task_payload(resp: Any) -> dict:
@@ -4822,8 +5018,34 @@ def _extract_task_payload(resp: Any) -> dict:
 
 
 @app.post("/v1/batch/tasks")
-async def create_batch_tasks(req: BatchTaskRequest, principal: dict = Depends(api_auth)):
-    """Submit a mixed batch of 1-10 image/video tasks with atomic upfront validation and credit pre-check."""
+async def create_batch_tasks(req: BatchTaskRequest,
+                             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                             principal: dict = Depends(api_auth)):
+    """Submit a mixed batch of 1-10 image/video tasks with atomic upfront validation, idempotency, and credit pre-check."""
+    idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
+    api_key_id = principal.get("id") if isinstance(principal, dict) else None
+    idem_scope = str(api_key_id or "master")
+    batch_req_hash = hashlib.sha256(json.dumps(
+        req.model_dump(exclude_none=True), sort_keys=True, ensure_ascii=False,
+    ).encode()).hexdigest() if idem_key else ""
+    if idem_key:
+        hit = _batch_idem_get(idem_scope, idem_key)
+        if hit is not None:
+            cached_bid, cached_hash = hit
+            if cached_hash != batch_req_hash:
+                raise HTTPException(409, "Idempotency-Key reused with different batch request")
+            try:
+                ex_tasks = _batch_tasks_for_principal(cached_bid, principal)
+            except HTTPException:
+                ex_tasks = []
+            if ex_tasks and any(str(t.get("status") or "").lower() not in ("failed", "cancelled") for t in ex_tasks):
+                return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
+                    "ok": True,
+                    "batch_id": cached_bid,
+                    "total": len(ex_tasks),
+                    "tasks": ex_tasks,
+                })
+
     raw_bid = str(req.batch_id or "").strip()
     if raw_bid:
         if not _BATCH_ID_RE.match(raw_bid):
@@ -4833,7 +5055,6 @@ async def create_batch_tasks(req: BatchTaskRequest, principal: dict = Depends(ap
         batch_id = f"batch_{secrets.token_hex(5)}"
 
     allowed_ids = _principal_allowed_accounts(principal)
-    api_key_id = principal.get("id") if isinstance(principal, dict) else None
     weights = _credit_weights()
     total_cost = 0
     img_count = 0
@@ -4936,12 +5157,32 @@ async def create_batch_tasks(req: BatchTaskRequest, principal: dict = Depends(ap
         item_data["kind"] = kind
         created.append(item_data)
 
+    if idem_key:
+        _batch_idem_set(idem_scope, idem_key, batch_id, batch_req_hash)
     return JSONResponse(status_code=202, content={
         "ok": True,
         "batch_id": batch_id,
         "total": len(created),
         "tasks": created,
     })
+
+
+@app.get("/v1/batch/tasks")
+def list_batch_tasks(limit: int = 20, principal: dict = Depends(api_auth_readonly)):
+    is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
+    kid = "" if is_master else str(principal.get("id") or "")
+    tasks = [
+        t for t in store.list_tasks(500)
+        if t.get("batch_id") and (is_master or str(t.get("api_key_id") or "") == kid)
+    ]
+    return {"object": "list", "data": _summarize_batches(tasks, limit=limit)}
+
+
+@app.get("/admin/batches")
+def admin_list_batches(limit: int = 30, _=Depends(auth_readonly)):
+    tasks = [t for t in store.list_tasks(500) if t.get("batch_id")]
+    batches = _summarize_batches(tasks, limit=limit, include_owner=True)
+    return {"batches": batches, "total": len(batches)}
 
 
 def _batch_tasks_for_principal(batch_id: str, principal: dict) -> list[dict]:
@@ -6445,6 +6686,92 @@ def get_pool_advisor(_=Depends(auth_readonly)):
     }
 
 
+@app.post("/admin/pool/advisor/auto-fix")
+def pool_advisor_autofix(payload: Any = Body(default=None), _=Depends(auth)):
+    """Preview or apply safe automated remediations identified by the Pool Health Advisor."""
+    body = payload if isinstance(payload, dict) else {}
+    dry_run = bool(body.get("dry_run", True))
+    allowed_actions = ("disable_expired", "clear_circuits", "recover_errors", "clear_cooldowns")
+    raw_actions = body.get("actions")
+    if raw_actions is None:
+        actions = ["disable_expired", "clear_circuits"]
+    elif isinstance(raw_actions, list):
+        actions = []
+        for item in raw_actions:
+            act = str(item or "").strip().lower()
+            if act not in allowed_actions:
+                raise HTTPException(400, f"不支持的自动修复动作: {act}（可选：{', '.join(allowed_actions)}）")
+            if act not in actions:
+                actions.append(act)
+    else:
+        raise HTTPException(400, "actions 必须是数组")
+
+    now = int(time.time())
+    accs = store.list_accounts() if hasattr(store, "list_accounts") else []
+    details: dict[str, dict[str, Any]] = {}
+    total_affected = 0
+
+    for act in actions:
+        targets: list[str] = []
+        for a in accs:
+            if not a.get("enabled", True):
+                continue
+            aid = str(a.get("id") or "")
+            if not aid:
+                continue
+            exp = a.get("expires_at")
+            is_exp = False
+            if exp and not isinstance(exp, bool):
+                try:
+                    is_exp = int(exp) <= now
+                except (TypeError, ValueError):
+                    is_exp = False
+            if act == "disable_expired" and is_exp:
+                targets.append(aid)
+            elif act == "clear_circuits" and (a.get("circuit_open_left") or 0) > 0:
+                targets.append(aid)
+            elif act == "recover_errors" and a.get("ok") is False and (a.get("cookie_count") or 0) > 0 and not is_exp:
+                targets.append(aid)
+            elif act == "clear_cooldowns" and (a.get("video_cooldown_left") or 0) > 0:
+                targets.append(aid)
+
+        applied = 0
+        if not dry_run:
+            for aid in targets:
+                if act == "disable_expired":
+                    if store.update_account(aid, enabled=False):
+                        applied += 1
+                elif act == "clear_circuits":
+                    if hasattr(store, "clear_circuit_breaker") and store.clear_circuit_breaker(aid):
+                        applied += 1
+                    elif store.update_account(aid, circuit_open_until=0, consecutive_failures=0):
+                        applied += 1
+                elif act == "recover_errors":
+                    if store.update_account(aid, ok=None, note="已通过智能巡检重置异常状态"):
+                        applied += 1
+                elif act == "clear_cooldowns":
+                    if hasattr(store, "clear_video_cooldown") and store.clear_video_cooldown(aid):
+                        applied += 1
+                    elif store.update_account(aid, video_cooldown_until=0):
+                        applied += 1
+        cnt = len(targets) if dry_run else applied
+        total_affected += cnt
+        details[act] = {"count": cnt, "account_ids": targets[:50], "applied": not dry_run}
+
+    if not dry_run and total_affected > 0:
+        summary = ",".join(f"{k}={v['count']}" for k, v in details.items() if v["count"] > 0)
+        _record_audit("pool_advisor_autofix", summary)
+
+    advisor = get_pool_advisor(_="admin")
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "total_affected": total_affected,
+        "actions": details,
+        "advisor": advisor,
+    }
+
+
 _WEBHOOK_DELIVERIES_LOCK = threading.Lock()
 _WEBHOOK_DELIVERIES: deque[dict[str, Any]] = deque(maxlen=50)
 
@@ -6798,6 +7125,7 @@ def admin_summary(_=Depends(auth_readonly)):
     total_c = int(c_info.get("hits") or 0) + int(c_info.get("misses") or 0)
     hit_rate = round(float(c_info.get("hits") or 0) / total_c, 4) if total_c > 0 else 0.0
     sc = admin_self_check(_="viewer")
+    adv = get_pool_advisor(_="viewer")
     return {
         "version": _runtime_app_version(),
         "uptime_sec": max(0, now_s - int(_SERVER_STARTED_AT)),
@@ -6813,6 +7141,7 @@ def admin_summary(_=Depends(auth_readonly)):
         "failure_reasons_24h": (an.get("failure_reasons") if isinstance(an, dict) else {}) or {},
         "cache": {**c_info, "hit_rate": hit_rate},
         "self_check": {"ok": bool(sc.get("ok")), "score": int(sc.get("score") or 0)},
+        "advisor": {"score": int(adv.get("score") or 0), "grade": adv.get("grade", "healthy"), "recommendations": len(adv.get("recommendations") or [])},
     }
 
 
@@ -6980,7 +7309,7 @@ def prometheus_metrics(request: Request = None,
         "circuit_open": sum(1 for a in accs if a.get("enabled", True) and (a.get("circuit_open_left") or 0) > 0),
         "disabled": sum(1 for a in accs if not a.get("enabled", True)),
     }
-    task_counts = {"queued": 0, "processing": 0, "completed": 0, "failed": 0}
+    task_counts = {"queued": 0, "processing": 0, "completed": 0, "failed": 0, "cancelled": 0}
     _prom_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
     for t in _prom_tasks:
         st = str(t.get("status") or "").lower()
@@ -6992,6 +7321,8 @@ def prometheus_metrics(request: Request = None,
             task_counts["completed"] += 1
         elif st in ("failed", "error"):
             task_counts["failed"] += 1
+        elif st == "cancelled":
+            task_counts["cancelled"] += 1
     media_files = 0
     media_bytes = 0
     if os.path.isdir(CFG.media_dir):
@@ -7073,6 +7404,24 @@ def prometheus_metrics(request: Request = None,
         "# HELP muse2api_cache_misses_total Total chat/enhance cache misses.",
         "# TYPE muse2api_cache_misses_total counter",
         f'muse2api_cache_misses_total {cache_info["misses"]}',
+        "# HELP muse2api_chat_cache_entries Current cached chat/enhance entries.",
+        "# TYPE muse2api_chat_cache_entries gauge",
+        f'muse2api_chat_cache_entries {cache_info["entries"]}',
+        "# HELP muse2api_chat_cache_hit_ratio Chat/enhance cache hit ratio (0-1).",
+        "# TYPE muse2api_chat_cache_hit_ratio gauge",
+        f'muse2api_chat_cache_hit_ratio {round(cache_info["hits"] / max(1, cache_info["hits"] + cache_info["misses"]), 4) if (cache_info["hits"] + cache_info["misses"]) > 0 else 0.0}',
+        "# HELP muse2api_pool_advisor_score Pool health advisor score (0-100).",
+        "# TYPE muse2api_pool_advisor_score gauge",
+        f'muse2api_pool_advisor_score {int(get_pool_advisor(_="viewer").get("score") or 0)}',
+        "# HELP muse2api_idempotency_cache_entries Active async and batch idempotency cache entries.",
+        "# TYPE muse2api_idempotency_cache_entries gauge",
+        f'muse2api_idempotency_cache_entries {len(_IDEMPOTENCY_CACHE) + len(_BATCH_IDEMPOTENCY_CACHE)}',
+        "# HELP muse2api_webhook_deliveries_total Retained webhook/callback delivery entries.",
+        "# TYPE muse2api_webhook_deliveries_total gauge",
+        f'muse2api_webhook_deliveries_total {len(_WEBHOOK_DELIVERIES)}',
+        "# HELP muse2api_webhook_deliveries_failed Retained failed webhook/callback delivery entries.",
+        "# TYPE muse2api_webhook_deliveries_failed gauge",
+        f'muse2api_webhook_deliveries_failed {sum(1 for d in list(_WEBHOOK_DELIVERIES) if not d.get("ok"))}',
         "",
     ])
     return PlainTextResponse("\n".join(lines), media_type="text/plain; version=0.0.4; charset=utf-8")
@@ -9786,6 +10135,9 @@ def delete_media(payload: Any = Body(default=None), _=Depends(auth)):
         except HTTPException:
             errors.append(f"非法文件名: {str(name)[:120]}")
             continue
+        if os.path.islink(p):
+            errors.append(f"非法符号链接: {name}")
+            continue
         if os.path.isfile(p):
             try:
                 os.remove(p)
@@ -9804,6 +10156,8 @@ def delete_media(payload: Any = Body(default=None), _=Depends(auth)):
 @app.delete("/admin/media/{name}")
 def delete_single_media(name: str, _=Depends(auth)):
     p = _safe_media_path(name)
+    if os.path.islink(p):
+        raise HTTPException(400, "不支持删除符号链接")
     if not os.path.isfile(p):
         if hasattr(store, "get_media_meta") and store.get_media_meta(name):
             _clear_media_thumbnail(name)
@@ -9843,65 +10197,280 @@ def _portal_html() -> str:
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>muse2api · 子密钥自助查询门户</title>
 <style>
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:#0b1020;color:#edf1f9;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:36px 16px}
-.wrap{width:100%;max-width:760px;background:#11192b;border:1px solid #24314c;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
-h1{margin:0 0 6px;font-size:20px}p{margin:0 0 16px;color:#93a0b8;font-size:13px}
-.row{display:flex;gap:8px;flex-wrap:wrap}input{flex:1;min-width:200px;padding:10px 12px;border-radius:8px;border:1px solid #2c3a57;background:#080c15;color:#edf1f9;font-family:ui-monospace,monospace}
-button{padding:10px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-weight:600}button.ghost{background:#1f2a40;color:#dbe7ff}button.accent{background:#059669;color:#fff}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:#0b1020;color:#edf1f9;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:28px 16px}
+.wrap{width:100%;max-width:860px;background:#11192b;border:1px solid #24314c;border-radius:14px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{margin:0 0 6px;font-size:20px}h2{margin:18px 0 8px;font-size:14px;color:#dbe7ff}p{margin:0 0 16px;color:#93a0b8;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select{padding:9px 11px;border-radius:8px;border:1px solid #2c3a57;background:#080c15;color:#edf1f9;font-family:ui-monospace,monospace;font-size:13px}
+input.grow{flex:1;min-width:200px}
+button{padding:9px 15px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-weight:600;font-size:13px}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.ghost{background:#1f2a40;color:#dbe7ff;border:1px solid #2c3a57}
+button.accent{background:#059669;color:#fff}
+button.danger{background:rgba(248,113,113,.14);color:#fca5a5;border:1px solid rgba(248,113,113,.4)}
+button.mini{padding:5px 10px;font-size:12px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0}
-.kpi{background:#0b1222;border:1px solid #24314c;border-radius:10px;padding:12px}.kpi .k{font-size:12px;color:#93a0b8}.kpi .v{font-size:18px;font-weight:600;margin-top:4px;font-family:ui-monospace,monospace}
+.kpi,.panel{background:#0b1222;border:1px solid #24314c;border-radius:10px;padding:12px}
+.panel{margin-top:14px}
+.kpi .k{font-size:12px;color:#93a0b8}.kpi .v{font-size:18px;font-weight:600;margin-top:4px;font-family:ui-monospace,monospace}
 .bar{height:6px;background:#1f2a40;border-radius:99px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:#4f8cff}
 .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#1e293b;border:1px solid #334155;font-size:12px;margin:2px 4px 2px 0;color:#e2e8f0}
-pre{background:#080c15;border:1px solid #24314c;border-radius:8px;padding:12px;font-size:12px;overflow:auto;white-space:pre-wrap;color:#b8cdf8}
-.err{color:#f87171;margin-top:10px;font-size:13px}
+.badge.ok{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.4);color:#6ee7b7}
+.badge.bad{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.4);color:#fca5a5}
+.badge.info{background:rgba(79,140,255,.14);border-color:rgba(79,140,255,.4);color:#93c5fd}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+th,td{padding:6px 8px;border-bottom:1px solid #1f2a40;text-align:left;vertical-align:middle}
+th{color:#93a0b8;font-weight:500}
+td.ellip{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+pre{background:#080c15;border:1px solid #24314c;border-radius:8px;padding:12px;font-size:12px;overflow:auto;white-space:pre-wrap;color:#b8cdf8;margin:6px 0 0}
+.err{color:#f87171;margin-top:10px;font-size:13px}.warn{color:#fbbf24;margin-top:8px;font-size:12px}
+#portalToast{position:fixed;right:20px;bottom:20px;background:#1e293b;color:#edf1f9;border:1px solid #3b82f6;border-radius:8px;padding:8px 14px;font-size:13px;display:none;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.chip{background:#1e293b;border:1px solid #334155;color:#dbe7ff;border-radius:999px;padding:3px 9px;font-size:12px;cursor:pointer;font-family:ui-monospace,monospace}
 </style></head><body><div class="wrap">
-<h1>muse2api 子密钥自助门户</h1><p>输入你的子 API Key 查看实时配额、积分、过期时间、可用模型与积分单价，并一键打开内置无限画布或复制配置。</p>
-<div class="row"><input id="k" type="password" placeholder="粘贴 m2a_... API Key"><button onclick="q()">查询</button></div>
-<div id="err" class="err"></div><div id="out" style="display:none">
-<div class="grid" id="kpis"></div>
-<div style="font-size:13px;color:#93a0b8;margin-bottom:8px">允许模型与积分单价：<div id="models" style="margin-top:4px"></div></div>
-<div style="margin:14px 0;display:flex;gap:8px;flex-wrap:wrap">
-  <button class="accent" onclick="openCanvasWithKey()">🎨 一键以此密钥打开无限画布</button>
-  <button class="ghost" onclick="cp('cfg')">复制无限画布 JSON</button>
-  <button class="ghost" onclick="cp('curlCmd')">复制 curl 测试命令</button>
+<div class="hd">
+  <div>
+    <h1 id="tTitle">muse2api 子密钥自助门户</h1>
+    <p id="tSub">输入你的子 API Key 查看实时配额、7 日用量趋势、费用预检、批量任务进度与模型配置。</p>
+  </div>
+  <button type="button" class="ghost mini" id="portalLang">EN / 中文</button>
 </div>
-<b style="font-size:13px">无限画布渠道配置</b>
-<pre id="cfg"></pre>
-<b style="font-size:13px">curl 快速验证</b>
-<pre id="curlCmd"></pre>
+<div class="row">
+  <input id="k" class="grow" type="password" placeholder="粘贴 m2a_... API Key">
+  <button type="button" id="qBtn">查询</button>
+</div>
+<div id="err" class="err"></div>
+<div id="warn" class="warn"></div>
+<div id="out" style="display:none">
+  <div class="grid" id="kpis"></div>
+  <div style="font-size:13px;color:#93a0b8;margin-bottom:8px"><span id="tModels">允许模型与积分单价：</span><div id="models" style="margin-top:4px"></div></div>
+  <div class="row" style="margin:12px 0">
+    <button type="button" class="accent" id="openCanvasBtn">🎨 一键以此密钥打开无限画布</button>
+    <button type="button" class="ghost" id="copyCfgBtn">复制无限画布 JSON</button>
+    <button type="button" class="ghost" id="copyCurlBtn">复制 curl 测试命令</button>
+  </div>
+
+  <div class="panel">
+    <h2 id="tHist" style="margin-top:0">近 7 日调用趋势</h2>
+    <div id="histChart" style="min-height:92px"></div>
+    <h2 id="tRecent">最近任务</h2>
+    <div style="overflow-x:auto"><table><thead><tr><th id="thId">任务 ID</th><th id="thKind">类型</th><th id="thStatus">状态</th><th id="thPrompt">提示词</th></tr></thead><tbody id="recentTasks"></tbody></table></div>
+  </div>
+
+  <div class="panel">
+    <h2 id="tEst" style="margin-top:0">实时费用与容量预检</h2>
+    <div class="row">
+      <select id="estModel"></select>
+      <input id="estN" type="number" min="1" max="4" value="1" style="width:76px" title="n">
+      <input id="estDur" type="number" min="4" max="30" value="5" style="width:84px" title="duration">
+      <button type="button" class="ghost" id="estBtn">预检</button>
+    </div>
+    <div id="estOut" style="margin-top:8px;font-size:12.5px;color:#b8cdf8"></div>
+  </div>
+
+  <div class="panel">
+    <h2 id="tBatch" style="margin-top:0">批量任务进度追踪</h2>
+    <div class="row">
+      <input id="batchIdInput" class="grow" type="text" placeholder="输入 batch_id">
+      <button type="button" class="ghost" id="batchCheckBtn">查询批次</button>
+      <button type="button" class="danger mini" id="batchCancelBtn">取消未完成</button>
+    </div>
+    <div id="recentBatches" class="row" style="margin-top:8px;gap:6px"></div>
+    <div id="batchOut" style="margin-top:8px;font-size:12.5px;color:#b8cdf8"></div>
+  </div>
+
+  <h2 id="tCfg">无限画布渠道配置</h2>
+  <pre id="cfg"></pre>
+  <h2 id="tCurl">curl 快速验证</h2>
+  <pre id="curlCmd"></pre>
 </div></div>
+<div id="portalToast"></div>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let _lastBridge=null;
+const LANG_KEY='muse2api_portal_lang';
+const I18N={
+  zh:{
+    title:'muse2api 子密钥自助门户',
+    sub:'输入你的子 API Key 查看实时配额、7 日用量趋势、费用预检、批量任务进度与模型配置。',
+    ph:'粘贴 m2a_... API Key',query:'查询',models:'允许模型与积分单价：',
+    openCanvas:'🎨 一键以此密钥打开无限画布',copyCfg:'复制无限画布 JSON',copyCurl:'复制 curl 测试命令',
+    hist:'近 7 日调用趋势',recent:'最近任务',thId:'任务 ID',thKind:'类型',thStatus:'状态',thPrompt:'提示词',
+    est:'实时费用与容量预检',estBtn:'预检',batch:'批量任务进度追踪',batchPh:'输入 batch_id',
+    batchCheck:'查询批次',batchCancel:'取消未完成',cfg:'无限画布渠道配置',curl:'curl 快速验证',
+    today:'今日调用',month:'本月调用',total:'总调用',credits:'积分用量',conc:'并发中 / 上限',exp:'有效期',perm:'永久',
+    pts:'积分',noKey:'请输入 API Key',failed:'查询失败：',modelsWarn:'模型列表获取失败：',
+    copied:'已复制到剪贴板',copyFail:'复制失败，请手动选中复制',noHist:'暂无调用记录',noTasks:'暂无任务记录',
+    noBatches:'暂无近期批量任务',needBatch:'请输入 batch_id',batchConfirm:'确定取消该批次中所有排队/处理中的任务？',
+    estOk:'可执行',estNo:'不可执行',avail:'可用账号',timeout:'预计超时',cost:'消耗积分',
+    done:'已完成',cancelled:'已取消',recentBatches:'最近批次：',
+  },
+  en:{
+    title:'muse2api Sub-key Portal',
+    sub:'Enter your sub-key to inspect quotas, 7-day trends, cost estimates, batch progress, and client setup.',
+    ph:'Paste m2a_... API Key',query:'Inspect',models:'Allowed models & credit cost: ',
+    openCanvas:'🎨 Open Infinite Canvas with this Key',copyCfg:'Copy Canvas JSON',copyCurl:'Copy curl Command',
+    hist:'7-Day Usage Trend',recent:'Recent Tasks',thId:'Task ID',thKind:'Kind',thStatus:'Status',thPrompt:'Prompt',
+    est:'Cost & Capacity Estimator',estBtn:'Estimate',batch:'Batch Progress Tracker',batchPh:'Enter batch_id',
+    batchCheck:'Check Batch',batchCancel:'Cancel Active',cfg:'Infinite Canvas Channel Config',curl:'Quick curl Check',
+    today:'Today Calls',month:'Month Calls',total:'Total Calls',credits:'Credits Used',conc:'In-flight / Limit',exp:'Expires',perm:'Never',
+    pts:' cr',noKey:'Please enter an API Key',failed:'Request failed: ',modelsWarn:'Failed to load models: ',
+    copied:'Copied to clipboard',copyFail:'Copy failed; please copy manually',noHist:'No usage history yet',noTasks:'No tasks yet',
+    noBatches:'No recent batches',needBatch:'Please enter a batch_id',batchConfirm:'Cancel all queued/processing tasks in this batch?',
+    estOk:'Allowed',estNo:'Blocked',avail:'Available accounts',timeout:'Est. timeout',cost:'Credits',
+    done:'Done',cancelled:'Cancelled',recentBatches:'Recent batches: ',
+  }
+};
+let _lang='zh';
+try{const s=localStorage.getItem(LANG_KEY);if(s==='en'||s==='zh')_lang=s;}catch(_){}
+let _lastKey='',_lastBridge=null,_lastData=null,_toastTimer=null;
+function tr(k){return (I18N[_lang]&&I18N[_lang][k])||I18N.zh[k]||k;}
+function applyLang(){
+  document.documentElement.lang=_lang==='en'?'en':'zh-CN';
+  $('tTitle').textContent=tr('title');$('tSub').textContent=tr('sub');
+  $('k').placeholder=tr('ph');$('qBtn').textContent=tr('query');
+  $('tModels').textContent=tr('models');$('openCanvasBtn').textContent=tr('openCanvas');
+  $('copyCfgBtn').textContent=tr('copyCfg');$('copyCurlBtn').textContent=tr('copyCurl');
+  $('tHist').textContent=tr('hist');$('tRecent').textContent=tr('recent');
+  $('thId').textContent=tr('thId');$('thKind').textContent=tr('thKind');
+  $('thStatus').textContent=tr('thStatus');$('thPrompt').textContent=tr('thPrompt');
+  $('tEst').textContent=tr('est');$('estBtn').textContent=tr('estBtn');
+  $('tBatch').textContent=tr('batch');$('batchIdInput').placeholder=tr('batchPh');
+  $('batchCheckBtn').textContent=tr('batchCheck');$('batchCancelBtn').textContent=tr('batchCancel');
+  $('tCfg').textContent=tr('cfg');$('tCurl').textContent=tr('curl');
+  if(_lastData)renderAll(_lastData.u,_lastData.items,_lastData.hist,_lastData.batches);
+}
+function showToast(msg){
+  const el=$('portalToast');el.textContent=msg;el.style.display='block';
+  clearTimeout(_toastTimer);_toastTimer=setTimeout(()=>{el.style.display='none';},2200);
+}
+async function copyStr(text){
+  const s=String(text||'');
+  if(navigator.clipboard&&window.isSecureContext){
+    try{await navigator.clipboard.writeText(s);showToast(tr('copied'));return;}catch(_){}
+  }
+  try{
+    const ta=document.createElement('textarea');ta.value=s;ta.setAttribute('readonly','');
+    ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);
+    ta.select();const ok=document.execCommand('copy');ta.remove();
+    showToast(ok?tr('copied'):tr('copyFail'));
+  }catch(_){showToast(tr('copyFail'));}
+}
 function scriptFor(id){
   if(id==='muse-video-2.0')return 'openai-multimodal-video';
   if(id.includes('video'))return 'openai-video';
   if(id.includes('image'))return 'openai-image';
   return 'openai-text';
 }
+function renderHistChart(days){
+  const box=$('histChart');
+  if(!Array.isArray(days)||!days.length){box.innerHTML=`<span style="color:#93a0b8;font-size:12px">${esc(tr('noHist'))}</span>`;return;}
+  const vals=days.map(d=>Math.max(Number(d.api_calls||0),Number(d.total||0)));
+  const maxV=Math.max(1,...vals);
+  const w=720,h=104,pad=22,bw=Math.floor((w-pad*2)/days.length)-8;
+  const bars=days.map((d,i)=>{
+    const v=vals[i];const bh=Math.max(2,Math.round((v/maxV)*58));
+    const x=pad+i*(bw+8);const y=72-bh;const lbl=String(d.date||'').slice(5);
+    return `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="4" fill="#4f8cff" opacity="${v>0?0.9:0.25}"><title>${esc(d.date)}: ${esc(v)}</title></rect>`+
+      `<text x="${x+bw/2}" y="${y-4}" fill="#dbe7ff" font-size="10" text-anchor="middle">${esc(v)}</text>`+
+      `<text x="${x+bw/2}" y="90" fill="#93a0b8" font-size="10" text-anchor="middle">${esc(lbl)}</text>`;
+  }).join('');
+  box.innerHTML=`<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:104px;display:block">${bars}</svg>`;
+}
+function renderAll(u,items,hist,batches){
+  const mk=(t,used,lim)=>{const pct=lim>0?Math.min(100,Math.round(used/lim*100)):0;return `<div class="kpi"><div class="k">${esc(t)}</div><div class="v">${esc(used)} / ${lim>0?esc(lim):'∞'}</div>${lim>0?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div>`;};
+  $('kpis').innerHTML=mk(tr('today'),u.used.daily,u.limits.daily)+mk(tr('month'),u.used.monthly,u.limits.monthly)+mk(tr('total'),u.used.total,u.limits.total)+mk(tr('credits'),u.used.credits||0,u.limits.credits||0)+
+    `<div class="kpi"><div class="k">${esc(tr('conc'))}</div><div class="v">${esc(u.used.in_flight)} / ${esc(u.limits.max_concurrency||'∞')}</div></div>`+
+    `<div class="kpi"><div class="k">${esc(tr('exp'))}</div><div class="v" style="font-size:13px">${u.expires_at?esc(new Date(u.expires_at*1000).toLocaleDateString()):esc(tr('perm'))}</div></div>`;
+  $('models').innerHTML=items.length?items.map(x=>`<span class="badge">${esc(x.id)} · ${esc(x.credit_cost??1)}${esc(tr('pts'))}</span>`).join(''):'—';
+  const estSel=$('estModel');const prevEst=estSel.value;
+  estSel.innerHTML=items.map(x=>`<option value="${esc(x.id)}">${esc(x.id)}</option>`).join('')||'<option value="muse-spark">muse-spark</option>';
+  if(prevEst&&items.some(x=>x.id===prevEst))estSel.value=prevEst;
+  renderHistChart(hist&&hist.days);
+  const rt=Array.isArray(hist&&hist.recent_tasks)?hist.recent_tasks:[];
+  $('recentTasks').innerHTML=rt.length?rt.map(t=>{
+    const cls=t.status==='completed'?'ok':(t.status==='failed'?'bad':'info');
+    return `<tr><td style="font-family:ui-monospace,monospace">${esc(t.id)}</td><td>${esc(t.kind||'—')}</td><td><span class="badge ${cls}">${esc(t.status||'—')}</span></td><td class="ellip" title="${esc(t.prompt||'')}">${esc(t.prompt||'—')}</td></tr>`;
+  }).join(''):`<tr><td colspan="4" style="color:#93a0b8">${esc(tr('noTasks'))}</td></tr>`;
+  const rb=$('recentBatches');
+  const bList=Array.isArray(batches)?batches:[];
+  rb.innerHTML=bList.length?`<span style="font-size:12px;color:#93a0b8">${esc(tr('recentBatches'))}</span>`+bList.map(b=>`<button type="button" class="chip" data-batch-id="${esc(b.batch_id)}">${esc(b.batch_id)} (${esc(b.progress_pct||0)}%)</button>`).join(''):`<span style="font-size:12px;color:#93a0b8">${esc(tr('noBatches'))}</span>`;
+}
 async function q(){
-  $('err').textContent=''; $('out').style.display='none';
-  const key=$('k').value.trim(); if(!key){$('err').textContent='请输入 API Key';return;}
+  $('err').textContent='';$('warn').textContent='';$('out').style.display='none';
+  const key=$('k').value.trim();if(!key){$('err').textContent=tr('noKey');return;}
+  _lastKey=key;
+  const btn=$('qBtn');btn.disabled=true;
   try{
     const h={Authorization:'Bearer '+key};
-    const [uRes,mRes]=await Promise.all([fetch('/v1/usage',{headers:h}),fetch('/v1/models',{headers:h})]);
+    const [uRes,mRes,hRes,bRes]=await Promise.all([
+      fetch('/v1/usage',{headers:h}),
+      fetch('/v1/models',{headers:h}),
+      fetch('/v1/usage/history?days=7',{headers:h}).catch(()=>null),
+      fetch('/v1/batch/tasks?limit=5',{headers:h}).catch(()=>null),
+    ]);
     if(!uRes.ok){const d=await uRes.json().catch(()=>({}));throw new Error(d.error?.message||d.detail||('HTTP '+uRes.status));}
-    const u=await uRes.json(), m=await mRes.json();
-    const mk=(t,used,lim)=>{const pct=lim>0?Math.min(100,Math.round(used/lim*100)):0;return `<div class="kpi"><div class="k">${esc(t)}</div><div class="v">${esc(used)} / ${lim>0?esc(lim):'∞'}</div>${lim>0?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div>`;};
-    $('kpis').innerHTML=mk('今日调用',u.used.daily,u.limits.daily)+mk('本月调用',u.used.monthly,u.limits.monthly)+mk('总调用',u.used.total,u.limits.total)+mk('积分用量',u.used.credits||0,u.limits.credits||0)+
-      `<div class="kpi"><div class="k">并发中 / 上限</div><div class="v">${esc(u.used.in_flight)} / ${esc(u.limits.max_concurrency||'∞')}</div></div>`+
-      `<div class="kpi"><div class="k">有效期</div><div class="v" style="font-size:13px">${u.expires_at?esc(new Date(u.expires_at*1000).toLocaleDateString()):'永久'}</div></div>`;
-    const items=(m.data||[]);
-    const list=items.map(x=>x.id);
-    $('models').innerHTML=items.length?items.map(x=>`<span class="badge">${esc(x.id)} · ${esc(x.credit_cost??1)}积分</span>`).join(''):'—';
+    const u=await uRes.json();
+    let items=[];
+    if(!mRes.ok){$('warn').textContent=tr('modelsWarn')+'HTTP '+mRes.status;}
+    else{const m=await mRes.json().catch(()=>({}));items=Array.isArray(m.data)?m.data:[];}
+    const hist=(hRes&&hRes.ok)?await hRes.json().catch(()=>null):null;
+    const bJson=(bRes&&bRes.ok)?await bRes.json().catch(()=>null):null;
+    const batches=bJson&&Array.isArray(bJson.data)?bJson.data:[];
     const base=location.origin+'/v1';
     const mapped=items.map(x=>({name:x.id,capability:x.type==='video'||x.id.includes('video')?'video':x.type==='image'||x.id.includes('image')?'image':'text',scriptId:x.recommended_script||scriptFor(x.id)}));
-    _lastBridge={baseUrl:base,apiKey:key,keyName:u.name||'muse2api',models:list,updatedAt:Date.now()};
+    _lastBridge={baseUrl:base,apiKey:key,keyName:u.name||'muse2api',models:items.map(x=>x.id),mappedModels:mapped,updatedAt:Date.now()};
+    _lastData={u,items,hist,batches};
+    renderAll(u,items,hist,batches);
     $('cfg').textContent=JSON.stringify({id:'muse2api',name:'muse2api',baseUrl:base,groups:[{id:'muse2api-default',name:u.name||'muse2api',apiKey:key,hasApiKey:true,models:mapped}]},null,2);
     $('curlCmd').textContent=`curl -sS "${base}/models" -H "Authorization: Bearer ${key}"`;
     $('out').style.display='block';
-  }catch(e){$('err').textContent='查询失败：'+e.message;}
+  }catch(e){$('err').textContent=tr('failed')+e.message;}
+  finally{btn.disabled=false;}
+}
+async function runEstimate(){
+  if(!_lastKey)return;
+  const out=$('estOut');const model=$('estModel').value||'muse-spark';
+  const n=Math.max(1,Math.min(4,parseInt($('estN').value||'1',10)||1));
+  const duration=parseInt($('estDur').value||'5',10)||5;
+  try{
+    const r=await fetch('/v1/estimate',{method:'POST',headers:{Authorization:'Bearer '+_lastKey,'Content-Type':'application/json'},body:JSON.stringify({model,n,duration})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    const cls=d.can_afford?'ok':'bad';
+    out.innerHTML=`<span class="badge ${cls}">${esc(d.can_afford?tr('estOk'):tr('estNo'))}</span> `+
+      `${esc(tr('cost'))}: <b>${esc(d.total_credits)}</b> · ${esc(tr('avail'))}: <b>${esc(d.available_accounts)}</b> · ${esc(tr('timeout'))}: <b>${esc(d.estimated_timeout_sec)}s</b>`+
+      (d.reason?` <span style="color:#f87171">(${esc(d.reason)})</span>`:'');
+  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+}
+async function checkBatch(bidOverride){
+  if(!_lastKey)return;
+  const bid=(bidOverride!==undefined?bidOverride:$('batchIdInput').value).trim();
+  const out=$('batchOut');
+  if(!bid){out.innerHTML=`<span style="color:#fbbf24">${esc(tr('needBatch'))}</span>`;return;}
+  $('batchIdInput').value=bid;
+  try{
+    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid),{headers:{Authorization:'Bearer '+_lastKey}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    out.innerHTML=`<span class="badge info">${esc(d.batch_id)}</span> ${esc(tr('done'))} <b>${esc(d.done)}/${esc(d.total)}</b> (${esc(d.progress_pct)}%) · ` +
+      `queued:${esc(d.queued)} processing:${esc(d.processing)} completed:${esc(d.completed)} failed:${esc(d.failed)} cancelled:${esc(d.cancelled)}`+
+      `<div class="bar"><i style="width:${Math.min(100,Number(d.progress_pct||0))}%"></i></div>`;
+  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+}
+async function cancelBatch(){
+  if(!_lastKey)return;
+  const bid=$('batchIdInput').value.trim();
+  const out=$('batchOut');
+  if(!bid){out.innerHTML=`<span style="color:#fbbf24">${esc(tr('needBatch'))}</span>`;return;}
+  if(!confirm(tr('batchConfirm')))return;
+  try{
+    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid)+'/cancel',{method:'POST',headers:{Authorization:'Bearer '+_lastKey}});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    showToast(`${tr('cancelled')}: ${d.cancelled||0}`);
+    checkBatch(bid);
+  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
 }
 function openCanvasWithKey(){
   if(!_lastBridge)return;
@@ -9919,7 +10488,8 @@ function openCanvasWithKey(){
       var tx=db.transaction(['channels'],'readwrite'),st=tx.objectStore('channels'),g=st.get('channels');
       g.onsuccess=function(){
         var list=Array.isArray(g.result)?g.result.slice():[];
-        var ch={id:'muse2api',name:'muse2api',baseUrl:b.baseUrl,groups:[{id:'muse2api-default',name:b.keyName||'muse2api',apiKey:b.apiKey,hasApiKey:true,models:(b.models||[]).map(function(id){return{name:id,capability:id.includes('video')?'video':id.includes('image')?'image':'text',scriptId:scriptFor(id)};})}]};
+        var modelsArr=(Array.isArray(b.mappedModels)&&b.mappedModels.length)?b.mappedModels:(b.models||[]).map(function(id){return{name:id,capability:id.includes('video')?'video':id.includes('image')?'image':'text',scriptId:scriptFor(id)};});
+        var ch={id:'muse2api',name:'muse2api',baseUrl:b.baseUrl,groups:[{id:'muse2api-default',name:b.keyName||'muse2api',apiKey:b.apiKey,hasApiKey:true,models:modelsArr}]};
         var idx=list.findIndex(function(x){return x&&x.id==='muse2api';});
         if(idx>=0)list[idx]=ch;else list.unshift(ch);
         st.put(list,'channels');
@@ -9945,8 +10515,18 @@ function openCanvasWithKey(){
   };
   req.onerror=go;
 }
-function cp(id){navigator.clipboard?.writeText($(id).textContent);}
+$('portalLang').addEventListener('click',()=>{_lang=_lang==='zh'?'en':'zh';try{localStorage.setItem(LANG_KEY,_lang);}catch(_){}applyLang();});
+$('qBtn').addEventListener('click',q);
+$('openCanvasBtn').addEventListener('click',openCanvasWithKey);
+$('copyCfgBtn').addEventListener('click',()=>copyStr($('cfg').textContent));
+$('copyCurlBtn').addEventListener('click',()=>copyStr($('curlCmd').textContent));
+$('estBtn').addEventListener('click',runEstimate);
+$('batchCheckBtn').addEventListener('click',()=>checkBatch());
+$('batchCancelBtn').addEventListener('click',cancelBatch);
+$('recentBatches').addEventListener('click',e=>{const btn=e.target.closest('[data-batch-id]');if(btn)checkBatch(btn.dataset.batchId||'');});
 $('k').addEventListener('keydown',e=>{if(e.key==='Enter')q();});
+$('batchIdInput').addEventListener('keydown',e=>{if(e.key==='Enter')checkBatch();});
+applyLang();
 </script></body></html>"""
 
 
@@ -10091,6 +10671,16 @@ _MCP_TOOLS = [
                 "batch_id": {"type": "string"},
             },
             "required": ["batch_id"],
+        },
+    },
+    {
+        "name": "muse_list_batches",
+        "description": "List recent caller-scoped batch task submissions and progress.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "default": 10},
+            },
         },
     },
 ]
@@ -10255,6 +10845,10 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
                     raise HTTPException(400, "batch_id 不能为空")
                 res = get_batch_tasks(bid, principal=principal)
                 txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_list_batches":
+                lim = _parse_strict_int(args.get("limit"), "limit", 10, min_val=1, max_val=50)
+                res = list_batch_tasks(limit=lim, principal=principal)
+                txt = json.dumps(res, ensure_ascii=False)
             else:
                 return _err(-32601, f"Unknown tool: {name}")
             return _ok({"content": [{"type": "text", "text": str(txt)}]})
@@ -10395,7 +10989,7 @@ def _canvas_static_response(rel_path: str, cache_control: str) -> Response:
     return FileResponse(
         path,
         media_type=mime or "application/octet-stream",
-        headers={"Cache-Control": cache_control},
+        headers={"Cache-Control": cache_control, "X-Content-Type-Options": "nosniff"},
     )
 
 

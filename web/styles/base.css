@@ -25,6 +25,9 @@
     --step-visual-bg:rgba(8,12,21,.65);
     --hover-bg:rgba(255,255,255,.06);
     --zebra-bg:rgba(255,255,255,.014);
+    --surface-subtle:rgba(255,255,255,.03);
+    --surface-subtle-strong:rgba(255,255,255,.05);
+    --surface-subtle-border:rgba(255,255,255,.08);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -53,6 +56,9 @@
     --step-visual-bg:rgba(238,242,248,.88);
     --hover-bg:rgba(15,23,42,.05);
     --zebra-bg:rgba(15,23,42,.022);
+    --surface-subtle:rgba(15,23,42,.035);
+    --surface-subtle-strong:rgba(15,23,42,.06);
+    --surface-subtle-border:rgba(15,23,42,.10);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
