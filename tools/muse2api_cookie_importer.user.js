@@ -112,7 +112,10 @@
     return { hasCore, count: Object.keys(cookies).length, missing, cookies };
   }
 
+  let _pushInFlight = false;
   async function executePush(btnEl = null) {
+    if (_pushInFlight) return;
+    _pushInFlight = true;
     const cfg = loadCfg();
     const base = normBase(cfg.base);
     const key = (cfg.key || '').trim();
@@ -174,13 +177,17 @@
               url: base + '/admin/accounts',
               headers: headers,
               data: payload,
-              onload: (res) => resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text: () => Promise.resolve(res.responseText) }),
+              timeout: 30000,
+              onload: (res) => resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text: () => Promise.resolve(String(res.responseText ?? '')) }),
               onerror: (err) => reject(new Error((err && (err.error || err.statusText)) || 'Network error')),
               ontimeout: () => reject(new Error('Request timeout')),
             });
           });
         }
-        return fetch(base + '/admin/accounts', { method: 'POST', headers, body: payload });
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+        return fetch(base + '/admin/accounts', { method: 'POST', headers, body: payload, ...(ctrl ? { signal: ctrl.signal } : {}) })
+          .finally(() => { if (timer) clearTimeout(timer); });
       };
 
       const r = await doFetch();
@@ -205,9 +212,13 @@
       showToast(`✓ 账号成功导入 muse2api！\nID: ${a.id || '?'}\n有效期至: ${expDate}`, 'ok');
       updateStatusBadge();
     } catch (e) {
-      const copied = cookieStr && typeof GM_setClipboard === 'function' ? (GM_setClipboard(cookieStr), true) : false;
+      let copied = false;
+      if (cookieStr && typeof GM_setClipboard === 'function') {
+        try { GM_setClipboard(cookieStr); copied = true; } catch (_) {}
+      }
       showToast(`请求异常：${e.message || e}` + (copied ? '。已自动复制 Cookie 到剪贴板！' : ''), 'err');
     } finally {
+      _pushInFlight = false;
       if (btnEl) {
         btnEl.disabled = false;
         btnEl.innerHTML = '⚡ 一键推送至账号池';

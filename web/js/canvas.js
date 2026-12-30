@@ -415,11 +415,13 @@ function pushMediaAssetsToCanvasIdb(items){
 }
 
 async function sendMediaToCanvas(name){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (_selectedCanvasCreds().viewerBlocked) {
     toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
     return;
   }
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
     return;
@@ -428,6 +430,7 @@ async function sendMediaToCanvas(name){
     ? _allMedia.find(m => m.name === name) : null;
   if (!item) return toast('未找到该媒体文件', 'warn');
   const n = await pushMediaAssetsToCanvasIdb([item]);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (n > 0) {
     toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
     goTab('canvas', {skipAutoMount: true});
@@ -438,11 +441,13 @@ async function sendMediaToCanvas(name){
 }
 
 async function batchSendMediaToCanvas(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (_selectedCanvasCreds().viewerBlocked) {
     toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
     return;
   }
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
     return;
@@ -451,6 +456,7 @@ async function batchSendMediaToCanvas(){
   if (!names.length) return toast('请先选择媒体文件', 'warn');
   const items = _allMedia.filter(m => names.includes(m.name));
   const n = await pushMediaAssetsToCanvasIdb(items);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (n > 0) {
     toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
     goTab('canvas', {skipAutoMount: true});

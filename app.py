@@ -189,9 +189,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.18.1")
+            return str(json.load(handle).get("version") or "1.18.2")
     except Exception:
-        return "1.18.1"
+        return "1.18.2"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -249,13 +249,6 @@ def _client_ip_from_scope(scope) -> str:
     trusted = _trusted_proxy_networks()
     if not trusted or not peer or not _ip_in_networks(peer, trusted):
         return peer
-    for hdr_name in (b"cf-connecting-ip", b"x-real-ip"):
-        val = _scope_header(scope, hdr_name).strip()
-        if val:
-            try:
-                return str(ipaddress.ip_address(val))
-            except ValueError:
-                pass
     xff = _scope_header(scope, b"x-forwarded-for").strip()
     if xff:
         for cand in reversed([p.strip() for p in xff.split(",") if p.strip()]):
@@ -265,6 +258,13 @@ def _client_ip_from_scope(scope) -> str:
                 continue
             if not _ip_in_networks(ip_str, trusted):
                 return ip_str
+    for hdr_name in (b"x-real-ip", b"cf-connecting-ip"):
+        val = _scope_header(scope, hdr_name).strip()
+        if val:
+            try:
+                return str(ipaddress.ip_address(val))
+            except ValueError:
+                pass
     return peer
 
 
@@ -802,9 +802,10 @@ def _ip_in_networks(ip_str: str, nets) -> bool:
         addr = ipaddress.ip_address(ip_str.strip())
     except ValueError:
         return False
+    mapped = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) else None
     for net in nets:
         try:
-            if addr in net:
+            if addr in net or (mapped is not None and mapped in net):
                 return True
         except TypeError:
             continue
@@ -1279,13 +1280,6 @@ def _client_ip(request: Request | None) -> str:
     hdrs = getattr(request, "headers", None)
     if hdrs is None:
         return peer
-    for hdr_name in ("cf-connecting-ip", "x-real-ip"):
-        val = str(hdrs.get(hdr_name) or "").strip()
-        if val:
-            try:
-                return str(ipaddress.ip_address(val))
-            except ValueError:
-                pass
     xff = str(hdrs.get("x-forwarded-for") or "").strip()
     if xff:
         parts = [p.strip() for p in xff.split(",") if p.strip()]
@@ -1296,6 +1290,13 @@ def _client_ip(request: Request | None) -> str:
                 continue
             if not _ip_in_networks(ip_str, trusted):
                 return ip_str
+    for hdr_name in ("x-real-ip", "cf-connecting-ip"):
+        val = str(hdrs.get(hdr_name) or "").strip()
+        if val:
+            try:
+                return str(ipaddress.ip_address(val))
+            except ValueError:
+                pass
     return peer
 
 
@@ -1334,6 +1335,11 @@ def _record_auth_fail(client_ip: str) -> None:
         if len(_AUTH_FAIL_BUCKETS) > 1024:
             stale = [ip for ip, ts_list in _AUTH_FAIL_BUCKETS.items() if not ts_list or ts_list[-1] <= cutoff]
             for ip in stale:
+                _AUTH_FAIL_BUCKETS.pop(ip, None)
+        if len(_AUTH_FAIL_BUCKETS) > 4096:
+            overflow = len(_AUTH_FAIL_BUCKETS) - 4096
+            oldest = sorted(_AUTH_FAIL_BUCKETS.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)
+            for ip, _ in oldest[:overflow]:
                 _AUTH_FAIL_BUCKETS.pop(ip, None)
 
 
@@ -1403,6 +1409,15 @@ def _check_apikey_rpm(kid: str, rpm_limit: int) -> None:
             )
         hits.append(now_m)
         _API_KEY_RPM_BUCKETS[kid] = hits
+        if len(_API_KEY_RPM_BUCKETS) > 512:
+            stale_kids = [k for k, ts_list in _API_KEY_RPM_BUCKETS.items() if not ts_list or ts_list[-1] <= cutoff]
+            for k in stale_kids:
+                _API_KEY_RPM_BUCKETS.pop(k, None)
+        if len(_API_KEY_RPM_BUCKETS) > 2048:
+            overflow = len(_API_KEY_RPM_BUCKETS) - 2048
+            oldest_kids = sorted(_API_KEY_RPM_BUCKETS.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)
+            for k, _ in oldest_kids[:overflow]:
+                _API_KEY_RPM_BUCKETS.pop(k, None)
 
 
 def _authenticate_v1(authorization: str | None, x_api_key: str | None, *,
@@ -3573,7 +3588,15 @@ def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) ->
     else:
         put_url = f"{endpoint}/{quote(bucket, safe='')}/{quote(object_key, safe='/')}"
     parsed = urlsplit(put_url)
-    host = parsed.netloc
+    raw_hostname = (parsed.hostname or "").lower()
+    if ":" in raw_hostname and not raw_hostname.startswith("["):
+        raw_hostname = f"[{raw_hostname}]"
+    try:
+        p_port = parsed.port
+    except ValueError:
+        p_port = None
+    default_port = 443 if parsed.scheme.lower() == "https" else 80
+    host = f"{raw_hostname}:{p_port}" if (p_port and p_port != default_port) else raw_hostname
     canonical_uri = parsed.path or "/"
     now_dt = _dt.datetime.now(_dt.timezone.utc)
     amz_date = now_dt.strftime("%Y%m%dT%H%M%SZ")
@@ -3607,6 +3630,7 @@ def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) ->
         allow_redirects=False,
         headers={
             "Content-Type": content_type,
+            "Host": host,
             "x-amz-content-sha256": payload_hash,
             "x-amz-date": amz_date,
             "Authorization": auth_hdr,
@@ -5791,7 +5815,9 @@ def _validate_webhook_url(raw_url: str) -> str:
 
 
 def _public_webhook(cfg_obj: dict) -> dict:
-    events = [e for e in (cfg_obj.get("events") or list(WEBHOOK_EVENTS)) if e in WEBHOOK_EVENTS]
+    raw_ev = cfg_obj.get("events")
+    ev_src = list(WEBHOOK_EVENTS) if raw_ev is None else (list(raw_ev) if isinstance(raw_ev, (list, tuple, set)) else list(WEBHOOK_EVENTS))
+    events = [e for e in ev_src if e in WEBHOOK_EVENTS]
     return {
         "enabled": bool(cfg_obj.get("enabled", False)),
         "url": str(cfg_obj.get("url") or ""),
@@ -5945,7 +5971,7 @@ def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
         _record_webhook_delivery(event, fmt, target_host, 0, False, lat, type(exc).__name__)
         raise HTTPException(502, f"Webhook 推送失败: {type(exc).__name__}") from None
     lat = int((time.monotonic() - t0) * 1000)
-    if resp.status_code >= 400:
+    if not (200 <= resp.status_code < 300):
         _record_webhook_delivery(event, fmt, target_host, resp.status_code, False, lat, f"HTTP {resp.status_code}")
         raise HTTPException(502, f"Webhook 目标返回 HTTP {resp.status_code}")
     _record_webhook_delivery(event, fmt, target_host, resp.status_code, True, lat, "")
@@ -5957,7 +5983,8 @@ def _emit_webhook(event: str, data: dict) -> None:
         cfg_obj = store.get_webhook()
         if not cfg_obj.get("enabled") or not cfg_obj.get("url"):
             return
-        events = cfg_obj.get("events") or list(WEBHOOK_EVENTS)
+        raw_ev = cfg_obj.get("events")
+        events = list(WEBHOOK_EVENTS) if raw_ev is None else (list(raw_ev) if isinstance(raw_ev, (list, tuple, set)) else list(WEBHOOK_EVENTS))
         if event not in events:
             return
         if _in_quiet_hours(cfg_obj):
@@ -8474,8 +8501,10 @@ def _verify_share_token(token: str) -> dict:
     if not token or "." not in token:
         raise HTTPException(403, "分享链接签名无效")
     b64, sig = token.rsplit(".", 1)
+    if not b64.isascii() or not sig.isascii():
+        raise HTTPException(403, "分享链接签名无效")
     expected = hmac.new(_share_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
-    if not sig.isascii() or not hmac.compare_digest(sig.encode("ascii"), expected.encode("ascii")):
+    if not hmac.compare_digest(sig.encode("ascii"), expected.encode("ascii")):
         raise HTTPException(403, "分享链接签名无效")
     pad = "=" * ((4 - len(b64) % 4) % 4)
     try:
@@ -8585,6 +8614,10 @@ async def test_s3_config(_=Depends(auth)):
     try:
         url = await asyncio.to_thread(_s3_sigv4_put, cfg_obj, key, b"muse2api s3 ok", "text/plain")
         return {"ok": True, "url": url}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"S3 写入测试失败: {exc}") from None
 
@@ -9378,6 +9411,10 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
 
     def _err(code: int, message: str):
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    # JSON-RPC 2.0 / MCP notifications carry no id.
+    if "id" not in payload and method != "initialize":
+        return Response(status_code=202)
 
     if method == "initialize":
         return _ok({

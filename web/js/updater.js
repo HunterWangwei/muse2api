@@ -25,12 +25,15 @@ let _statusSeq = 0;
 let _statusInFlightGen = null;
 let _adminEventForbiddenKey = null;
 let _repoInFlight = false;
+let _repoSeq = 0;
 
 async function loadRepoStatus(force){
   if (_repoInFlight && !force) return;
+  const seq = ++_repoSeq;
   _repoInFlight = true;
   try{
     let s = await api('/admin/update/check' + (force ? '?force=true' : ''));
+    if (seq !== _repoSeq) return;
     _lastRepoStatus = s;
     const repoUrl = /^https?:\/\//i.test(s.repo_url || '') ? String(s.repo_url) : '';
     for (const id of ['repoHomeLink','repoPanelLink','repoFooterLink']) {
@@ -91,9 +94,10 @@ async function loadRepoStatus(force){
     if (box) box.innerHTML = html || '<span style="color:var(--muted)">暂无提交记录</span>';
     if (force) toast(state, sameRelease ? '' : s.up_to_date === true ? 'ok' : 'warn');
   }catch(e){
+    if (seq !== _repoSeq) return;
     if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
   }finally{
-    _repoInFlight = false;
+    if (seq === _repoSeq) _repoInFlight = false;
   }
 }
 
@@ -371,11 +375,13 @@ async function runStorageCleanup(){
   const btn = $('btnStorageCleanup');
   const mediaOption = $('storageCleanupIncludeMedia');
   if (btn.disabled) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const query = '?include_media=' + mediaOption.checked;
   btn.disabled = mediaOption.disabled = true;
   const en = LANG === 'en';
   try{
     const p = await api('/admin/storage/cleanup/preview' + query);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const { eligible_temp: temp, eligible_media: media, eligible_thumbs: thumbs } = p;
     if (p.failures) {
       toast(en ? 'Storage scan was incomplete; no cleanup was run.' : '存储扫描不完整，未执行清理。', 'warn');
@@ -393,7 +399,9 @@ async function runStorageCleanup(){
             : '超过 ' + p.media_retention_days + ' 天的媒体原件可能被永久删除。')
       : (en ? 'Media originals will not be deleted.' : '不会删除媒体原件。');
     if (!confirm(summary + '\n\n' + scope + (en ? '\nRun cleanup now?' : '\n现在执行清理？'))) return;
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const r = await api('/admin/storage/cleanup' + query, {method: 'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const done = en
       ? 'Removed: ' + r.removed_temp + ' downloads, ' + r.removed_media + ' originals, ' + r.removed_thumbs + ' orphaned previews.'
       : '已清理：临时下载 ' + r.removed_temp + ' 项，媒体原件 ' + r.removed_media + ' 项，孤立缩略图 ' + r.removed_thumbs + ' 项。';
@@ -401,6 +409,7 @@ async function runStorageCleanup(){
     loadStatus();
     if (typeof loadMedia === 'function') loadMedia();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast((en ? 'Storage cleanup failed: ' : '清理失败：') + e.message, 'bad');
   }finally{
     btn.disabled = mediaOption.disabled = false;
@@ -616,8 +625,10 @@ async function clearChatCache(){
 async function exportBackup(){
   const includeSecrets = !!$('bkIncludeSecrets')?.checked;
   if (includeSecrets && !confirm('确定导出包含明文 Cookie、子密钥与代理密码的完整备份？请妥善离线保管。')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const data = await api('/admin/backup/export', {method:'POST', body: JSON.stringify({include_secrets: includeSecrets})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json;charset=utf-8'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -626,7 +637,10 @@ async function exportBackup(){
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
     toast('备份文件已导出', 'ok');
-  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('导出失败：' + e.message, 'bad');
+  }
 }
 
 async function importBackupFile(input){
@@ -634,13 +648,19 @@ async function importBackupFile(input){
   if (!f) return;
   const mode = $('bkImportMode')?.value || 'merge';
   if (mode === 'replace' && !confirm('覆盖导入将替换现有账号/密钥/代理/收藏配置，确定继续？')) { input.value = ''; return; }
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const text = await f.text();
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const bundle = JSON.parse(text);
     const r = await api('/admin/backup/import', {method:'POST', body: JSON.stringify({backup: bundle, mode})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 恢复完成（${mode}）：账号 ${r.imported?.accounts || 0}、密钥 ${r.imported?.api_keys || 0}、代理 ${r.imported?.proxies || 0}`, 'ok');
     refreshAll();
-  }catch(e){ toast('恢复失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('恢复失败：' + e.message, 'bad');
+  }
   finally{ input.value = ''; }
 }
 
@@ -698,20 +718,33 @@ async function testS3Config(){
   }catch(e){ toast('测试失败：' + e.message, 'bad'); }
 }
 
+let _s3SyncInFlight = false;
 async function syncAllMediaToS3(){
+  if (_s3SyncInFlight) return;
   if (!confirm('将本地尚未同步的媒体文件补传至已启用的 S3/R2（单次最多 50 个）？')) return;
+  _s3SyncInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/storage/s3/sync-all', {method:'POST', body: JSON.stringify({limit: 50, force: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`补传完成：成功 ${r.synced || 0}，跳过 ${r.skipped || 0}，失败 ${r.failed || 0}`, r.failed ? 'warn' : 'ok');
     if (typeof loadMedia === 'function') loadMedia();
-  }catch(e){ toast('补传失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('补传失败：' + e.message, 'bad');
+  }finally{ _s3SyncInFlight = false; }
 }
 
+let _selfCheckInFlight = false;
 async function runSelfCheck(){
+  if (_selfCheckInFlight) return;
+  _selfCheckInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const box = $('selfCheckBox');
   if (box) { box.style.display = 'block'; box.textContent = '正在执行全站体检…'; }
   try{
     const d = await api('/admin/self-check');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!box) return;
     const scoreCls = d.score >= 85 ? 'ok' : d.score >= 60 ? 'warn' : 'bad';
     const rows = (d.checks || []).map(c => {
@@ -722,8 +755,9 @@ async function runSelfCheck(){
     }).join('');
     box.innerHTML = `<div style="margin-bottom:6px"><b>体检评分：</b><span class="badge ${scoreCls} mono">${d.score}/100</span></div>${rows}`;
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (box) box.textContent = '体检失败：' + e.message;
-  }
+  }finally{ _selfCheckInFlight = false; }
 }
 
 async function exportAnalyticsCsv(){
@@ -799,12 +833,20 @@ async function addNode(){
     loadNodes();
   }catch(e){ toast('添加失败：' + e.message, 'bad'); }
 }
+let _testAllNodesInFlight = false;
 async function testAllNodes(){
+  if (_testAllNodesInFlight) return;
+  _testAllNodesInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/nodes/test-all', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`节点批量测速完成：在线 ${r.online || 0} / 离线 ${r.offline || 0}（共 ${r.total || 0}）`, (r.offline || 0) > 0 ? 'warn' : 'ok');
     loadNodes();
-  }catch(e){ toast('批量测速失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('批量测速失败：' + e.message, 'bad');
+  }finally{ _testAllNodesInFlight = false; }
 }
 async function testNode(encId){
   try{

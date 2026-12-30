@@ -295,7 +295,7 @@ class V1181AuditFixesTests(unittest.TestCase):
         self.assertEqual(us.count("!String(cookies[n] || '').trim()"), 2)
 
         wf = (ROOT / ".github" / "workflows" / "docker-ghcr.yml").read_text(encoding="utf-8")
-        self.assertIn('--package "${GH_REPOSITORY#*/}"', wf)
+        self.assertIn('--package "$PKG_LC"', wf)
         self.assertNotIn("--package muse2api", wf)
 
         html = (ROOT / "admin.html").read_text(encoding="utf-8")

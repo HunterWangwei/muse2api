@@ -126,10 +126,10 @@ function openMediaPreview(name){
     if (!isViewer) {
       const f1 = document.createElement('button');
       f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
-      f1.onclick = () => extractMediaFrame(media.name, 'first');
+      f1.onclick = () => extractMediaFrame(media.name, 'first', f1);
       const f2 = document.createElement('button');
       f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
-      f2.onclick = () => extractMediaFrame(media.name, 'last');
+      f2.onclick = () => extractMediaFrame(media.name, 'last', f2);
       const sheetBtn = document.createElement('button');
       sheetBtn.type = 'button'; sheetBtn.className = 'ghost mini'; sheetBtn.textContent = '生成分镜拼图';
       sheetBtn.onclick = () => generateMediaContactSheet(media.name, sheetBtn);
@@ -313,13 +313,19 @@ async function saveMediaAsTemplate(media){
   }catch(e){ toast('保存模板失败：' + e.message, 'bad'); }
 }
 
-async function extractMediaFrame(name, mode){
+async function extractMediaFrame(name, mode, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast(mode === 'first' ? '正在截取首帧…' : '正在截取尾帧…');
   try{
     const r = await api('/admin/media/' + encodeURIComponent(name) + '/frame', {method:'POST', body: JSON.stringify({mode})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 已生成帧图片：${r.filename}`, 'ok');
     loadMedia();
-  }catch(e){ toast('抽帧失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('抽帧失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
 }
 function useMediaAsRef(name, url, kind){
   if (typeof stagePlayRef === 'function') {
@@ -530,6 +536,7 @@ async function delSingleMedia(name){
 async function downloadSelectedMediaZip(){
   const names = Array.from(_selectedMedia);
   if (!names.length) return toast('请先选择要打包下载的媒体文件', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnDownloadZipMedia');
   if (btn) btn.disabled = true;
   try{
@@ -540,12 +547,14 @@ async function downloadSelectedMediaZip(){
       headers,
       body: JSON.stringify({names}),
     });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { const j = await res.json(); if (j?.detail) msg = j.detail; } catch(_) {}
       throw new Error(msg);
     }
     const blob = await res.blob();
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const s3Skipped = parseInt(res.headers.get('x-muse2api-s3-skipped') || '0', 10) || 0;
     const disp = res.headers.get('content-disposition') || '';
     const m = disp.match(/filename="?([^";]+)"?/i);
@@ -560,6 +569,7 @@ async function downloadSelectedMediaZip(){
       ? `已打包本地文件（${s3Skipped} 个 S3 云端文件已写入 s3_links.txt）`
       : `已打包下载 ${names.length} 个文件`, 'ok');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('打包下载失败：' + e.message, 'bad');
   }finally{
     if (btn) btn.disabled = false;

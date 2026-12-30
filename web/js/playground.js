@@ -460,6 +460,7 @@ async function _readStagedPlayRefs(filterKind){
 }
 async function enhancePlayPrompt(kind){
   if (_guardPlayViewer()) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
   const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
   if (!el) return;
@@ -468,8 +469,12 @@ async function enhancePlayPrompt(kind){
   if (btn) btn.disabled = true;
   try{
     const r = await _playApi('/v1/prompts/enhance', {method:'POST', body: JSON.stringify({prompt: orig, kind})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.enhanced) { el.value = r.enhanced; toast('✨ 已润色提示词', 'ok'); }
-  }catch(e){ toast('润色失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('润色失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -591,6 +596,7 @@ async function runImage(){
 
 async function estimatePlay(kind){
   if (_guardPlayViewer()) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const isVid = kind === 'video';
   const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
   if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
@@ -607,6 +613,7 @@ async function estimatePlay(kind){
       };
   try{
     const r = await _playApi('/v1/estimate', {method:'POST', body: JSON.stringify(payload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const parts = [
       `预计 ${r.total_credits} 积分`,
       r.credits_remaining !== null && r.credits_remaining !== undefined ? `剩余 ${r.credits_remaining}` : '不限额',
@@ -620,6 +627,7 @@ async function estimatePlay(kind){
       if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = `✗ ${why} · ` + parts.join(' · '); }
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = '预检失败：' + e.message; }
   }
 }

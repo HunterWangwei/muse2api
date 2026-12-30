@@ -60,7 +60,7 @@
     transition:color .15s,background .15s,border-color .15s
   }
   nav.tabs button svg{width:16px;height:16px;flex:0 0 16px;opacity:.76;transition:opacity .15s,color .15s}
-  nav.tabs button:hover{color:var(--text);background:rgba(255,255,255,.045)}
+  nav.tabs button:hover{color:var(--text);background:var(--hover-bg)}
   nav.tabs button:hover svg{opacity:1}
   nav.tabs button:active{transform:none}
   nav.tabs button.active{

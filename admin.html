@@ -30,6 +30,8 @@
     --secondary-fg:#93c5fd;
     --secondary-hover-fg:#dbeafe;
     --step-visual-bg:rgba(8,12,21,.65);
+    --hover-bg:rgba(255,255,255,.06);
+    --zebra-bg:rgba(255,255,255,.014);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -56,6 +58,8 @@
     --secondary-fg:#1d4ed8;
     --secondary-hover-fg:#1e3a8a;
     --step-visual-bg:rgba(238,242,248,.88);
+    --hover-bg:rgba(15,23,42,.05);
+    --zebra-bg:rgba(15,23,42,.022);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
@@ -137,7 +141,7 @@
     transition:color .15s,background .15s,border-color .15s
   }
   nav.tabs button svg{width:16px;height:16px;flex:0 0 16px;opacity:.76;transition:opacity .15s,color .15s}
-  nav.tabs button:hover{color:var(--text);background:rgba(255,255,255,.045)}
+  nav.tabs button:hover{color:var(--text);background:var(--hover-bg)}
   nav.tabs button:hover svg{opacity:1}
   nav.tabs button:active{transform:none}
   nav.tabs button.active{
@@ -202,7 +206,7 @@
     flex:0 0 auto;background:transparent;border:0;box-shadow:none;color:var(--muted);
     padding:2px 7px;font-size:18px;line-height:1;border-radius:6px
   }
-  .notice-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
+  .notice-close:hover{background:var(--hover-bg);color:var(--text)}
   .add-acc-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:14px;align-items:stretch}
   .add-acc-cookie{display:flex;flex-direction:column}
   .add-acc-cookie textarea{flex:1;min-height:92px}
@@ -235,7 +239,7 @@
     padding:8px 14px;font-size:13px;font-weight:500;border-radius:9px;transition:.15s
   }
   .subtab svg{width:15px;height:15px;opacity:.8;flex:0 0 15px}
-  .subtab:hover{color:var(--text);background:rgba(255,255,255,.06);border-color:var(--line2)}
+  .subtab:hover{color:var(--text);background:var(--hover-bg);border-color:var(--line2)}
   .subtab:active{transform:none}
   .subtab.active{
     color:#fff;font-weight:600;
@@ -305,7 +309,7 @@
   }
   .btnlike:hover{background:linear-gradient(180deg,#5292ff 0%,#306ef0 100%);color:#fff}
   .btnlike.ghostlike{background:transparent;border:1px solid var(--line);color:var(--text);box-shadow:none}
-  .btnlike.ghostlike:hover{background:rgba(255,255,255,.06);border-color:var(--line2);color:var(--text)}
+  .btnlike.ghostlike:hover{background:var(--hover-bg);border-color:var(--line2);color:var(--text)}
   .olsteps{margin:8px 0 0;padding-left:0;list-style:none;counter-reset:ols}
   .olsteps>li{position:relative;padding:5px 0 5px 30px;font-size:12.5px;color:var(--muted);line-height:1.8;counter-increment:ols}
   .olsteps>li::before{
@@ -392,7 +396,7 @@
   }
   button.secondary:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.62);color:var(--secondary-hover-fg)}
   button.ghost{background:rgba(255,255,255,.02);border:1px solid var(--line);color:var(--text);box-shadow:none}
-  button.ghost:hover{background:rgba(255,255,255,.07);border-color:var(--line2)}
+  button.ghost:hover{background:var(--hover-bg);border-color:var(--line2)}
   button.danger{background:rgba(248,113,113,.04);border:1px solid rgba(248,113,113,.38);color:var(--bad);box-shadow:none}
   button.danger:hover{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.65)}
   button.mini{padding:4px 9px;font-size:12px;border-radius:7px}
@@ -406,7 +410,7 @@
     text-align:left;padding:10px 12px;white-space:nowrap;border-bottom:1px solid var(--line2)
   }
   td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
-  tbody tr:nth-child(even){background:rgba(255,255,255,.014)}
+  tbody tr:nth-child(even){background:var(--zebra-bg)}
   tbody tr:last-child td{border-bottom:0}
   tbody tr{transition:background .12s}
   tbody tr:hover{background:rgba(79,140,255,.065)}
@@ -447,13 +451,13 @@
     min-width:30px;height:30px;padding:0 8px;font-size:12.5px;font-variant-numeric:tabular-nums;
     background:var(--bg2);border:1px solid var(--line);color:var(--muted);box-shadow:none;border-radius:7px
   }
-  .pg-btn:hover:not(:disabled){background:rgba(255,255,255,.06);border-color:var(--line2);color:var(--text)}
+  .pg-btn:hover:not(:disabled){background:var(--hover-bg);border-color:var(--line2);color:var(--text)}
   .pg-btn.active{background:var(--accent2);border-color:rgba(96,165,250,.55);color:#fff;font-weight:600}
   .pg-dots{color:var(--muted);padding:0 4px;font-size:12px}
   .pager-size{min-width:96px;padding:5px 9px;font-size:12px;border-radius:7px}
   a.badge{transition:background .15s,border-color .15s,color .15s;cursor:pointer}
   a.badge.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:var(--secondary-fg)}
-  a.badge.mute:hover{background:rgba(255,255,255,.07);border-color:var(--line2);color:var(--text)}
+  a.badge.mute:hover{background:var(--hover-bg);border-color:var(--line2);color:var(--text)}
   a.badge.bad:hover{background:rgba(248,113,113,.22);border-color:rgba(248,113,113,.65);color:var(--bad)}
   .acts{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
   .act-btn{display:inline-flex;align-items:center;gap:4px;padding:5px 10px!important;font-size:12px!important}
@@ -473,7 +477,7 @@
   .switch input:focus-visible+.slider{outline:2px solid var(--accent);outline-offset:2px}
   .more-wrap{position:relative;display:inline-flex}
   .more-trigger{padding:5px 8px!important;letter-spacing:1px;font-weight:700;color:var(--muted)!important}
-  .more-trigger:hover,.more-trigger[aria-expanded="true"]{color:var(--text)!important;border-color:var(--line2)!important;background:rgba(255,255,255,.08)!important}
+  .more-trigger:hover,.more-trigger[aria-expanded="true"]{color:var(--text)!important;border-color:var(--line2)!important;background:var(--hover-bg)!important}
   .more-menu{
     display:none;position:fixed;z-index:80;min-width:142px;padding:5px;
     background:var(--menu-bg);border:1px solid var(--line2);border-radius:10px;
@@ -500,7 +504,7 @@
     background:transparent;border:0;box-shadow:none;color:var(--muted);
     padding:4px 10px;font-size:12px;font-weight:500;border-radius:6px;transition:.15s
   }
-  .media-seg .seg-btn:hover{color:var(--text);background:rgba(255,255,255,.04)}
+  .media-seg .seg-btn:hover{color:var(--text);background:var(--hover-bg)}
   .media-seg .seg-btn:active{transform:none}
   .media-seg .seg-btn.active{background:var(--accent2);color:#fff;font-weight:600}
   .icon-btn.is-active{border-color:rgba(79,140,255,.65)!important;background:rgba(79,140,255,.16)!important;color:var(--secondary-fg)!important}
@@ -541,7 +545,7 @@
   .media-dialog header{display:flex;align-items:center;gap:16px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
   .media-dialog h2{margin:0;flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
   .media-dialog button.btn{background:rgba(255,255,255,.04);border:1px solid var(--line2);color:var(--text);padding:6px 12px;font-size:12.5px;box-shadow:none}
-  .media-dialog button.btn:hover{background:rgba(255,255,255,.1);border-color:#42567d}
+  .media-dialog button.btn:hover{background:var(--hover-bg);border-color:#42567d}
   .media-dialog video{display:block;width:100%;max-height:75dvh;background:#000;border-radius:8px}
   .media-dialog img{display:block;max-width:100%;max-height:75dvh;margin:0 auto;object-fit:contain;border-radius:8px;background:#000}
   .tile button.thumb{cursor:pointer}
@@ -554,7 +558,7 @@
     box-shadow:none;cursor:pointer;transition:.15s
   }
   .tile-ic-btn svg{width:14px;height:14px}
-  .tile-ic-btn:hover{background:rgba(255,255,255,.08);border-color:var(--line2);color:var(--text)}
+  .tile-ic-btn:hover{background:var(--hover-bg);border-color:var(--line2);color:var(--text)}
   .tile-ic-btn.info{color:#7cb0ff;border-color:rgba(79,140,255,.32);background:rgba(79,140,255,.1)}
   .tile-ic-btn.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:var(--secondary-fg)}
   .tile-ic-btn.danger{margin-left:auto;color:var(--bad);border-color:rgba(248,113,113,.3);background:rgba(248,113,113,.07)}
@@ -2895,6 +2899,8 @@ const I18N_EN = {
   "按 SHA-256 扫描重复媒体并安全清理（保护收藏与保留副本）": "Scan duplicate media by SHA-256 and safely clean (preserves favorites and kept copy)",
   "只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布": "Read-only viewer mode cannot call /v1/* APIs; sign in with the admin master key to use Infinite Canvas",
   "✓ 已复制 24h 临时分享链接": "✓ Copied 24h temporary share link",
+  "正在截取首帧…": "Extracting first frame…",
+  "正在截取尾帧…": "Extracting last frame…",
   "未返回分享地址": "No share URL returned",
   "方法": "Method",
   "路径": "Path",
@@ -3338,6 +3344,8 @@ const I18N_EN_PATTERNS = ([
   ["未能取回生成结果: (.*)", "Could not retrieve the generation result: $1"],
   ["期望生成视频，但提取成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the extracted result is an image ($1); refusing to deliver an image as a video"],
   ["期望生成视频，但下载成品类型为图片 \\((.*?)\\)，拒绝以图片冒充视频交付", "Expected a video, but the downloaded result is an image ($1); refusing to deliver an image as a video"],
+  ["✓ 已生成帧图片：(.*)", "✓ Extracted frame: $1"],
+  ["抽帧失败：(.*)", "Frame extraction failed: $1"],
   ["✓ 已生成分镜拼图：(.*)", "✓ Generated contact sheet: $1"],
   ["生成分镜拼图失败：(.*)", "Failed to generate contact sheet: $1"],
   ["生成分享链接失败：(.*)", "Failed to generate share link: $1"],
@@ -3463,6 +3471,8 @@ function resetSessionState(){
   ++_sessionGen;
   if (typeof taskLoadSequence !== 'undefined') ++taskLoadSequence;
   if (typeof _adminEventForbiddenKey !== 'undefined') _adminEventForbiddenKey = null;
+  if (typeof _repoSeq !== 'undefined') ++_repoSeq;
+  if (typeof _repoInFlight !== 'undefined') _repoInFlight = false;
   if (typeof _statusInFlightGen !== 'undefined') _statusInFlightGen = null;
   if (typeof stopChat === 'function') stopChat();
   if ($('imgBtn')) { $('imgBtn').disabled = false; $('imgBtn').textContent = '开始生成图片'; }
@@ -3499,6 +3509,9 @@ function resetSessionState(){
   if (typeof _snippetKey !== 'undefined') _snippetKey = '';
   if (typeof _snippetLabel !== 'undefined') _snippetLabel = '';
   if ($('snippetCode')) $('snippetCode').textContent = '';
+  if (typeof closeMediaPreview === 'function') closeMediaPreview();
+  document.querySelectorAll('dialog[open]').forEach(dlg => { try { dlg.close(); } catch (_) {} });
+  if ($('bakCopyBtn')) $('bakCopyBtn').style.display = 'none';
   if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
@@ -3626,14 +3639,16 @@ async function api(path, opts){
   opts = opts || {};
   opts.headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
   const requestKey = KEY;
-  const checksAuth = ['/admin/status', '/admin/accounts', '/admin/apikey'].includes(path);
+  const method = String(opts.method || 'GET').toUpperCase();
+  const cleanPath = String(path || '').split('?')[0];
+  const checksAuth = method === 'GET' && ['/admin/status', '/admin/accounts', '/admin/apikey'].includes(cleanPath);
   if (requestKey) opts.headers['Authorization'] = 'Bearer ' + requestKey;
   const r = await fetch(path, opts);
   const txt = await r.text();
   let data; try { data = JSON.parse(txt); } catch(e){ data = null; }
   // Public update checks, proxy errors and responses for previous keys cannot prove login.
   if (checksAuth && requestKey === KEY){
-    if (r.status === 401) setAuth(false);
+    if (r.status === 401 || (r.status === 403 && (cleanPath === '/admin/status' || cleanPath === '/admin/accounts'))) setAuth(false);
     else if (r.ok && data) setAuth(true);
   }
   if (r.status === 401){
@@ -4112,6 +4127,7 @@ function openBatchApiKeyDialog(){
 }
 
 async function submitBatchApiKeys(){
+  const myGen = _sessionGen;
   const btn = $('bakSubmitBtn');
   if (btn) btn.disabled = true;
   const payload = {
@@ -4123,12 +4139,16 @@ async function submitBatchApiKeys(){
   };
   try{
     const r = await api('/admin/apikeys/batch', {method:'POST', body: JSON.stringify(payload)});
+    if (_sessionGen !== myGen) return;
     const lines = (r.api_keys || []).map(k => `${k.name}: ${k.key}`).join('\n');
     if ($('batchAkResult')) { $('batchAkResult').value = lines; $('batchAkResult').style.display = ''; }
     if ($('bakCopyBtn')) $('bakCopyBtn').style.display = '';
     toast(`✓ 已批量生成 ${r.count || 0} 个子密钥`, 'ok');
     loadApiKeys();
-  }catch(e){ toast('批量生成失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (_sessionGen !== myGen) return;
+    toast('批量生成失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -4984,13 +5004,18 @@ async function recoverErrorAccounts(){
   const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
   if (!errCnt) return toast('当前没有异常账号', 'warn');
   if (!confirm(`确定逐个探测并尝试恢复当前 ${errCnt} 个异常账号？`)) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnRecoverErrorAccs');
   if (btn) btn.disabled = true;
   try{
     const r = await api('/admin/accounts/recover-errors', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`已探测 ${r.tested || 0} 个：恢复 ${r.recovered || 0} 个，仍异常 ${r.still_failed || 0} 个`, r.recovered > 0 ? 'ok' : 'warn');
     loadPool();
-  }catch(e){ toast('恢复探测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('恢复探测失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -5202,22 +5227,27 @@ async function keepaliveOne(id){
 async function testAllAccounts(){
   const list = accounts.filter(a => a.enabled);
   if (!list.length) return toast('没有已启用的账号', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnTestAll');
   const origTxt = btn ? btn.textContent : '';
   if (btn) btn.disabled = true;
   let okCount = 0, failCount = 0;
   try{
     for (let i = 0; i < list.length; i++){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const a = list[i];
       if (btn) btn.textContent = `测试 ${i + 1}/${list.length}…`;
       try{
         const r = await api(`/admin/accounts/${encodeURIComponent(a.id)}/test`, {method:'POST'});
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (r && r.ok) okCount++;
         else failCount++;
       }catch(_){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failCount++;
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量测试完成：有效 ${okCount} 个${failCount ? `，异常 ${failCount} 个` : ''}`, failCount ? 'warn' : 'ok');
     loadPool();
   }finally{
@@ -5228,21 +5258,26 @@ async function testAllAccounts(){
 async function queryAllQuotas(){
   const list = accounts.filter(a => a.enabled);
   if (!list.length) return toast('没有已启用的账号', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnQuotaAll');
   const origTxt = btn ? btn.textContent : '';
   if (btn) btn.disabled = true;
   let okCount = 0, failCount = 0;
   try{
     for (let i = 0; i < list.length; i++){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const a = list[i];
       if (btn) btn.textContent = `查额度 ${i + 1}/${list.length}…`;
       try{
         await api(`/admin/accounts/${encodeURIComponent(a.id)}/quota`, {method:'POST'});
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         okCount++;
       }catch(_){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failCount++;
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量查额度完成：成功 ${okCount} 个${failCount ? `，失败 ${failCount} 个` : ''}`, failCount ? 'warn' : 'ok');
     loadPool();
   }finally{
@@ -5251,18 +5286,23 @@ async function queryAllQuotas(){
 }
 
 async function keepaliveAll(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnKeepaliveAll');
   if (btn) { btn.disabled = true; btn.innerText = '保活执行中…'; }
   toast('正在唤醒无头浏览器，为账号池执行静默续期与保活…', 'warn');
   try{
     const r = await api('/admin/accounts/keepalive?force=true', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.status === 'busy') {
       toast('保活任务正在后台运行中，请稍候查看', 'warn');
     } else {
       toast(`✓ 成功保活 ${r.refreshed_count || 0} 个账号，跳过 ${r.skipped_count || 0} 个`, 'ok');
     }
     loadPool();
-  }catch(e){ toast('保活执行失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('保活执行失败：' + e.message, 'bad');
+  }
   finally{
     if (btn) { btn.disabled = false; btn.innerText = '⚡ 一键保活所有账号'; }
   }
@@ -5402,29 +5442,44 @@ async function testProxyEntry(encId){
   }catch(e){ toast('检测失败：' + e.message, 'bad'); }
 }
 
+let _failoverInFlight = false;
 async function failoverDeadProxies(){
+  if (_failoverInFlight) return;
+  _failoverInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const preview = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!preview.migrated) {
       toast(preview.healthy_proxies ? '没有绑定失效代理的账号需要迁移' : '代理池暂无健康可用代理', 'warn');
       return;
     }
     if (!confirm(`检测到 ${preview.migrated} 个账号绑定了失效/禁用代理（跳过繁忙 ${preview.skipped_busy} 个），将轮询迁移至 ${preview.healthy_proxies} 个健康代理。确认执行？`)) return;
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const res = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 已故障转移 ${res.migrated} 个账号`, 'ok');
     loadPool();
     loadProxies();
-  }catch(e){ toast('故障转移失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('故障转移失败：' + e.message, 'bad');
+  }finally{ _failoverInFlight = false; }
 }
 
 async function testAllProxies(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnTestAllProxies');
   if (btn) btn.disabled = true;
   try{
     const r = await api('/admin/proxies/test-all', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量检测完成：通过 ${r.passed || 0} / ${r.total || 0}`, (r.passed === r.total) ? 'ok' : 'warn');
     loadProxies();
-  }catch(e){ toast('批量检测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('批量检测失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -6008,10 +6063,10 @@ function openMediaPreview(name){
     if (!isViewer) {
       const f1 = document.createElement('button');
       f1.type = 'button'; f1.className = 'ghost mini'; f1.textContent = '截首帧';
-      f1.onclick = () => extractMediaFrame(media.name, 'first');
+      f1.onclick = () => extractMediaFrame(media.name, 'first', f1);
       const f2 = document.createElement('button');
       f2.type = 'button'; f2.className = 'ghost mini'; f2.textContent = '截尾帧';
-      f2.onclick = () => extractMediaFrame(media.name, 'last');
+      f2.onclick = () => extractMediaFrame(media.name, 'last', f2);
       const sheetBtn = document.createElement('button');
       sheetBtn.type = 'button'; sheetBtn.className = 'ghost mini'; sheetBtn.textContent = '生成分镜拼图';
       sheetBtn.onclick = () => generateMediaContactSheet(media.name, sheetBtn);
@@ -6195,13 +6250,19 @@ async function saveMediaAsTemplate(media){
   }catch(e){ toast('保存模板失败：' + e.message, 'bad'); }
 }
 
-async function extractMediaFrame(name, mode){
+async function extractMediaFrame(name, mode, btn){
+  if (btn) btn.disabled = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast(mode === 'first' ? '正在截取首帧…' : '正在截取尾帧…');
   try{
     const r = await api('/admin/media/' + encodeURIComponent(name) + '/frame', {method:'POST', body: JSON.stringify({mode})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 已生成帧图片：${r.filename}`, 'ok');
     loadMedia();
-  }catch(e){ toast('抽帧失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('抽帧失败：' + e.message, 'bad');
+  }finally{ if (btn) btn.disabled = false; }
 }
 function useMediaAsRef(name, url, kind){
   if (typeof stagePlayRef === 'function') {
@@ -6412,6 +6473,7 @@ async function delSingleMedia(name){
 async function downloadSelectedMediaZip(){
   const names = Array.from(_selectedMedia);
   if (!names.length) return toast('请先选择要打包下载的媒体文件', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnDownloadZipMedia');
   if (btn) btn.disabled = true;
   try{
@@ -6422,12 +6484,14 @@ async function downloadSelectedMediaZip(){
       headers,
       body: JSON.stringify({names}),
     });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { const j = await res.json(); if (j?.detail) msg = j.detail; } catch(_) {}
       throw new Error(msg);
     }
     const blob = await res.blob();
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const s3Skipped = parseInt(res.headers.get('x-muse2api-s3-skipped') || '0', 10) || 0;
     const disp = res.headers.get('content-disposition') || '';
     const m = disp.match(/filename="?([^";]+)"?/i);
@@ -6442,6 +6506,7 @@ async function downloadSelectedMediaZip(){
       ? `已打包本地文件（${s3Skipped} 个 S3 云端文件已写入 s3_links.txt）`
       : `已打包下载 ${names.length} 个文件`, 'ok');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('打包下载失败：' + e.message, 'bad');
   }finally{
     if (btn) btn.disabled = false;
@@ -6913,11 +6978,13 @@ function pushMediaAssetsToCanvasIdb(items){
 }
 
 async function sendMediaToCanvas(name){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (_selectedCanvasCreds().viewerBlocked) {
     toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
     return;
   }
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
     return;
@@ -6926,6 +6993,7 @@ async function sendMediaToCanvas(name){
     ? _allMedia.find(m => m.name === name) : null;
   if (!item) return toast('未找到该媒体文件', 'warn');
   const n = await pushMediaAssetsToCanvasIdb([item]);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (n > 0) {
     toast(`✓ 已推送 ${item.name} 到无限画布素材库`, 'ok');
     goTab('canvas', {skipAutoMount: true});
@@ -6936,11 +7004,13 @@ async function sendMediaToCanvas(name){
 }
 
 async function batchSendMediaToCanvas(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (_selectedCanvasCreds().viewerBlocked) {
     toast('只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布', 'warn');
     return;
   }
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
     toast('当前节点未内置同源无限画布，无法自动写入浏览器素材库', 'warn');
     return;
@@ -6949,6 +7019,7 @@ async function batchSendMediaToCanvas(){
   if (!names.length) return toast('请先选择媒体文件', 'warn');
   const items = _allMedia.filter(m => names.includes(m.name));
   const n = await pushMediaAssetsToCanvasIdb(items);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   if (n > 0) {
     toast(`✓ 已推送 ${n} 个文件到无限画布素材库`, 'ok');
     goTab('canvas', {skipAutoMount: true});
@@ -7420,6 +7491,7 @@ async function _readStagedPlayRefs(filterKind){
 }
 async function enhancePlayPrompt(kind){
   if (_guardPlayViewer()) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const el = $(kind === 'video' ? 'vidPrompt' : 'imgPrompt');
   const btn = $(kind === 'video' ? 'btnEnhanceVid' : 'btnEnhanceImg');
   if (!el) return;
@@ -7428,8 +7500,12 @@ async function enhancePlayPrompt(kind){
   if (btn) btn.disabled = true;
   try{
     const r = await _playApi('/v1/prompts/enhance', {method:'POST', body: JSON.stringify({prompt: orig, kind})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.enhanced) { el.value = r.enhanced; toast('✨ 已润色提示词', 'ok'); }
-  }catch(e){ toast('润色失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('润色失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -7551,6 +7627,7 @@ async function runImage(){
 
 async function estimatePlay(kind){
   if (_guardPlayViewer()) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const isVid = kind === 'video';
   const infoEl = $(isVid ? 'vidEstimateInfo' : 'imgEstimateInfo');
   if (infoEl) { infoEl.style.color = 'var(--muted)'; infoEl.textContent = '预检中…'; }
@@ -7567,6 +7644,7 @@ async function estimatePlay(kind){
       };
   try{
     const r = await _playApi('/v1/estimate', {method:'POST', body: JSON.stringify(payload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const parts = [
       `预计 ${r.total_credits} 积分`,
       r.credits_remaining !== null && r.credits_remaining !== undefined ? `剩余 ${r.credits_remaining}` : '不限额',
@@ -7580,6 +7658,7 @@ async function estimatePlay(kind){
       if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = `✗ ${why} · ` + parts.join(' · '); }
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (infoEl) { infoEl.style.color = 'var(--bad)'; infoEl.textContent = '预检失败：' + e.message; }
   }
 }
@@ -7797,12 +7876,15 @@ let _statusSeq = 0;
 let _statusInFlightGen = null;
 let _adminEventForbiddenKey = null;
 let _repoInFlight = false;
+let _repoSeq = 0;
 
 async function loadRepoStatus(force){
   if (_repoInFlight && !force) return;
+  const seq = ++_repoSeq;
   _repoInFlight = true;
   try{
     let s = await api('/admin/update/check' + (force ? '?force=true' : ''));
+    if (seq !== _repoSeq) return;
     _lastRepoStatus = s;
     const repoUrl = /^https?:\/\//i.test(s.repo_url || '') ? String(s.repo_url) : '';
     for (const id of ['repoHomeLink','repoPanelLink','repoFooterLink']) {
@@ -7863,9 +7945,10 @@ async function loadRepoStatus(force){
     if (box) box.innerHTML = html || '<span style="color:var(--muted)">暂无提交记录</span>';
     if (force) toast(state, sameRelease ? '' : s.up_to_date === true ? 'ok' : 'warn');
   }catch(e){
+    if (seq !== _repoSeq) return;
     if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
   }finally{
-    _repoInFlight = false;
+    if (seq === _repoSeq) _repoInFlight = false;
   }
 }
 
@@ -8143,11 +8226,13 @@ async function runStorageCleanup(){
   const btn = $('btnStorageCleanup');
   const mediaOption = $('storageCleanupIncludeMedia');
   if (btn.disabled) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const query = '?include_media=' + mediaOption.checked;
   btn.disabled = mediaOption.disabled = true;
   const en = LANG === 'en';
   try{
     const p = await api('/admin/storage/cleanup/preview' + query);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const { eligible_temp: temp, eligible_media: media, eligible_thumbs: thumbs } = p;
     if (p.failures) {
       toast(en ? 'Storage scan was incomplete; no cleanup was run.' : '存储扫描不完整，未执行清理。', 'warn');
@@ -8165,7 +8250,9 @@ async function runStorageCleanup(){
             : '超过 ' + p.media_retention_days + ' 天的媒体原件可能被永久删除。')
       : (en ? 'Media originals will not be deleted.' : '不会删除媒体原件。');
     if (!confirm(summary + '\n\n' + scope + (en ? '\nRun cleanup now?' : '\n现在执行清理？'))) return;
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const r = await api('/admin/storage/cleanup' + query, {method: 'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const done = en
       ? 'Removed: ' + r.removed_temp + ' downloads, ' + r.removed_media + ' originals, ' + r.removed_thumbs + ' orphaned previews.'
       : '已清理：临时下载 ' + r.removed_temp + ' 项，媒体原件 ' + r.removed_media + ' 项，孤立缩略图 ' + r.removed_thumbs + ' 项。';
@@ -8173,6 +8260,7 @@ async function runStorageCleanup(){
     loadStatus();
     if (typeof loadMedia === 'function') loadMedia();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast((en ? 'Storage cleanup failed: ' : '清理失败：') + e.message, 'bad');
   }finally{
     btn.disabled = mediaOption.disabled = false;
@@ -8388,8 +8476,10 @@ async function clearChatCache(){
 async function exportBackup(){
   const includeSecrets = !!$('bkIncludeSecrets')?.checked;
   if (includeSecrets && !confirm('确定导出包含明文 Cookie、子密钥与代理密码的完整备份？请妥善离线保管。')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const data = await api('/admin/backup/export', {method:'POST', body: JSON.stringify({include_secrets: includeSecrets})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json;charset=utf-8'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -8398,7 +8488,10 @@ async function exportBackup(){
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
     toast('备份文件已导出', 'ok');
-  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('导出失败：' + e.message, 'bad');
+  }
 }
 
 async function importBackupFile(input){
@@ -8406,13 +8499,19 @@ async function importBackupFile(input){
   if (!f) return;
   const mode = $('bkImportMode')?.value || 'merge';
   if (mode === 'replace' && !confirm('覆盖导入将替换现有账号/密钥/代理/收藏配置，确定继续？')) { input.value = ''; return; }
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const text = await f.text();
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const bundle = JSON.parse(text);
     const r = await api('/admin/backup/import', {method:'POST', body: JSON.stringify({backup: bundle, mode})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 恢复完成（${mode}）：账号 ${r.imported?.accounts || 0}、密钥 ${r.imported?.api_keys || 0}、代理 ${r.imported?.proxies || 0}`, 'ok');
     refreshAll();
-  }catch(e){ toast('恢复失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('恢复失败：' + e.message, 'bad');
+  }
   finally{ input.value = ''; }
 }
 
@@ -8470,20 +8569,33 @@ async function testS3Config(){
   }catch(e){ toast('测试失败：' + e.message, 'bad'); }
 }
 
+let _s3SyncInFlight = false;
 async function syncAllMediaToS3(){
+  if (_s3SyncInFlight) return;
   if (!confirm('将本地尚未同步的媒体文件补传至已启用的 S3/R2（单次最多 50 个）？')) return;
+  _s3SyncInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/storage/s3/sync-all', {method:'POST', body: JSON.stringify({limit: 50, force: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`补传完成：成功 ${r.synced || 0}，跳过 ${r.skipped || 0}，失败 ${r.failed || 0}`, r.failed ? 'warn' : 'ok');
     if (typeof loadMedia === 'function') loadMedia();
-  }catch(e){ toast('补传失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('补传失败：' + e.message, 'bad');
+  }finally{ _s3SyncInFlight = false; }
 }
 
+let _selfCheckInFlight = false;
 async function runSelfCheck(){
+  if (_selfCheckInFlight) return;
+  _selfCheckInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const box = $('selfCheckBox');
   if (box) { box.style.display = 'block'; box.textContent = '正在执行全站体检…'; }
   try{
     const d = await api('/admin/self-check');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!box) return;
     const scoreCls = d.score >= 85 ? 'ok' : d.score >= 60 ? 'warn' : 'bad';
     const rows = (d.checks || []).map(c => {
@@ -8494,8 +8606,9 @@ async function runSelfCheck(){
     }).join('');
     box.innerHTML = `<div style="margin-bottom:6px"><b>体检评分：</b><span class="badge ${scoreCls} mono">${d.score}/100</span></div>${rows}`;
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (box) box.textContent = '体检失败：' + e.message;
-  }
+  }finally{ _selfCheckInFlight = false; }
 }
 
 async function exportAnalyticsCsv(){
@@ -8571,12 +8684,20 @@ async function addNode(){
     loadNodes();
   }catch(e){ toast('添加失败：' + e.message, 'bad'); }
 }
+let _testAllNodesInFlight = false;
 async function testAllNodes(){
+  if (_testAllNodesInFlight) return;
+  _testAllNodesInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/nodes/test-all', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`节点批量测速完成：在线 ${r.online || 0} / 离线 ${r.offline || 0}（共 ${r.total || 0}）`, (r.offline || 0) > 0 ? 'warn' : 'ok');
     loadNodes();
-  }catch(e){ toast('批量测速失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('批量测速失败：' + e.message, 'bad');
+  }finally{ _testAllNodesInFlight = false; }
 }
 async function testNode(encId){
   try{

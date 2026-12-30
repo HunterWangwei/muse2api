@@ -409,13 +409,18 @@ async function recoverErrorAccounts(){
   const errCnt = accounts.filter(a => a.enabled && a.ok === false).length;
   if (!errCnt) return toast('当前没有异常账号', 'warn');
   if (!confirm(`确定逐个探测并尝试恢复当前 ${errCnt} 个异常账号？`)) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnRecoverErrorAccs');
   if (btn) btn.disabled = true;
   try{
     const r = await api('/admin/accounts/recover-errors', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`已探测 ${r.tested || 0} 个：恢复 ${r.recovered || 0} 个，仍异常 ${r.still_failed || 0} 个`, r.recovered > 0 ? 'ok' : 'warn');
     loadPool();
-  }catch(e){ toast('恢复探测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('恢复探测失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -627,22 +632,27 @@ async function keepaliveOne(id){
 async function testAllAccounts(){
   const list = accounts.filter(a => a.enabled);
   if (!list.length) return toast('没有已启用的账号', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnTestAll');
   const origTxt = btn ? btn.textContent : '';
   if (btn) btn.disabled = true;
   let okCount = 0, failCount = 0;
   try{
     for (let i = 0; i < list.length; i++){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const a = list[i];
       if (btn) btn.textContent = `测试 ${i + 1}/${list.length}…`;
       try{
         const r = await api(`/admin/accounts/${encodeURIComponent(a.id)}/test`, {method:'POST'});
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         if (r && r.ok) okCount++;
         else failCount++;
       }catch(_){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failCount++;
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量测试完成：有效 ${okCount} 个${failCount ? `，异常 ${failCount} 个` : ''}`, failCount ? 'warn' : 'ok');
     loadPool();
   }finally{
@@ -653,21 +663,26 @@ async function testAllAccounts(){
 async function queryAllQuotas(){
   const list = accounts.filter(a => a.enabled);
   if (!list.length) return toast('没有已启用的账号', 'warn');
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnQuotaAll');
   const origTxt = btn ? btn.textContent : '';
   if (btn) btn.disabled = true;
   let okCount = 0, failCount = 0;
   try{
     for (let i = 0; i < list.length; i++){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       const a = list[i];
       if (btn) btn.textContent = `查额度 ${i + 1}/${list.length}…`;
       try{
         await api(`/admin/accounts/${encodeURIComponent(a.id)}/quota`, {method:'POST'});
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         okCount++;
       }catch(_){
+        if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
         failCount++;
       }
     }
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量查额度完成：成功 ${okCount} 个${failCount ? `，失败 ${failCount} 个` : ''}`, failCount ? 'warn' : 'ok');
     loadPool();
   }finally{
@@ -676,18 +691,23 @@ async function queryAllQuotas(){
 }
 
 async function keepaliveAll(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnKeepaliveAll');
   if (btn) { btn.disabled = true; btn.innerText = '保活执行中…'; }
   toast('正在唤醒无头浏览器，为账号池执行静默续期与保活…', 'warn');
   try{
     const r = await api('/admin/accounts/keepalive?force=true', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.status === 'busy') {
       toast('保活任务正在后台运行中，请稍候查看', 'warn');
     } else {
       toast(`✓ 成功保活 ${r.refreshed_count || 0} 个账号，跳过 ${r.skipped_count || 0} 个`, 'ok');
     }
     loadPool();
-  }catch(e){ toast('保活执行失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('保活执行失败：' + e.message, 'bad');
+  }
   finally{
     if (btn) { btn.disabled = false; btn.innerText = '⚡ 一键保活所有账号'; }
   }
@@ -827,29 +847,44 @@ async function testProxyEntry(encId){
   }catch(e){ toast('检测失败：' + e.message, 'bad'); }
 }
 
+let _failoverInFlight = false;
 async function failoverDeadProxies(){
+  if (_failoverInFlight) return;
+  _failoverInFlight = true;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const preview = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: true})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (!preview.migrated) {
       toast(preview.healthy_proxies ? '没有绑定失效代理的账号需要迁移' : '代理池暂无健康可用代理', 'warn');
       return;
     }
     if (!confirm(`检测到 ${preview.migrated} 个账号绑定了失效/禁用代理（跳过繁忙 ${preview.skipped_busy} 个），将轮询迁移至 ${preview.healthy_proxies} 个健康代理。确认执行？`)) return;
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const res = await api('/admin/proxies/failover', {method:'POST', body: JSON.stringify({dry_run: false})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`✓ 已故障转移 ${res.migrated} 个账号`, 'ok');
     loadPool();
     loadProxies();
-  }catch(e){ toast('故障转移失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('故障转移失败：' + e.message, 'bad');
+  }finally{ _failoverInFlight = false; }
 }
 
 async function testAllProxies(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const btn = $('btnTestAllProxies');
   if (btn) btn.disabled = true;
   try{
     const r = await api('/admin/proxies/test-all', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`批量检测完成：通过 ${r.passed || 0} / ${r.total || 0}`, (r.passed === r.total) ? 'ok' : 'warn');
     loadProxies();
-  }catch(e){ toast('批量检测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('批量检测失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 

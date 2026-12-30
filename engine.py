@@ -1340,15 +1340,14 @@ class MuseEngine:
         if not self.page:
             return
         try:
-            needs_nav = self.page.js("""(function(forChat){
+            _reset_js = """(function(forChat){
                 var d = document.querySelector('[role="dialog"]');
                 if (d) {
                     // 优先点明确的关闭按钮；视频查看器里第一个按钮可能是「下载」，不能盲点
                     var c = d.querySelector('button[aria-label*="close" i], button[aria-label*="关闭"], [data-testid*="close" i]');
                     if (c) c.click();
                     else if (d.querySelector('video')) {
-                        var t = document.activeElement || document.body;
-                        t.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true}));
+                        return 'close-viewer';
                     } else {
                         var b = d.querySelector('button');
                         if (b) b.click();
@@ -1368,7 +1367,11 @@ class MuseEngine:
                     return bubbleCount >= 24;
                 }
                 return (window.location.pathname !== '/thread/new') || bubbleCount > 0;
-            })(%s)""" % (self._ATTACHED_COUNT_JS, "true" if for_chat else "false"))
+            })(%s)""" % (self._ATTACHED_COUNT_JS, "true" if for_chat else "false")
+            needs_nav = self.page.js(_reset_js)
+            if needs_nav == "close-viewer":
+                self._close_viewer()
+                needs_nav = bool(self.page.js(_reset_js)) if for_chat else True
             if needs_nav:
                 self.page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
                 t_end = time.time() + 10.0
@@ -2419,14 +2422,19 @@ class MuseEngine:
         # Split into sentences so a trailing follow-up question ("需要我先写脚本吗？")
         # does not suppress an earlier explicit quota-exhaustion statement.
         statements = [
-            s.strip() for s in re.split(r"(?<=[。！？!?])\s*|\n+", clean)
+            s.strip() for s in re.split(
+                r"(?<=[。！？!?；;])\s*|(?<=\.)\s+|\n+|[，,](?=\s*(?:但|不过|然而|只是|而|暂未|尚未|仍未|\b(?:but|however|though|although|while)\b))",
+                clean,
+                flags=re.I,
+            )
             if s.strip() and not s.strip().endswith(("?", "？"))
         ]
         if not statements:
             return False
-        joined = " ".join(statements)
-        if re.search(r"(?:尚未|仍未|没有|未)(?:达|用完|耗尽)|\b(?:not|never|haven['’]t|hasn['’]t)\s+(?:yet\s+)?(?:reached|exhausted|exceeded|used up)\b", joined, re.I):
-            return False
+        neg_re = re.compile(
+            r"(?:尚未|仍未|没有|未)(?:达|用完|耗尽)|\b(?:not|never|haven['’]t|hasn['’]t)\s+(?:yet\s+)?(?:been\s+)?(?:reached|exhausted|exceeded|used up)\b",
+            re.I,
+        )
         recovery_re = re.compile(
             r"(?<!等)(?<!待)(?<!直到)(?:额度|配额)(?:已经?|刚)恢复(?!时间)(?!后)(?!再)|"
             r"(?<!等)(?<!待)(?<!直到)(?:额度|配额)(?:已经?)?恢复了(?!再)|"
@@ -2434,7 +2442,7 @@ class MuseEngine:
             re.I,
         )
         for sent in statements:
-            if recovery_re.search(sent):
+            if neg_re.search(sent) or recovery_re.search(sent):
                 continue
             if cls._QUOTA_EXHAUSTED_WEEKLY_RE.search(sent) or cls._QUOTA_EXHAUSTED_RE.search(sent):
                 return True
@@ -2709,10 +2717,11 @@ class MuseEngine:
         refs = list(reference_images or [])
         upload = None
         local = self._ensure_local() if hasattr(self, "_ensure_local") else None
+        deadline = time.monotonic() + timeout
         try:
             if refs:
                 if local is not None:
-                    local._active_deadline = time.monotonic() + timeout
+                    local._active_deadline = deadline
                     local._active_stop_event = stop_event
                 try:
                     upload = self._attach_images(refs)
@@ -2720,7 +2729,10 @@ class MuseEngine:
                     if local is not None:
                         local._active_deadline = None
                         local._active_stop_event = None
-            yield from self._chat_stream_turn(prompt, timeout, stop_event)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise MuseGenerationError("参考素材上传耗时已超出对话超时上限")
+            yield from self._chat_stream_turn(prompt, remaining, stop_event)
         except CDPConnectionClosed:
             self._close_page()
             raise MuseGenerationError("浏览器 CDP 连接已断开，请重试") from None
@@ -3486,7 +3498,7 @@ class MuseEngine:
                             ext_chk = self._pick_ext(mime, url, "video")
                             raise MuseGenerationError(f"期望生成视频，但提取成品未能识别为有效视频 ({effective_mime or ext_chk})，拒绝交付")
                     ext = self._pick_ext(effective_mime, url, expect)
-                    kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
+                    kind = "video" if ext in self._VIDEO_EXTS else "image"
                     if expect == "video" and kind != "video":
                         raise MuseGenerationError(f"期望生成视频，但提取成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
                     name = f"{uuid.uuid4().hex}{ext}"
@@ -3503,15 +3515,37 @@ class MuseEngine:
                 if not path:
                     raise MuseGenerationError("已生成但未能取回文件")
                 with open(path, "rb") as f:
-                    digest = hashlib.sha256(f.read()).hexdigest()
+                    raw = f.read()
+                digest = hashlib.sha256(raw).hexdigest()
                 if digest in upload_hashes:
                     os.remove(path)
                     log.warning("下载到的文件是本次上传的参考素材，忽略并继续等待")
                     baseline_sources |= {att.get(k) for k in ("src", "vSrc", "iSrc") if att.get(k)}
                     time.sleep(0.1)
                     continue
-                ext = os.path.splitext(path)[1].lower() or ".bin"
-                kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
+                sniffed = _sniff_mime(raw)
+                raw_ext = os.path.splitext(path)[1].lower()
+                if expect == "video":
+                    if sniffed and not sniffed.startswith("video/"):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        raise MuseGenerationError(f"期望生成视频，但下载成品类型为非视频 ({sniffed})，拒绝交付")
+                    if not sniffed and raw_ext not in self._VIDEO_EXTS:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        raise MuseGenerationError(f"期望生成视频，但下载成品未能识别为有效视频 ({raw_ext or '.bin'})，拒绝交付")
+                elif expect == "image" and sniffed and not sniffed.startswith("image/"):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    raise MuseGenerationError(f"期望生成图片，但下载成品类型为非图片 ({sniffed})，拒绝交付")
+                ext = self._pick_ext(sniffed, path, expect) if sniffed else (raw_ext or ".bin")
+                kind = "video" if ext in self._VIDEO_EXTS else "image"
                 if expect == "video" and kind != "video":
                     try:
                         os.remove(path)
@@ -3521,7 +3555,7 @@ class MuseEngine:
                 name = f"{uuid.uuid4().hex}{ext}"
                 dst = os.path.join(self.cfg.media_dir, name)
                 shutil.move(path, dst)
-                return {"path": dst, "filename": name, "size": os.path.getsize(dst), "ext": ext, "mime": "",
+                return {"path": dst, "filename": name, "size": len(raw), "ext": ext, "mime": sniffed or "",
                         "kind": kind,
                         "via": "download", "attachment": att.get("tid"),
                         "w": att.get("w"), "h": att.get("h")}
@@ -3532,17 +3566,22 @@ class MuseEngine:
                     self._close_viewer()
         raise MuseGenerationError("页面只返回了本次上传的参考素材，未出现新的生成结果")
 
+    _VIDEO_EXTS = (".mp4", ".webm", ".mov", ".avi", ".flv", ".3gp", ".ts")
+
     @staticmethod
     def _pick_ext(mime: str, url: str, expect: str) -> str:
+        from urllib.parse import urlsplit
         m = (mime or "").lower()
-        for key, ext in (("mp4", ".mp4"), ("webm", ".webm"), ("quicktime", ".mov"), ("png", ".png"),
-                         ("jpeg", ".jpg"), ("jpg", ".jpg"), ("webp", ".webp"),
+        for key, ext in (("mp4", ".mp4"), ("webm", ".webm"), ("quicktime", ".mov"),
+                         ("x-msvideo", ".avi"), ("x-flv", ".flv"), ("3gpp", ".3gp"), ("mp2t", ".ts"),
+                         ("png", ".png"), ("jpeg", ".jpg"), ("jpg", ".jpg"), ("webp", ".webp"),
                          ("gif", ".gif")):
             if key in m:
                 return ext
-        for e in (".mp4", ".webm", ".mov", ".png", ".jpg", ".webp"):
-            if e in (url or "").lower():
-                return e
+        allowed_exts = {".mp4", ".webm", ".mov", ".avi", ".flv", ".3gp", ".ts", ".png", ".jpg", ".webp", ".gif"}
+        path_ext = os.path.splitext(urlsplit(url or "").path.lower())[1]
+        if path_ext in allowed_exts:
+            return path_ext
         return ".mp4" if expect == "video" else ".png"
 
     def _debug_dump(self, tag: str):

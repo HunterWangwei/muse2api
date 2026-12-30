@@ -46,6 +46,8 @@ function resetSessionState(){
   ++_sessionGen;
   if (typeof taskLoadSequence !== 'undefined') ++taskLoadSequence;
   if (typeof _adminEventForbiddenKey !== 'undefined') _adminEventForbiddenKey = null;
+  if (typeof _repoSeq !== 'undefined') ++_repoSeq;
+  if (typeof _repoInFlight !== 'undefined') _repoInFlight = false;
   if (typeof _statusInFlightGen !== 'undefined') _statusInFlightGen = null;
   if (typeof stopChat === 'function') stopChat();
   if ($('imgBtn')) { $('imgBtn').disabled = false; $('imgBtn').textContent = '开始生成图片'; }
@@ -82,6 +84,9 @@ function resetSessionState(){
   if (typeof _snippetKey !== 'undefined') _snippetKey = '';
   if (typeof _snippetLabel !== 'undefined') _snippetLabel = '';
   if ($('snippetCode')) $('snippetCode').textContent = '';
+  if (typeof closeMediaPreview === 'function') closeMediaPreview();
+  document.querySelectorAll('dialog[open]').forEach(dlg => { try { dlg.close(); } catch (_) {} });
+  if ($('bakCopyBtn')) $('bakCopyBtn').style.display = 'none';
   if ($('batchAkResult')) { $('batchAkResult').value = ''; $('batchAkResult').style.display = 'none'; }
   if ($('cmdText')) $('cmdText').textContent = '';
   if ($('roleViewerPill')) $('roleViewerPill').style.display = 'none';
@@ -209,14 +214,16 @@ async function api(path, opts){
   opts = opts || {};
   opts.headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
   const requestKey = KEY;
-  const checksAuth = ['/admin/status', '/admin/accounts', '/admin/apikey'].includes(path);
+  const method = String(opts.method || 'GET').toUpperCase();
+  const cleanPath = String(path || '').split('?')[0];
+  const checksAuth = method === 'GET' && ['/admin/status', '/admin/accounts', '/admin/apikey'].includes(cleanPath);
   if (requestKey) opts.headers['Authorization'] = 'Bearer ' + requestKey;
   const r = await fetch(path, opts);
   const txt = await r.text();
   let data; try { data = JSON.parse(txt); } catch(e){ data = null; }
   // Public update checks, proxy errors and responses for previous keys cannot prove login.
   if (checksAuth && requestKey === KEY){
-    if (r.status === 401) setAuth(false);
+    if (r.status === 401 || (r.status === 403 && (cleanPath === '/admin/status' || cleanPath === '/admin/accounts'))) setAuth(false);
     else if (r.ok && data) setAuth(true);
   }
   if (r.status === 401){
@@ -695,6 +702,7 @@ function openBatchApiKeyDialog(){
 }
 
 async function submitBatchApiKeys(){
+  const myGen = _sessionGen;
   const btn = $('bakSubmitBtn');
   if (btn) btn.disabled = true;
   const payload = {
@@ -706,12 +714,16 @@ async function submitBatchApiKeys(){
   };
   try{
     const r = await api('/admin/apikeys/batch', {method:'POST', body: JSON.stringify(payload)});
+    if (_sessionGen !== myGen) return;
     const lines = (r.api_keys || []).map(k => `${k.name}: ${k.key}`).join('\n');
     if ($('batchAkResult')) { $('batchAkResult').value = lines; $('batchAkResult').style.display = ''; }
     if ($('bakCopyBtn')) $('bakCopyBtn').style.display = '';
     toast(`✓ 已批量生成 ${r.count || 0} 个子密钥`, 'ok');
     loadApiKeys();
-  }catch(e){ toast('批量生成失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (_sessionGen !== myGen) return;
+    toast('批量生成失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 

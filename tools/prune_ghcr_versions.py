@@ -128,8 +128,9 @@ def main() -> int:
     if not args.token:
         p.error("--token is required (or set GHCR_TOKEN / GITHUB_TOKEN)")
 
-    image_repo = f"{args.owner}/{args.package}".lower()
-    versions = list_versions("https://api.github.com", args.scope, args.owner, args.package, args.token)
+    pkg_lc = args.package.lower()
+    image_repo = f"{args.owner}/{pkg_lc}".lower()
+    versions = list_versions("https://api.github.com", args.scope, args.owner, pkg_lc, args.token)
     root_digests, kept_labels = choose_protected_roots(versions, args.keep_releases)
     bearer = get_bearer(args.owner, args.token, image_repo)
     protected_digests = collect_referenced_digests(image_repo, root_digests, bearer)
@@ -162,7 +163,7 @@ def main() -> int:
         url = (
             (f"https://api.github.com/users/{owner_q}" if args.scope == "user" else f"https://api.github.com/orgs/{owner_q}")
             + "/packages/container/"
-            f"{urllib.parse.quote(args.package, safe='')}/versions/{v['id']}"
+            f"{urllib.parse.quote(pkg_lc, safe='')}/versions/{v['id']}"
         )
         for attempt in range(3):
             try:
