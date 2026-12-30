@@ -176,6 +176,7 @@ def probe_video(media_dir: str, name: str) -> dict:
                 "-protocol_whitelist", "file",
                 "-print_format", "json",
                 "-show_format", "-show_streams",
+                "-f", fmt,
                 str(source),
             ], capture_output=True, text=True, timeout=15)
         if proc.returncode != 0:
@@ -257,14 +258,15 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
             with tempfile.NamedTemporaryFile(dir=media_root, suffix=".png", delete=False) as f:
                 temporary = Path(f.name)
             if duration > 180.0:
-                step = duration / (total_frames + 1)
-                cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                       "-protocol_whitelist", "file", "-threads", "1"]
+                safe_dur = max(1.0, duration - 1.0)
+                step = safe_dur / (total_frames + 1)
+                cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
                 for idx in range(total_frames):
-                    ts = max(0.0, round(step * (idx + 1), 3))
-                    cmd.extend(["-ss", f"{ts:.3f}", "-f", fmt, "-i", str(source)])
+                    ts = min(safe_dur, max(0.0, round(step * (idx + 1), 3)))
+                    cmd.extend(["-protocol_whitelist", "file", "-threads", "1", "-ss", f"{ts:.3f}", "-f", fmt, "-i", str(source)])
                 scales = "".join(
-                    f"[{i}:v:0]scale=w=320:h=-2:force_original_aspect_ratio=decrease[v{i}];"
+                    f"[{i}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,"
+                    f"scale=w=320:h=-2:force_original_aspect_ratio=decrease[v{i}];"
                     for i in range(total_frames)
                 )
                 concat_in = "".join(f"[v{i}]" for i in range(total_frames))
@@ -278,6 +280,15 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
                     "-vf", vf, "-frames:v", "1", str(temporary),
                 ]
             proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45)
+            if (proc.returncode != 0 or not temporary.is_file() or not temporary.stat().st_size) and duration > 180.0:
+                # Fallback if any seek landed past video stream EOF.
+                fb_cmd = [
+                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    "-protocol_whitelist", "file", "-f", fmt, "-threads", "1",
+                    "-i", str(source), "-map", "0:v:0", "-an", "-sn",
+                    "-vf", vf, "-frames:v", "1", str(temporary),
+                ]
+                proc = subprocess.run(fb_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45)
             if proc.returncode != 0 or not temporary.is_file() or not temporary.stat().st_size:
                 raise ThumbnailUnavailable("Could not generate contact sheet")
             temporary.replace(target)

@@ -195,13 +195,17 @@ function clearMuse2apiFromCanvasIdb(){
 }
 
 async function loadCanvasInfo(autoMount){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   renderCanvasKeySelect();
   const badge = $('canvasStatusBadge');
   const wrap = $('canvasFrameWrap');
   const miss = $('canvasUnavailableBox');
   try {
-    _canvasInfo = await api('/admin/canvas/info');
+    const info = await api('/admin/canvas/info');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    _canvasInfo = info;
   } catch (e) {
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
     return;
   }
@@ -237,7 +241,9 @@ async function loadCanvasInfo(autoMount){
 }
 
 async function syncAndLoadCanvas(reloadFrame){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
@@ -252,6 +258,7 @@ async function syncAndLoadCanvas(reloadFrame){
     return;
   }
   await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const frame = $('canvasFrame');
   if (frame) {
     if (reloadFrame || !_canvasMounted || !frame.getAttribute('src')) {
@@ -263,7 +270,9 @@ async function syncAndLoadCanvas(reloadFrame){
 }
 
 async function openCanvasRoute(route){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
@@ -276,6 +285,7 @@ async function openCanvasRoute(route){
     return;
   }
   await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const frame = $('canvasFrame');
   if (frame && _canvasInfo && _canvasInfo.mode === 'embedded') {
     frame.src = target + '?_m2a=' + Date.now();
@@ -284,13 +294,14 @@ async function openCanvasRoute(route){
 }
 
 async function openCanvasFullscreen(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
     return;
   }
-  await syncMuse2apiToCanvasIdb(creds);
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
     if (ext && ext !== '#') {
@@ -299,6 +310,12 @@ async function openCanvasFullscreen(){
       return;
     }
   }
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未挂载内置无限画布静态产物', 'warn');
+    return;
+  }
+  await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   window.open('/canvas', '_blank', 'noopener,noreferrer');
 }
 

@@ -16,14 +16,21 @@ function clearChatHistory(){
 }
 
 async function loadTemplates(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/templates');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     _playTemplates = Array.isArray(d.templates) ? d.templates : [];
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     try{
       const d2 = await _playApi('/v1/templates');
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       _playTemplates = Array.isArray(d2.data) ? d2.data : [];
-    }catch(__){ _playTemplates = []; }
+    }catch(__){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+      _playTemplates = [];
+    }
   }
   const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
   for (const [kind, id] of Object.entries(map)) {
@@ -46,6 +53,7 @@ function renderTemplatesTable(){
     body.innerHTML = '<tr><td colspan="5" class="empty">暂无模板</td></tr>';
     return;
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const vars = Array.isArray(t.variables) && t.variables.length
@@ -53,9 +61,11 @@ function renderTemplatesTable(){
       : '';
     const act = t.builtin
       ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
-      : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
-        `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
-        `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
+      : isViewer
+        ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button>`
+        : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
+          `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
+          `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b>${vars}</td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
@@ -287,10 +297,13 @@ async function runChat(){
   box.className = 'result show';
   box.innerHTML = '<span class="spin"></span>正在建立流式对话连接…';
   const t0 = performance.now();
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   let ttft = null;
   let full = '';
+  let reader = null;
   try{
     const refImgs = await _readFilesAsDataUrls('chatRefs', 5);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const msgContent = refImgs.length
       ? [{type: 'text', text: prompt}, ...refImgs.map(u => ({type: 'image_url', image_url: {url: u}}))]
       : prompt;
@@ -307,12 +320,17 @@ async function runChat(){
       signal: ctrl.signal,
       body: JSON.stringify({model: 'muse-spark', stream: true, messages: reqMessages}),
     });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) {
+      res.body?.cancel?.().catch(() => {});
+      return;
+    }
     _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
       const txt = await res.text();
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       throw new Error(`HTTP ${res.status}: ${txt.slice(0, 200)}`);
     }
-    const reader = res.body.getReader();
+    reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
     const pre = document.createElement('pre');
@@ -324,6 +342,7 @@ async function runChat(){
     box.replaceChildren(meta, pre);
     while (true) {
       const {value, done} = await reader.read();
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       if (done) break;
       buf += decoder.decode(value, {stream: true});
       const lines = buf.split('\n');
@@ -354,6 +373,7 @@ async function runChat(){
       _updateChatTurnBadge();
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (e.name === 'AbortError') {
       if (!full) box.innerHTML = '<b style="color:var(--warn)">已手动停止</b>';
       else box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
@@ -361,9 +381,12 @@ async function runChat(){
       box.innerHTML = `<b style="color:var(--bad)">✗ 对话失败</b><pre class="out">${esc(e.message)}</pre>`;
     }
   }finally{
+    if (reader) { try { reader.cancel().catch(() => {}); } catch(_) {} }
     if (_chatAbort === ctrl) _chatAbort = null;
-    btn.disabled = false;
-    if (stopBtn) stopBtn.style.display = 'none';
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false;
+      if (stopBtn) stopBtn.style.display = 'none';
+    }
   }
 }
 
@@ -679,7 +702,9 @@ async function runVideo(){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{
-    btn.disabled = false; btn.textContent = '开始生成视频';
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false; btn.textContent = '开始生成视频';
+    }
   }
 }
 

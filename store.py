@@ -920,7 +920,7 @@ class Store:
                         a["circuit_open_until"] = now + self.CIRCUIT_BREAKER_COOLDOWN_SEC
                         a["circuit_reason"] = (reason or "连续失败触发熔断")[:160]
                 _write(self.cfg.accounts_file, self.accounts)
-                return a
+                return copy.deepcopy(a)
             return None
 
     def clear_circuit_breaker(self, aid: str) -> bool:
@@ -1117,8 +1117,13 @@ class Store:
                         a["expires_at"] = account_expiry(
                             ce, a.get("expiry_anchor") or a.get("created_at"))
                     _write(self.cfg.accounts_file, self.accounts)
-                    return a
+                    return copy.deepcopy(a)
         return None
+
+    def snapshot_accounts(self) -> list[dict]:
+        """Thread-safe deep snapshot of accounts list."""
+        with _LOCK:
+            return [copy.deepcopy(a) for a in self.accounts]
 
     def stats(self) -> dict:
         with _LOCK:
@@ -1160,7 +1165,7 @@ class Store:
                     self.tasks.pop(old["id"], None)
             _write(self.cfg.tasks_file, self.tasks)
             self._last_task_disk_write = time.monotonic()
-            return t
+            return dict(t)
 
     def active_task_count(self) -> int:
         with _LOCK:
@@ -1198,7 +1203,7 @@ class Store:
             if should_flush:
                 _write(self.cfg.tasks_file, self.tasks)
                 self._last_task_disk_write = now_mono
-            return t
+            return dict(t)
 
     def has_active_tasks(self) -> bool:
         with _LOCK:
@@ -2137,6 +2142,26 @@ class Store:
             raise ValueError("覆盖模式 (replace) 仅接受含完整凭据的备份 (include_secrets=true)，请改用合并模式 (merge) 或导出完整备份")
         counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0, "templates": 0, "s3": 0, "nodes": 0}
         with _LOCK:
+            # Pre-validate api_keys before mutating accounts/disk to prevent partial overwrites on error.
+            validated_api_keys: list[dict] | None = None
+            if isinstance(bundle.get("api_keys"), list):
+                raw_ak_list = bundle["api_keys"]
+                incoming_keys = [k for k in raw_ak_list if isinstance(k, dict) and k.get("id")]
+                if mode == "replace":
+                    if len(incoming_keys) != len(raw_ak_list) or any(not isinstance(k.get("key"), str) or not k.get("key").strip() for k in incoming_keys):
+                        raise ValueError("覆盖模式 (replace) 中存在无效的 api_keys 条目（缺少 id 或有效 key）")
+                validated_api_keys = []
+                for k in incoming_keys:
+                    item = dict(k)
+                    if mode == "replace" or item.get("key"):
+                        for cf in ("credits_used", "use_count", "daily_count", "monthly_count"):
+                            if cf in item and item[cf] is not None:
+                                try:
+                                    item[cf] = max(0, int(item[cf]))
+                                except (TypeError, ValueError):
+                                    raise ValueError(f"api_keys.{cf} 必须是非负整数") from None
+                    validated_api_keys.append(item)
+
             if isinstance(bundle.get("accounts"), list):
                 incoming_accs = [a for a in bundle["accounts"] if isinstance(a, dict) and a.get("id")]
                 if mode == "replace":
@@ -2148,11 +2173,21 @@ class Store:
                         item["cookies_exp"] = ce
                         item["expires_at"] = account_expiry(ce, item.get("expiry_anchor") or item.get("created_at"))
                         item["groups"] = normalize_groups(item.get("groups"))
-                        if isinstance(item.get("proxy"), dict):
+                        if isinstance(item.get("proxy"), dict) and item["proxy"].get("server"):
                             item["proxy"] = dict(item["proxy"])
                             item["proxy"].pop("has_password", None)
-                        elif item.get("proxy") is not None:
+                        else:
                             item["proxy"] = {}
+                        if "priority" in item:
+                            try:
+                                item["priority"] = max(-10, min(100, int(item["priority"])))
+                            except (TypeError, ValueError):
+                                item["priority"] = 0
+                        if isinstance(item.get("preferred_kinds"), list):
+                            item["preferred_kinds"] = list(dict.fromkeys(
+                                str(x).strip().lower() for x in item["preferred_kinds"]
+                                if str(x).strip().lower() in ("chat", "image", "video")
+                            ))
                         new_accs.append(item)
                     self.accounts = new_accs
                     counts["accounts"] = len(new_accs)
@@ -2199,23 +2234,33 @@ class Store:
                             item["cookies_exp"] = ce
                             item["expires_at"] = account_expiry(ce, item.get("expiry_anchor") or item.get("created_at"))
                             item["groups"] = normalize_groups(item.get("groups"))
-                            if isinstance(item.get("proxy"), dict):
+                            if isinstance(item.get("proxy"), dict) and item["proxy"].get("server"):
                                 item["proxy"] = dict(item["proxy"])
                                 item["proxy"].pop("has_password", None)
+                            else:
+                                item["proxy"] = {}
+                            if "priority" in item:
+                                try:
+                                    item["priority"] = max(-10, min(100, int(item["priority"])))
+                                except (TypeError, ValueError):
+                                    item["priority"] = 0
+                            if isinstance(item.get("preferred_kinds"), list):
+                                item["preferred_kinds"] = list(dict.fromkeys(
+                                    str(x).strip().lower() for x in item["preferred_kinds"]
+                                    if str(x).strip().lower() in ("chat", "image", "video")
+                                ))
                             self.accounts.append(item)
                             by_id[aid] = item
                             counts["accounts"] += 1
                 _write(self.cfg.accounts_file, self.accounts)
 
-            if isinstance(bundle.get("api_keys"), list):
-                incoming_keys = [k for k in bundle["api_keys"] if isinstance(k, dict) and k.get("id")]
+            if validated_api_keys is not None:
                 if mode == "replace":
-                    valid_keys = [dict(k) for k in incoming_keys if k.get("key")]
-                    self.api_keys = valid_keys
-                    counts["api_keys"] = len(valid_keys)
+                    self.api_keys = validated_api_keys
+                    counts["api_keys"] = len(validated_api_keys)
                 else:
                     by_id = {k.get("id"): k for k in self.api_keys}
-                    for k in incoming_keys:
+                    for k in validated_api_keys:
                         kid = k["id"]
                         if kid in by_id:
                             target = by_id[kid]
@@ -2229,9 +2274,8 @@ class Store:
                                 target["key"] = k["key"]
                             counts["api_keys"] += 1
                         elif k.get("key"):
-                            item = dict(k)
-                            self.api_keys.append(item)
-                            by_id[kid] = item
+                            self.api_keys.append(k)
+                            by_id[kid] = k
                             counts["api_keys"] += 1
                 _write(self._api_keys_file, self.api_keys)
 
@@ -2268,9 +2312,17 @@ class Store:
                 _write(self._proxies_file, self.proxies)
 
             if isinstance(bundle.get("webhook"), dict) and bundle["webhook"]:
-                wh = dict(bundle["webhook"])
-                if mode == "merge" and not wh.get("secret") and self.webhook.get("secret"):
-                    wh["secret"] = self.webhook["secret"]
+                incoming_wh = dict(bundle["webhook"])
+                incoming_wh.pop("has_secret", None)
+                if mode == "merge":
+                    wh = dict(self.webhook or {})
+                    old_secret = wh.get("secret")
+                    wh.update(incoming_wh)
+                    if not incoming_wh.get("secret") and old_secret:
+                        wh["secret"] = old_secret
+                else:
+                    wh = incoming_wh
+                wh.pop("has_secret", None)
                 self.webhook = wh
                 _write(self._webhook_file, self.webhook)
                 counts["webhook"] = 1

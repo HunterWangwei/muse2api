@@ -122,6 +122,16 @@ def _sniff_mime(data: bytes) -> str | None:
         if brand.startswith(b"3g"):
             return "video/3gpp"
         return "video/mp4"
+    if data[:4] == b"RIFF" and data[8:12] == b"AVI ":
+        return "video/x-msvideo"
+    if data[:4] == b"FLV\x01":
+        return "video/x-flv"
+    if len(data) >= 377 and data[0] == 0x47 and data[188] == 0x47 and data[376] == 0x47:
+        return "video/mp2t"
+    if len(data) >= 8 and data[4:8] in (b"moov", b"mdat", b"free", b"wide", b"skip", b"pnot"):
+        box_size = int.from_bytes(data[:4], "big")
+        if box_size in (0, 1) or 8 <= box_size <= len(data):
+            return "video/quicktime"
     if data.startswith(b"\x1a\x45\xdf\xa3"):
         return "video/webm"
     if data.startswith(b"ID3") or data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
@@ -129,7 +139,10 @@ def _sniff_mime(data: bytes) -> str | None:
     if data[:2] in (b"\xff\xf1", b"\xff\xf9"):
         return "audio/aac"
     if data.startswith(b"OggS"):
-        return "audio/opus" if b"OpusHead" in data[:64] else "audio/ogg"
+        head = data[:128]
+        if b"theora" in head or b"VP80" in head:
+            return "video/ogg"
+        return "audio/opus" if b"OpusHead" in head else "audio/ogg"
     if data.startswith(b"fLaC"):
         return "audio/flac"
     if data.startswith(b"%PDF"):
@@ -1114,6 +1127,12 @@ class MuseEngine:
                         cur_cookies, cur_exp, proxy, proxy_options)
                 except MuseProxyError:
                     raise
+                except MuseAuthError as ot_auth_exc:
+                    one_tap_error = str(ot_auth_exc)
+                    cur_cookies.pop(ONE_TAP_COOKIE, None)
+                    cur_exp.pop(ONE_TAP_COOKIE, None)
+                    one_tap_pruned = True
+                    log.warning("【One-Tap 401 自愈】免密令牌已失效并自动剔除: %s", ot_auth_exc)
                 except Exception as ot_exc:
                     one_tap_error = str(ot_exc)
                     log.warning("【One-Tap 401 自愈】免密重登未通过: %s", ot_exc)
@@ -1417,14 +1436,16 @@ class MuseEngine:
             except (MuseAuthError, MuseProxyError) as e:
                 if isinstance(getattr(e, "cookies", None), dict) and e.cookies:
                     cookies = e.cookies
-                    expires = getattr(e, "cookies_exp", None) or expires
+                    if getattr(e, "cookies_exp", None) is not None:
+                        expires = e.cookies_exp
                     if account_id:
                         self._report_rotated_cookies(account_id, cookies, expires)
                 raise
             except MuseSessionUnavailable as e:
                 if e.cookies:
                     cookies = e.cookies
-                    expires = e.cookies_exp or expires
+                    if e.cookies_exp is not None:
+                        expires = e.cookies_exp
                     if e.rotated:
                         self._report_rotated_cookies(account_id, cookies, expires)
                 if account_id:
@@ -1434,7 +1455,8 @@ class MuseEngine:
             except Exception as e:
                 if isinstance(getattr(e, "cookies", None), dict) and e.cookies:
                     cookies = e.cookies
-                    expires = getattr(e, "cookies_exp", None) or expires
+                    if getattr(e, "cookies_exp", None) is not None:
+                        expires = e.cookies_exp
                     if account_id:
                         self._report_rotated_cookies(account_id, cookies, expires)
                 log.warning("预续签 /api/session 失败（继续尝试浏览器加载）: %s", e)
@@ -3455,7 +3477,15 @@ class MuseEngine:
                     continue
 
                 if data:
-                    ext = self._pick_ext(mime, url, expect)
+                    sniffed = _sniff_mime(data)
+                    effective_mime = sniffed or mime
+                    if expect == "video":
+                        if sniffed and not sniffed.startswith("video/"):
+                            raise MuseGenerationError(f"期望生成视频，但提取成品类型为非视频 ({sniffed})，拒绝交付")
+                        if not sniffed and not (mime or "").lower().startswith("video/"):
+                            ext_chk = self._pick_ext(mime, url, "video")
+                            raise MuseGenerationError(f"期望生成视频，但提取成品未能识别为有效视频 ({effective_mime or ext_chk})，拒绝交付")
+                    ext = self._pick_ext(effective_mime, url, expect)
                     kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
                     if expect == "video" and kind != "video":
                         raise MuseGenerationError(f"期望生成视频，但提取成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
@@ -3463,7 +3493,7 @@ class MuseEngine:
                     dst = os.path.join(self.cfg.media_dir, name)
                     with open(dst, "wb") as f:
                         f.write(data)
-                    return {"path": dst, "filename": name, "size": len(data), "ext": ext, "mime": mime,
+                    return {"path": dst, "filename": name, "size": len(data), "ext": ext, "mime": effective_mime,
                             "kind": kind,
                             "via": "blob", "attachment": att.get("tid"),
                             "w": out_w, "h": out_h}
@@ -3505,12 +3535,12 @@ class MuseEngine:
     @staticmethod
     def _pick_ext(mime: str, url: str, expect: str) -> str:
         m = (mime or "").lower()
-        for key, ext in (("mp4", ".mp4"), ("webm", ".webm"), ("png", ".png"),
+        for key, ext in (("mp4", ".mp4"), ("webm", ".webm"), ("quicktime", ".mov"), ("png", ".png"),
                          ("jpeg", ".jpg"), ("jpg", ".jpg"), ("webp", ".webp"),
                          ("gif", ".gif")):
             if key in m:
                 return ext
-        for e in (".mp4", ".webm", ".png", ".jpg", ".webp"):
+        for e in (".mp4", ".webm", ".mov", ".png", ".jpg", ".webp"):
             if e in (url or "").lower():
                 return e
         return ".mp4" if expect == "video" else ".png"

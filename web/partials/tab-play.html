@@ -21,7 +21,7 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',2)">英文翻译</button>
         <select id="tplSelectChat" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('chat')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
       </div>
       <div id="tplVarsChat" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -68,7 +68,7 @@
         <button type="button" class="ghost mini" id="btnEnhanceImg" onclick="enhancePlayPrompt('image')">✨ AI 润色</button>
         <select id="tplSelectImg" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('image')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('image')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('image')">存为模板</button>
       </div>
       <div id="tplVarsImg" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
@@ -108,7 +108,7 @@
         <button type="button" class="ghost mini" id="btnEnhanceVid" onclick="enhancePlayPrompt('video')">✨ AI 润色</button>
         <select id="tplSelectVid" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('video')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('video')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('video')">存为模板</button>
       </div>
       <div id="tplVarsVid" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">

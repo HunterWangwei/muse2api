@@ -282,11 +282,13 @@ function onTaskPageSizeChange(){
 
 function renderTaskHistoryScope(){
   const truncated = taskHistoryTotal > allTasks.length;
-  $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
-  $('taskHistoryScope').hidden = !truncated;
-  $('taskHistoryScope').textContent = LANG === 'en'
-    ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
-    : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+  if ($('btnLoadMoreTasks')) $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
+  if ($('taskHistoryScope')) {
+    $('taskHistoryScope').hidden = !truncated;
+    $('taskHistoryScope').textContent = LANG === 'en'
+      ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
+      : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+  }
 }
 function loadMoreTasks(){
   return loadTasks(Math.min(taskHistoryLimit * 2, MAX_TASK_HISTORY));

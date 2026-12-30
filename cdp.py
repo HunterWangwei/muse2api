@@ -45,7 +45,7 @@ class CDP:
         try:
             self.ws.settimeout(max(0.05, min(timeout, remaining)))
             raw = self.ws.recv()
-        except websocket.WebSocketTimeoutException:
+        except (websocket.WebSocketTimeoutException, TimeoutError):
             return None
         except websocket.WebSocketConnectionClosedException as exc:
             self.closed = True
@@ -72,7 +72,7 @@ class CDP:
                     if hasattr(self.ws, "settimeout"):
                         self.ws.settimeout(budget)
                     self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-                except websocket.WebSocketTimeoutException as exc:
+                except (websocket.WebSocketTimeoutException, TimeoutError) as exc:
                     raise TimeoutError(f"CDP {method} 超时") from exc
                 except websocket.WebSocketConnectionClosedException as exc:
                     self.closed = True

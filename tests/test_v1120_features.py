@@ -154,7 +154,7 @@ def test_feature1_mcp_v2_eight_tools():
     assert app.store.get_api_key(sub["id"]).get("daily_count", 0) == 0
 
     # Enhance consumes quota (1/1), second fails with isError=True
-    with patch.object(app, "_enhance_prompt_sync", return_value="shiny prompt"):
+    with patch.object(app, "_enhance_prompt_sync_ex", return_value=("shiny prompt", True)):
         r1 = asyncio.run(app.mcp_endpoint(
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "muse_enhance_prompt", "arguments": {"prompt": "cat", "kind": "image"}}},
             principal=p,

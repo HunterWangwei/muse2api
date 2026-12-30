@@ -80,7 +80,7 @@
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="ghost mini admin-only" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
-          <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
+          <label class="admin-only"><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
           <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
           <button type="button" class="ghost mini" onclick="runSelfCheck()">一键全站体检</button>
@@ -114,7 +114,7 @@
         </div>
         <div class="tblwrap"><table>
           <thead><tr>
-            <th style="width:28px"><input type="checkbox" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
+            <th style="width:28px"><input type="checkbox" class="admin-only" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
             <th>名称</th><th>密钥</th><th>允许模型</th><th>绑定账号</th><th>调用次数</th><th>启用</th><th>操作</th>
           </tr></thead>
           <tbody id="apiKeyBody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
@@ -129,11 +129,12 @@
               Webhook 消息通知
             </h3>
           </div>
-          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+          <div class="card-bar-right admin-only" style="display:flex;gap:8px;align-items:center">
             <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="whEnabled"> 启用通知</label>
           </div>
         </div>
         <div class="hint">当异步生图/生视频完成、失败或账号认证异常时，主动推送到飞书群机器人、Telegram 或自定义 HTTP JSON 接口（默认拦截内网地址防 SSRF）。</div>
+        <div class="admin-only">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:10px;margin-top:8px">
           <div>
             <label for="whFormat">通知格式</label>
@@ -177,6 +178,7 @@
           <span style="color:var(--muted)">–</span>
           <input type="text" id="whQuietEnd" value="08:00" placeholder="08:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰结束时间">
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
+        </div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="admin-only" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
@@ -259,7 +261,7 @@
         </div>
       </div>
 
-      <div class="card" id="backupPanel">
+      <div class="card admin-only" id="backupPanel">
         <h3>
           <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           配置备份与恢复
@@ -278,7 +280,7 @@
         </div>
       </div>
 
-      <div class="card" id="s3Panel" style="grid-column:1 / -1">
+      <div class="card admin-only" id="s3Panel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">对象存储（S3 / Cloudflare R2 / MinIO）</h3></div>
           <div class="card-bar-right"><label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="s3Enabled"> 启用自动同步</label></div>
@@ -311,7 +313,7 @@
           </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
-        <div class="nodes-add-grid">
+        <div class="nodes-add-grid admin-only">
           <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>

@@ -21,7 +21,9 @@ function dismissUpdateBanner(){
   if (_lastRepoStatus?.local_version) $('repoTopTxt').textContent = 'v' + _lastRepoStatus.local_version;
 }
 
-let _statusInFlight = false;
+let _statusSeq = 0;
+let _statusInFlightGen = null;
+let _adminEventForbiddenKey = null;
 let _repoInFlight = false;
 
 async function loadRepoStatus(force){
@@ -156,8 +158,10 @@ function onWebhookFormatChange(){
 
 async function loadWebhook(){
   if (!$('webhookPanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/webhook');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('whEnabled')) $('whEnabled').checked = !!d.enabled;
     if ($('whFormat')) $('whFormat').value = d.format || 'generic';
     if ($('whUrl')) $('whUrl').value = d.url || '';
@@ -173,7 +177,9 @@ async function loadWebhook(){
     onWebhookFormatChange();
     loadWebhookDeliveries();
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('whEnabled')) $('whEnabled').checked = false;
+    if ($('whQuietEnabled')) $('whQuietEnabled').checked = false;
     if ($('whUrl')) $('whUrl').value = '';
     if ($('whChatId')) $('whChatId').value = '';
     if ($('whSecret')) $('whSecret').value = '';
@@ -184,8 +190,10 @@ async function loadWebhook(){
 async function loadWebhookDeliveries(){
   const body = $('whDeliveriesBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/webhook/deliveries?limit=20');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const rows = d.deliveries || [];
     if (!rows.length){
       body.innerHTML = '<tr><td colspan="6" class="empty">暂无投递记录</td></tr>';
@@ -256,10 +264,12 @@ let _lastServerLogs = [];
 async function loadAuditLog(){
   const body = $('auditBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const cat = $('auditCategoryFilter')?.value || '';
     const qs = cat ? `?limit=100&category=${encodeURIComponent(cat)}` : '?limit=100';
     const d = await api('/admin/audit' + qs);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const events = d.events || [];
     _lastAuditEvents = events;
     if ($('auditCount')) $('auditCount').textContent = d.total ?? events.length;
@@ -279,6 +289,7 @@ async function loadAuditLog(){
       `<td>${esc(ev.detail || '—')}</td></tr>`
     ).join('');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     body.innerHTML = `<tr><td colspan="4" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -297,6 +308,7 @@ function exportAuditLog(){
 async function loadServerLogs(){
   const box = $('serverLogBox');
   if (!box) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const lvl = $('logLevelFilter')?.value || 'ALL';
     const q = ($('logSearch')?.value || '').trim();
@@ -304,6 +316,7 @@ async function loadServerLogs(){
     if (lvl && lvl !== 'ALL') params.set('level', lvl);
     if (q) params.set('q', q);
     const d = await api('/admin/logs?' + params.toString());
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const logs = d.logs || [];
     _lastServerLogs = logs;
     if ($('serverLogCount')) $('serverLogCount').textContent = d.total ?? logs.length;
@@ -313,6 +326,7 @@ async function loadServerLogs(){
     }
     box.textContent = logs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.textContent = `加载失败：${e.message}`;
   }
 }
@@ -403,11 +417,14 @@ function fmtUptime(sec){
 }
 
 /* ================= 总览刷新 ================= */
-async function loadStatus(){
-  if (_statusInFlight) return;
-  _statusInFlight = true;
+async function loadStatus(force = false){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  if (!force && _statusInFlightGen === myGen) return;
+  const mySeq = ++_statusSeq;
+  _statusInFlightGen = myGen;
   try{
     const d = await api('/admin/status');
+    if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
     renderGenerationQueue(d.generation_queue, d.config);
     $('pSvc').className = 'pill on';
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
@@ -434,6 +451,7 @@ async function loadStatus(){
     if ($('rtActiveTasks')) $('rtActiveTasks').textContent = String(d.active_tasks ?? 0);
     if ($('rtMediaBytes')) $('rtMediaBytes').textContent = d.media_bytes != null ? fmtBytes(d.media_bytes) : '—';
   }catch(e){
+    if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
     if (authOK === false){
       $('pSvc').className = 'pill';
       $('pSvc').innerHTML = '<span class="led"></span>服务 <b>待登录</b>';
@@ -442,7 +460,7 @@ async function loadStatus(){
       $('pSvc').innerHTML = '<span class="led"></span>服务 <b>' + esc(String(e.message).slice(0,28)) + '</b>';
     }
   }finally{
-    _statusInFlight = false;
+    if (mySeq === _statusSeq) _statusInFlightGen = null;
   }
 }
 
@@ -495,9 +513,11 @@ function renderAnRows(bodyId, rows){
 
 async function loadAnalytics(){
   if (!$('analyticsPanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const days = Number($('analyticsDays')?.value || 7);
     const d = await api('/admin/analytics?days=' + encodeURIComponent(days));
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const tot = d.totals || {};
     const kpis = $('analyticsKpis');
     if (kpis) {
@@ -539,8 +559,10 @@ async function loadAnalytics(){
 
 async function loadMaintenance(){
   if (!$('maintenancePanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/maintenance');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('mtInterval')) $('mtInterval').value = String(d.keepalive_interval_min || 15);
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
@@ -624,8 +646,10 @@ async function importBackupFile(input){
 
 async function loadS3Config(){
   if (!$('s3Panel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/storage/s3');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('s3Enabled')) $('s3Enabled').checked = !!d.enabled;
     if ($('s3Endpoint')) $('s3Endpoint').value = d.endpoint_url || '';
     if ($('s3Region')) $('s3Region').value = d.region || 'auto';
@@ -637,6 +661,7 @@ async function loadS3Config(){
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
     if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('s3Enabled')) $('s3Enabled').checked = false;
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
     if ($('s3Endpoint')) $('s3Endpoint').value = '';
@@ -722,24 +747,32 @@ async function exportAnalyticsCsv(){
 async function loadNodes(){
   const body = $('nodesBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/nodes');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const nodes = d.nodes || [];
     if ($('nodesCount')) $('nodesCount').textContent = nodes.length;
     if (!nodes.length){
       body.innerHTML = '<tr><td colspan="5" class="empty">暂无远端节点</td></tr>';
       return;
     }
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
     body.innerHTML = nodes.map(n => {
       const sid = esc(encodeURIComponent(String(n.id)));
       const st = n.status || {};
       const badge = !st.checked_at ? '<span class="badge mute">未测试</span>'
         : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
         : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
-      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
-        `<td><button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button></td></tr>`;
+      const acts = isViewer
+        ? '<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>'
+        : `<button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button>`;
+      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td><td>${acts}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+  }
 }
 
 $('nodesBody')?.addEventListener('click', (e) => {
@@ -792,6 +825,7 @@ async function delNode(encId){
 async function loadRequests(){
   const body = $('reqBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const st = $('reqStatusFilter')?.value || '';
     const q = ($('reqSearch')?.value || '').trim();
@@ -799,6 +833,7 @@ async function loadRequests(){
     if (st) params.set('status', st);
     if (q) params.set('q', q);
     const d = await api('/admin/requests?' + params.toString());
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const rows = d.requests || [];
     if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
     if (!rows.length){
@@ -812,7 +847,10 @@ async function loadRequests(){
         `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td>` +
         `<td class="mono" style="font-size:11px;color:var(--muted)">${esc(r.request_id || '—')}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+  }
 }
 
 let _adminEventAbort = null;
@@ -827,14 +865,29 @@ function stopAdminEventStream(){
 function startAdminEventStream(){
   if (!KEY && authOK !== true) return;
   if (authOK === false) return;
+  if (_adminEventForbiddenKey !== null && _adminEventForbiddenKey === KEY) return;
   if (_adminEventAbort) return;
   if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
   const ctrl = new AbortController();
   _adminEventAbort = ctrl;
+  const reqKey = KEY;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const liveEl = $('live');
   const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
   fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+      if (res.status === 401 || res.status === 403) {
+        _adminEventAbort = null;
+        if (res.status === 403) {
+          _adminEventForbiddenKey = reqKey;
+          if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
+          return;
+        }
+        if (typeof setAuth === 'function') setAuth(false);
+        if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
+        return;
+      }
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       _adminEventRetryMs = 5000;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
@@ -843,6 +896,10 @@ function startAdminEventStream(){
       let buf = '';
       while (true) {
         const {value, done} = await reader.read();
+        if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) {
+          try { reader.cancel().catch(() => {}); } catch(_) {}
+          return;
+        }
         if (done) break;
         buf += dec.decode(value, {stream: true});
         const frames = buf.split('\n\n');
@@ -858,7 +915,7 @@ function startAdminEventStream(){
       throw new Error('SSE closed');
     })
     .catch(() => {
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
       const wait = _adminEventRetryMs;
       _adminEventRetryMs = Math.min(30000, _adminEventRetryMs * 1.5);
@@ -874,7 +931,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function refreshAll(){
-  await loadStatus();
+  await loadStatus(true);
   if (authOK === false) return;
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   loadPool();
@@ -887,6 +944,7 @@ async function refreshAll(){
   } else if ($('apiKeyBody')) {
     $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
   }
+  if (typeof loadWebhookDeliveries === 'function') loadWebhookDeliveries();
   if (typeof loadAuditLog === 'function') loadAuditLog();
   if (typeof loadServerLogs === 'function') loadServerLogs();
   if (typeof loadTemplates === 'function') loadTemplates();

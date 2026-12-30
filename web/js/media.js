@@ -591,8 +591,10 @@ async function delSelectedMedia(){
 }
 
 async function loadMedia(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/media');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const ms = d.media || [];
     _allMedia = ms;
     const validNames = new Set(ms.map(m => m.name));
@@ -606,5 +608,8 @@ async function loadMedia(){
     $('sMedia').textContent = ms.length;
     renderMediaTagOptions();
     renderMedia();
-  }catch(e){ $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
+  }
 }

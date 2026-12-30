@@ -334,7 +334,7 @@ def test_round2_backend_security_and_frontend():
     # 5. images_edits async charges 1x (via charge_image_credit=True), sync charges n, pinned sub-keys skip federation
     app_src = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "charge_image_credit=True" in app_src
-    assert '_charge_credits(principal, "image", count=max(1, min(int(req_obj.n or 1), 4)))' in app_src
+    assert '_charge_credits(principal, "image", count=len(results))' in app_src or '_commit_reserved_credits(principal, _cr_res, "image", count=len(results))' in app_src
     assert "if allowed_ids is None and" in app_src
 
     # 6. /portal escapes HTML and handles IDB onblocked; /config.js wraps localStorage & checks muse2api_role

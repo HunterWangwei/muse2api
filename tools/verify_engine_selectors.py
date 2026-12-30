@@ -42,6 +42,8 @@ class FakeEngine:
         self.cfg = SimpleNamespace(media_dir="/tmp", profile_dir="/tmp")
 
     # 借用真方法
+    _ATT_JS = E.MuseEngine._ATT_JS
+    _COMPOSER_ROOTS_JS = E.MuseEngine._COMPOSER_ROOTS_JS
     attachments = E.MuseEngine.attachments
     _clear_attachments = E.MuseEngine._clear_attachments
 

@@ -95,8 +95,10 @@ function proxyStatus(account){
 }
 
 async function loadPool(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/accounts');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     accounts = d.accounts || [];
     const st = d.stats || {};
     $('sTotal').textContent = st.total ?? accounts.length;
@@ -174,6 +176,7 @@ async function loadPool(){
     }
     if (typeof renderApiKeys === 'function') renderApiKeys();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     $('poolBody').innerHTML = authOK === false
       ? '<tr><td colspan="10" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
       : `<tr><td colspan="10" class="empty">加载失败：${esc(e.message)}</td></tr>`;
@@ -694,7 +697,7 @@ async function toggleAcc(id, enabled){
   try{
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({enabled})});
     toast(enabled ? '已启用' : '已禁用', 'ok'); loadPool();
-  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); loadPool(); }
 }
 
 async function renameAcc(id, old){
@@ -749,8 +752,10 @@ let _proxies = [];
 async function loadProxies(){
   const body = $('proxyPoolBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/proxies');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     _proxies = d.proxies || [];
     if ($('proxyPoolCount')) $('proxyPoolCount').textContent = _proxies.length;
     if (!_proxies.length){
@@ -784,6 +789,7 @@ async function loadProxies(){
       </tr>`;
     }).join('');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -902,9 +908,10 @@ function openAccHealth(aid){
   if (!acc || !dlg) return;
   if ($('accHealthTitle')) $('accHealthTitle').textContent = `健康明细 · ${acc.label}`;
   if ($('ahAccountId')) $('ahAccountId').value = aid;
-  if ($('ahPriority')) $('ahPriority').value = String(acc.priority || 0);
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  if ($('ahPriority')) { $('ahPriority').value = String(acc.priority || 0); $('ahPriority').disabled = isViewer; }
   const pref = new Set(Array.isArray(acc.preferred_kinds) ? acc.preferred_kinds : []);
-  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); });
+  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); cb.disabled = isViewer; });
   const evBox = $('ahEventsList');
   if (evBox) {
     const evs = Array.isArray(acc.health_events) ? acc.health_events.slice().reverse() : [];

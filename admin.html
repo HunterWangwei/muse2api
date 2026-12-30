@@ -772,7 +772,7 @@
       </div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <button onclick="upgradeNow()" id="btnBannerUpgrade">⚡ 一键在线升级并重启</button>
+      <button class="admin-only" onclick="upgradeNow()" id="btnBannerUpgrade">⚡ 一键在线升级并重启</button>
       <button class="ghost mini" onclick="toggleRepoPanel()">查看更新内容</button>
       <button class="ghost mini" onclick="dismissUpdateBanner()">暂不提醒</button>
     </div>
@@ -789,7 +789,7 @@
     <div class="hint" id="repoStatusDesc" data-i18n="repo-status-desc">正在实时对比本地版本与 GitHub 官方仓库最新版本…（在线升级自动保留 <code>.env</code> 密钥与 <code>data/</code> 账号池及媒体数据）</div>
     <div id="repoCommitsBox" style="margin-top:10px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:10px 14px;font-size:12.5px"></div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <button onclick="upgradeNow()" id="btnRepoPull">⚡ 一键从 GitHub 在线更新并重启</button>
+      <button class="admin-only" onclick="upgradeNow()" id="btnRepoPull">⚡ 一键从 GitHub 在线更新并重启</button>
       <button class="ghost" onclick="loadRepoStatus(true)">🔍 立即重新检测更新</button>
       <a id="repoCommitsLink" href="https://github.com/hetun925/muse2api/commits/main" target="_blank" rel="noopener noreferrer" class="btnlike ghostlike" style="padding:7px 13px;font-size:12.5px">查看 GitHub 完整提交记录 ↗</a>
     </div>
@@ -1155,7 +1155,7 @@
       <!-- 方式三：粘贴导入 / 本机脚本 -->
       <div class="copt-panel" data-copt-panel="cli" role="tabpanel">
         <div class="hint">已经拿到 cookie 串的话，直接粘在这里导入（方式二手动复制的串也粘这里）。</div>
-        <div class="add-acc-grid" style="margin-top:10px">
+        <div class="add-acc-grid admin-only" style="margin-top:10px">
           <div class="add-acc-cookie">
             <label>Cookie 字符串</label>
             <textarea id="mCookie" rows="3" placeholder="hatch_sess=...; hatch_vml=..."></textarea>
@@ -1372,13 +1372,13 @@
           <button class="ghost mini icon-btn" onclick="loadMedia()" title="刷新" aria-label="刷新">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
-          <button class="ghost mini icon-btn" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
+          <button class="ghost mini icon-btn admin-only" id="btnSelectAllMedia" onclick="toggleSelectAllMedia()" title="全选" aria-label="全选">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </button>
           <button class="ghost mini admin-only" id="btnBatchFavMedia" onclick="batchFavoriteMedia(true)" style="display:none">批量收藏</button>
           <button class="ghost mini admin-only" id="btnBatchTagMedia" onclick="batchTagMedia()" style="display:none">批量打标</button>
           <button class="ghost mini admin-only" id="btnBatchCanvasMedia" onclick="batchSendMediaToCanvas()" style="display:none">发到画布</button>
-          <button class="ghost mini" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
+          <button class="ghost mini admin-only" id="btnDownloadZipMedia" onclick="downloadSelectedMediaZip()" style="display:none">打包下载 ZIP (<span id="zipMediaCount">0</span>)</button>
           <button class="danger mini icon-btn sel-del-btn admin-only" id="btnDelSelectedMedia" onclick="delSelectedMedia()" title="删除选中" aria-label="删除选中" style="display:none">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             <span id="selMediaCount">0</span>
@@ -1469,7 +1469,7 @@
         <button type="button" class="ghost mini" onclick="applyPlayPreset('chat',2)">英文翻译</button>
         <select id="tplSelectChat" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('chat')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('chat')">存为模板</button>
       </div>
       <div id="tplVarsChat" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -1516,7 +1516,7 @@
         <button type="button" class="ghost mini" id="btnEnhanceImg" onclick="enhancePlayPrompt('image')">✨ AI 润色</button>
         <select id="tplSelectImg" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('image')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('image')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('image')">存为模板</button>
       </div>
       <div id="tplVarsImg" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div id="playStagedRefBar" style="display:none;margin-top:8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:12px;align-items:center;gap:8px;flex-wrap:wrap"></div>
@@ -1556,7 +1556,7 @@
         <button type="button" class="ghost mini" id="btnEnhanceVid" onclick="enhancePlayPrompt('video')">✨ AI 润色</button>
         <select id="tplSelectVid" style="padding:4px 8px;font-size:12px;max-width:170px"><option value="">选择模板…</option></select>
         <button type="button" class="ghost mini" onclick="applyTemplate('video')">载入模板</button>
-        <button type="button" class="ghost mini" onclick="saveCurrentAsTemplate('video')">存为模板</button>
+        <button type="button" class="ghost mini admin-only" onclick="saveCurrentAsTemplate('video')">存为模板</button>
       </div>
       <div id="tplVarsVid" style="display:none;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)"></div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -1865,7 +1865,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="ghost mini admin-only" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
-          <label><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
+          <label class="admin-only"><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
           <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
           <button type="button" class="ghost mini" onclick="runSelfCheck()">一键全站体检</button>
@@ -1899,7 +1899,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </div>
         <div class="tblwrap"><table>
           <thead><tr>
-            <th style="width:28px"><input type="checkbox" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
+            <th style="width:28px"><input type="checkbox" class="admin-only" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
             <th>名称</th><th>密钥</th><th>允许模型</th><th>绑定账号</th><th>调用次数</th><th>启用</th><th>操作</th>
           </tr></thead>
           <tbody id="apiKeyBody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
@@ -1914,11 +1914,12 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
               Webhook 消息通知
             </h3>
           </div>
-          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+          <div class="card-bar-right admin-only" style="display:flex;gap:8px;align-items:center">
             <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="whEnabled"> 启用通知</label>
           </div>
         </div>
         <div class="hint">当异步生图/生视频完成、失败或账号认证异常时，主动推送到飞书群机器人、Telegram 或自定义 HTTP JSON 接口（默认拦截内网地址防 SSRF）。</div>
+        <div class="admin-only">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:10px;margin-top:8px">
           <div>
             <label for="whFormat">通知格式</label>
@@ -1962,6 +1963,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <span style="color:var(--muted)">–</span>
           <input type="text" id="whQuietEnd" value="08:00" placeholder="08:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰结束时间">
           <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
+        </div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button type="button" class="admin-only" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
@@ -2044,7 +2046,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </div>
       </div>
 
-      <div class="card" id="backupPanel">
+      <div class="card admin-only" id="backupPanel">
         <h3>
           <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           配置备份与恢复
@@ -2063,7 +2065,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
         </div>
       </div>
 
-      <div class="card" id="s3Panel" style="grid-column:1 / -1">
+      <div class="card admin-only" id="s3Panel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">对象存储（S3 / Cloudflare R2 / MinIO）</h3></div>
           <div class="card-bar-right"><label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="s3Enabled"> 启用自动同步</label></div>
@@ -2096,7 +2098,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           </div>
         </div>
         <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
-        <div class="nodes-add-grid">
+        <div class="nodes-add-grid admin-only">
           <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
           <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
           <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
@@ -2360,7 +2362,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
     <div id="ahEventsList" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;background:var(--bg2);margin-bottom:10px"></div>
     <div class="proxy-actions">
       <button type="button" class="ghost" onclick="$('accHealthDialog').close()">关闭</button>
-      <button type="submit">保存路由设置</button>
+      <button type="submit" class="admin-only">保存路由设置</button>
     </div>
   </form>
 </dialog>
@@ -3459,7 +3461,14 @@ let _sessionGen = 0;
 
 function resetSessionState(){
   ++_sessionGen;
+  if (typeof taskLoadSequence !== 'undefined') ++taskLoadSequence;
+  if (typeof _adminEventForbiddenKey !== 'undefined') _adminEventForbiddenKey = null;
+  if (typeof _statusInFlightGen !== 'undefined') _statusInFlightGen = null;
   if (typeof stopChat === 'function') stopChat();
+  if ($('imgBtn')) { $('imgBtn').disabled = false; $('imgBtn').textContent = '开始生成图片'; }
+  if ($('vidBtn')) { $('vidBtn').disabled = false; $('vidBtn').textContent = '开始生成视频'; }
+  if ($('chatBtn')) { $('chatBtn').disabled = false; }
+  if ($('chatStopBtn')) { $('chatStopBtn').style.display = 'none'; }
   if (typeof _chatTurns !== 'undefined') _chatTurns = [];
   if (typeof _updateChatTurnBadge === 'function') _updateChatTurnBadge();
   if (typeof _stagedPlayRefs !== 'undefined') {
@@ -3502,6 +3511,31 @@ function resetSessionState(){
   if ($('serverLogBox')) $('serverLogBox').textContent = '';
   if ($('reqBody')) $('reqBody').innerHTML = '';
   if ($('nodesBody')) $('nodesBody').innerHTML = '';
+  if ($('proxyPoolBody')) $('proxyPoolBody').innerHTML = '';
+  if ($('proxyPoolCount')) $('proxyPoolCount').textContent = '0';
+  if ($('tplTableBody')) $('tplTableBody').innerHTML = '';
+  if ($('tplCount')) $('tplCount').textContent = '0';
+  for (const id of ['sTotal','sOk','sBad','sDis','sMedia','poolCount','tTotal','tDone','tRun','tQueue','tFail','taskCount','apiKeyCount','auditCount','serverLogCount','reqCount','nodesCount','mediaCount']) {
+    if ($(id)) $(id).textContent = '0';
+  }
+  for (const id of ['rtVersion','rtUptime','rtConcurrency','rtActiveTasks','rtMediaBytes']) {
+    if ($(id)) $(id).textContent = '—';
+  }
+  if ($('whDeliveriesBody')) $('whDeliveriesBody').innerHTML = '';
+  if ($('analyticsKpis')) $('analyticsKpis').innerHTML = '';
+  if ($('analyticsFailReasons')) $('analyticsFailReasons').innerHTML = '';
+  if ($('analyticsDailyChart')) $('analyticsDailyChart').innerHTML = '';
+  if ($('analyticsHourlyChart')) $('analyticsHourlyChart').innerHTML = '';
+  if ($('anModelBody')) $('anModelBody').innerHTML = '';
+  if ($('anKeyBody')) $('anKeyBody').innerHTML = '';
+  if ($('anAccBody')) $('anAccBody').innerHTML = '';
+  if ($('mtLastDigest')) $('mtLastDigest').textContent = '';
+  if ($('selfCheckBox')) { $('selfCheckBox').style.display = 'none'; $('selfCheckBox').innerHTML = ''; }
+  if ($('ahEventsList')) $('ahEventsList').innerHTML = '';
+  if ($('expWarn')) $('expWarn').style.display = 'none';
+  if ($('btnLoadMoreTasks')) { $('btnLoadMoreTasks').hidden = true; $('btnLoadMoreTasks').disabled = false; }
+  if (typeof updateTaskStats === 'function') updateTaskStats([]);
+  if (typeof renderTaskHistoryScope === 'function') renderTaskHistoryScope();
   if ($('inKey')) $('inKey').value = '';
   if ($('exKey')) $('exKey').value = '';
   if ($('whEnabled')) $('whEnabled').checked = false;
@@ -3722,6 +3756,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
       } else if ($('apiKeyBody')) {
         $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
       }
+      if (typeof loadWebhookDeliveries === 'function') loadWebhookDeliveries();
       if (typeof loadAuditLog === 'function') loadAuditLog();
       if (typeof loadServerLogs === 'function') loadServerLogs();
       if (typeof loadAnalytics === 'function') loadAnalytics();
@@ -3747,14 +3782,17 @@ let realKey = '';
 let keyShown = false;
 
 async function loadApikey(){
+  const myGen = _sessionGen;
   try{
     const d = await api('/admin/apikey');
+    if (myGen !== _sessionGen) return;
     realKey = d.api_key || '';
     $('inBase').value = d.base_url || (location.origin + '/v1');
     renderKey();
     fillExtFields(d.base_url);
     $('cmdText').textContent = buildCmd(d.base_url);
   }catch(e){
+    if (myGen !== _sessionGen) return;
     realKey = '';
     renderKey();
     $('inBase').value = location.origin + '/v1';
@@ -3869,8 +3907,10 @@ let _selectedApiKeys = new Set();
 async function loadApiKeys(){
   const body = $('apiKeyBody');
   if (!body) return;
+  const myGen = _sessionGen;
   try{
     const d = await api('/admin/apikeys');
+    if (myGen !== _sessionGen) return;
     _apiKeys = d.api_keys || [];
     _apiKeyModels = d.models || [];
     const aliveIds = new Set(_apiKeys.map(k => String(k.id)));
@@ -3882,6 +3922,7 @@ async function loadApiKeys(){
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
     if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
+    if (myGen !== _sessionGen) return;
     _apiKeys = [];
     _selectedApiKeys.clear();
     if ($('apiKeyCount')) $('apiKeyCount').textContent = '0';
@@ -4629,8 +4670,10 @@ function proxyStatus(account){
 }
 
 async function loadPool(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/accounts');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     accounts = d.accounts || [];
     const st = d.stats || {};
     $('sTotal').textContent = st.total ?? accounts.length;
@@ -4708,6 +4751,7 @@ async function loadPool(){
     }
     if (typeof renderApiKeys === 'function') renderApiKeys();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     $('poolBody').innerHTML = authOK === false
       ? '<tr><td colspan="10" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
       : `<tr><td colspan="10" class="empty">加载失败：${esc(e.message)}</td></tr>`;
@@ -5228,7 +5272,7 @@ async function toggleAcc(id, enabled){
   try{
     await api(`/admin/accounts/${encodeURIComponent(id)}`, {method:'PATCH', body: JSON.stringify({enabled})});
     toast(enabled ? '已启用' : '已禁用', 'ok'); loadPool();
-  }catch(e){ toast('操作失败：' + e.message, 'bad'); }
+  }catch(e){ toast('操作失败：' + e.message, 'bad'); loadPool(); }
 }
 
 async function renameAcc(id, old){
@@ -5283,8 +5327,10 @@ let _proxies = [];
 async function loadProxies(){
   const body = $('proxyPoolBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/proxies');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     _proxies = d.proxies || [];
     if ($('proxyPoolCount')) $('proxyPoolCount').textContent = _proxies.length;
     if (!_proxies.length){
@@ -5318,6 +5364,7 @@ async function loadProxies(){
       </tr>`;
     }).join('');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -5436,9 +5483,10 @@ function openAccHealth(aid){
   if (!acc || !dlg) return;
   if ($('accHealthTitle')) $('accHealthTitle').textContent = `健康明细 · ${acc.label}`;
   if ($('ahAccountId')) $('ahAccountId').value = aid;
-  if ($('ahPriority')) $('ahPriority').value = String(acc.priority || 0);
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  if ($('ahPriority')) { $('ahPriority').value = String(acc.priority || 0); $('ahPriority').disabled = isViewer; }
   const pref = new Set(Array.isArray(acc.preferred_kinds) ? acc.preferred_kinds : []);
-  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); });
+  document.querySelectorAll('#ahKindsBox input[name="ahKind"]').forEach(cb => { cb.checked = pref.has(cb.value); cb.disabled = isViewer; });
   const evBox = $('ahEventsList');
   if (evBox) {
     const evs = Array.isArray(acc.health_events) ? acc.health_events.slice().reverse() : [];
@@ -5752,11 +5800,13 @@ function onTaskPageSizeChange(){
 
 function renderTaskHistoryScope(){
   const truncated = taskHistoryTotal > allTasks.length;
-  $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
-  $('taskHistoryScope').hidden = !truncated;
-  $('taskHistoryScope').textContent = LANG === 'en'
-    ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
-    : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+  if ($('btnLoadMoreTasks')) $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
+  if ($('taskHistoryScope')) {
+    $('taskHistoryScope').hidden = !truncated;
+    $('taskHistoryScope').textContent = LANG === 'en'
+      ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
+      : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+  }
 }
 function loadMoreTasks(){
   return loadTasks(Math.min(taskHistoryLimit * 2, MAX_TASK_HISTORY));
@@ -6423,8 +6473,10 @@ async function delSelectedMedia(){
 }
 
 async function loadMedia(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/media');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const ms = d.media || [];
     _allMedia = ms;
     const validNames = new Set(ms.map(m => m.name));
@@ -6438,7 +6490,10 @@ async function loadMedia(){
     $('sMedia').textContent = ms.length;
     renderMediaTagOptions();
     renderMedia();
-  }catch(e){ $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    $('mediaGrid').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
+  }
 }
 
 /* ================= 内置无限画布工作台 ================= */
@@ -6638,13 +6693,17 @@ function clearMuse2apiFromCanvasIdb(){
 }
 
 async function loadCanvasInfo(autoMount){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   renderCanvasKeySelect();
   const badge = $('canvasStatusBadge');
   const wrap = $('canvasFrameWrap');
   const miss = $('canvasUnavailableBox');
   try {
-    _canvasInfo = await api('/admin/canvas/info');
+    const info = await api('/admin/canvas/info');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    _canvasInfo = info;
   } catch (e) {
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
     return;
   }
@@ -6680,7 +6739,9 @@ async function loadCanvasInfo(autoMount){
 }
 
 async function syncAndLoadCanvas(reloadFrame){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
@@ -6695,6 +6756,7 @@ async function syncAndLoadCanvas(reloadFrame){
     return;
   }
   await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const frame = $('canvasFrame');
   if (frame) {
     if (reloadFrame || !_canvasMounted || !frame.getAttribute('src')) {
@@ -6706,7 +6768,9 @@ async function syncAndLoadCanvas(reloadFrame){
 }
 
 async function openCanvasRoute(route){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
@@ -6719,6 +6783,7 @@ async function openCanvasRoute(route){
     return;
   }
   await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const frame = $('canvasFrame');
   if (frame && _canvasInfo && _canvasInfo.mode === 'embedded') {
     frame.src = target + '?_m2a=' + Date.now();
@@ -6727,13 +6792,14 @@ async function openCanvasRoute(route){
 }
 
 async function openCanvasFullscreen(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   if (!_canvasInfo) await loadCanvasInfo(false);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   const creds = _selectedCanvasCreds();
   if (creds.viewerBlocked) {
     toast('只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录', 'warn');
     return;
   }
-  await syncMuse2apiToCanvasIdb(creds);
   if (_canvasInfo && _canvasInfo.mode === 'external') {
     const ext = safeUrl(_canvasInfo.canvas_url);
     if (ext && ext !== '#') {
@@ -6742,6 +6808,12 @@ async function openCanvasFullscreen(){
       return;
     }
   }
+  if (!_canvasInfo || _canvasInfo.mode !== 'embedded') {
+    toast('当前节点未挂载内置无限画布静态产物', 'warn');
+    return;
+  }
+  await syncMuse2apiToCanvasIdb(creds);
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
   window.open('/canvas', '_blank', 'noopener,noreferrer');
 }
 
@@ -6904,14 +6976,21 @@ function clearChatHistory(){
 }
 
 async function loadTemplates(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/templates');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     _playTemplates = Array.isArray(d.templates) ? d.templates : [];
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     try{
       const d2 = await _playApi('/v1/templates');
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       _playTemplates = Array.isArray(d2.data) ? d2.data : [];
-    }catch(__){ _playTemplates = []; }
+    }catch(__){
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+      _playTemplates = [];
+    }
   }
   const map = {chat: 'tplSelectChat', image: 'tplSelectImg', video: 'tplSelectVid'};
   for (const [kind, id] of Object.entries(map)) {
@@ -6934,6 +7013,7 @@ function renderTemplatesTable(){
     body.innerHTML = '<tr><td colspan="5" class="empty">暂无模板</td></tr>';
     return;
   }
+  const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   body.innerHTML = _playTemplates.map(t => {
     const meta = [t.model, t.size, t.duration ? `${t.duration}s` : ''].filter(Boolean).join(' · ') || '—';
     const vars = Array.isArray(t.variables) && t.variables.length
@@ -6941,9 +7021,11 @@ function renderTemplatesTable(){
       : '';
     const act = t.builtin
       ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> <span class="badge mute">内置</span>`
-      : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
-        `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
-        `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
+      : isViewer
+        ? `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button>`
+        : `<button type="button" class="ghost mini" data-tpl-act="use" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">试用</button> ` +
+          `<button type="button" class="ghost mini" data-tpl-act="edit" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">编辑</button> ` +
+          `<button type="button" class="danger mini" data-tpl-act="del" data-tpl-id="${esc(encodeURIComponent(String(t.id)))}">删除</button>`;
     return `<tr><td><b>${esc(t.name)}</b>${vars}</td><td><span class="badge info">${esc(t.kind)}</span></td>` +
       `<td class="mono">${esc(meta)}</td><td class="ellip" style="max-width:260px" title="${esc(t.prompt || '')}">${esc(t.prompt || '')}</td><td>${act}</td></tr>`;
   }).join('');
@@ -7175,10 +7257,13 @@ async function runChat(){
   box.className = 'result show';
   box.innerHTML = '<span class="spin"></span>正在建立流式对话连接…';
   const t0 = performance.now();
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   let ttft = null;
   let full = '';
+  let reader = null;
   try{
     const refImgs = await _readFilesAsDataUrls('chatRefs', 5);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const msgContent = refImgs.length
       ? [{type: 'text', text: prompt}, ...refImgs.map(u => ({type: 'image_url', image_url: {url: u}}))]
       : prompt;
@@ -7195,12 +7280,17 @@ async function runChat(){
       signal: ctrl.signal,
       body: JSON.stringify({model: 'muse-spark', stream: true, messages: reqMessages}),
     });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) {
+      res.body?.cancel?.().catch(() => {});
+      return;
+    }
     _savePlayHistory({kind: 'chat', model: 'muse-spark', prompt, ts: Date.now()});
     if (!res.ok) {
       const txt = await res.text();
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       throw new Error(`HTTP ${res.status}: ${txt.slice(0, 200)}`);
     }
-    const reader = res.body.getReader();
+    reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
     const pre = document.createElement('pre');
@@ -7212,6 +7302,7 @@ async function runChat(){
     box.replaceChildren(meta, pre);
     while (true) {
       const {value, done} = await reader.read();
+      if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
       if (done) break;
       buf += decoder.decode(value, {stream: true});
       const lines = buf.split('\n');
@@ -7242,6 +7333,7 @@ async function runChat(){
       _updateChatTurnBadge();
     }
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (e.name === 'AbortError') {
       if (!full) box.innerHTML = '<b style="color:var(--warn)">已手动停止</b>';
       else box.insertAdjacentHTML('afterbegin', '<b style="color:var(--warn)">已手动停止</b> ');
@@ -7249,9 +7341,12 @@ async function runChat(){
       box.innerHTML = `<b style="color:var(--bad)">✗ 对话失败</b><pre class="out">${esc(e.message)}</pre>`;
     }
   }finally{
+    if (reader) { try { reader.cancel().catch(() => {}); } catch(_) {} }
     if (_chatAbort === ctrl) _chatAbort = null;
-    btn.disabled = false;
-    if (stopBtn) stopBtn.style.display = 'none';
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false;
+      if (stopBtn) stopBtn.style.display = 'none';
+    }
   }
 }
 
@@ -7567,7 +7662,9 @@ async function runVideo(){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.innerHTML = `<b style="color:var(--bad)">✗ 生成失败</b><pre class="out">${esc(e.message)}</pre>`;
   }finally{
-    btn.disabled = false; btn.textContent = '开始生成视频';
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false; btn.textContent = '开始生成视频';
+    }
   }
 }
 
@@ -7696,7 +7793,9 @@ function dismissUpdateBanner(){
   if (_lastRepoStatus?.local_version) $('repoTopTxt').textContent = 'v' + _lastRepoStatus.local_version;
 }
 
-let _statusInFlight = false;
+let _statusSeq = 0;
+let _statusInFlightGen = null;
+let _adminEventForbiddenKey = null;
 let _repoInFlight = false;
 
 async function loadRepoStatus(force){
@@ -7831,8 +7930,10 @@ function onWebhookFormatChange(){
 
 async function loadWebhook(){
   if (!$('webhookPanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/webhook');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('whEnabled')) $('whEnabled').checked = !!d.enabled;
     if ($('whFormat')) $('whFormat').value = d.format || 'generic';
     if ($('whUrl')) $('whUrl').value = d.url || '';
@@ -7848,7 +7949,9 @@ async function loadWebhook(){
     onWebhookFormatChange();
     loadWebhookDeliveries();
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('whEnabled')) $('whEnabled').checked = false;
+    if ($('whQuietEnabled')) $('whQuietEnabled').checked = false;
     if ($('whUrl')) $('whUrl').value = '';
     if ($('whChatId')) $('whChatId').value = '';
     if ($('whSecret')) $('whSecret').value = '';
@@ -7859,8 +7962,10 @@ async function loadWebhook(){
 async function loadWebhookDeliveries(){
   const body = $('whDeliveriesBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/webhook/deliveries?limit=20');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const rows = d.deliveries || [];
     if (!rows.length){
       body.innerHTML = '<tr><td colspan="6" class="empty">暂无投递记录</td></tr>';
@@ -7931,10 +8036,12 @@ let _lastServerLogs = [];
 async function loadAuditLog(){
   const body = $('auditBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const cat = $('auditCategoryFilter')?.value || '';
     const qs = cat ? `?limit=100&category=${encodeURIComponent(cat)}` : '?limit=100';
     const d = await api('/admin/audit' + qs);
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const events = d.events || [];
     _lastAuditEvents = events;
     if ($('auditCount')) $('auditCount').textContent = d.total ?? events.length;
@@ -7954,6 +8061,7 @@ async function loadAuditLog(){
       `<td>${esc(ev.detail || '—')}</td></tr>`
     ).join('');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     body.innerHTML = `<tr><td colspan="4" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
@@ -7972,6 +8080,7 @@ function exportAuditLog(){
 async function loadServerLogs(){
   const box = $('serverLogBox');
   if (!box) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const lvl = $('logLevelFilter')?.value || 'ALL';
     const q = ($('logSearch')?.value || '').trim();
@@ -7979,6 +8088,7 @@ async function loadServerLogs(){
     if (lvl && lvl !== 'ALL') params.set('level', lvl);
     if (q) params.set('q', q);
     const d = await api('/admin/logs?' + params.toString());
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const logs = d.logs || [];
     _lastServerLogs = logs;
     if ($('serverLogCount')) $('serverLogCount').textContent = d.total ?? logs.length;
@@ -7988,6 +8098,7 @@ async function loadServerLogs(){
     }
     box.textContent = logs.map(l => `[${fmtTime(l.ts)}] [${l.level}] ${l.message}`).join('\n');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     box.textContent = `加载失败：${e.message}`;
   }
 }
@@ -8078,11 +8189,14 @@ function fmtUptime(sec){
 }
 
 /* ================= 总览刷新 ================= */
-async function loadStatus(){
-  if (_statusInFlight) return;
-  _statusInFlight = true;
+async function loadStatus(force = false){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  if (!force && _statusInFlightGen === myGen) return;
+  const mySeq = ++_statusSeq;
+  _statusInFlightGen = myGen;
   try{
     const d = await api('/admin/status');
+    if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
     renderGenerationQueue(d.generation_queue, d.config);
     $('pSvc').className = 'pill on';
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
@@ -8109,6 +8223,7 @@ async function loadStatus(){
     if ($('rtActiveTasks')) $('rtActiveTasks').textContent = String(d.active_tasks ?? 0);
     if ($('rtMediaBytes')) $('rtMediaBytes').textContent = d.media_bytes != null ? fmtBytes(d.media_bytes) : '—';
   }catch(e){
+    if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
     if (authOK === false){
       $('pSvc').className = 'pill';
       $('pSvc').innerHTML = '<span class="led"></span>服务 <b>待登录</b>';
@@ -8117,7 +8232,7 @@ async function loadStatus(){
       $('pSvc').innerHTML = '<span class="led"></span>服务 <b>' + esc(String(e.message).slice(0,28)) + '</b>';
     }
   }finally{
-    _statusInFlight = false;
+    if (mySeq === _statusSeq) _statusInFlightGen = null;
   }
 }
 
@@ -8170,9 +8285,11 @@ function renderAnRows(bodyId, rows){
 
 async function loadAnalytics(){
   if (!$('analyticsPanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const days = Number($('analyticsDays')?.value || 7);
     const d = await api('/admin/analytics?days=' + encodeURIComponent(days));
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const tot = d.totals || {};
     const kpis = $('analyticsKpis');
     if (kpis) {
@@ -8214,8 +8331,10 @@ async function loadAnalytics(){
 
 async function loadMaintenance(){
   if (!$('maintenancePanel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/maintenance');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('mtInterval')) $('mtInterval').value = String(d.keepalive_interval_min || 15);
     if ($('mtHour')) $('mtHour').value = String(d.daily_digest_hour ?? 9);
     if ($('mtDigestEnabled')) $('mtDigestEnabled').checked = !!d.daily_digest_enabled;
@@ -8299,8 +8418,10 @@ async function importBackupFile(input){
 
 async function loadS3Config(){
   if (!$('s3Panel')) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/storage/s3');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('s3Enabled')) $('s3Enabled').checked = !!d.enabled;
     if ($('s3Endpoint')) $('s3Endpoint').value = d.endpoint_url || '';
     if ($('s3Region')) $('s3Region').value = d.region || 'auto';
@@ -8312,6 +8433,7 @@ async function loadS3Config(){
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = !!d.delete_local;
     if ($('s3SecretState')) $('s3SecretState').textContent = d.has_secret_key ? '已保存 Secret Key' : '';
   }catch(_){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if ($('s3Enabled')) $('s3Enabled').checked = false;
     if ($('s3DeleteLocal')) $('s3DeleteLocal').checked = false;
     if ($('s3Endpoint')) $('s3Endpoint').value = '';
@@ -8397,24 +8519,32 @@ async function exportAnalyticsCsv(){
 async function loadNodes(){
   const body = $('nodesBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const d = await api('/admin/nodes');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const nodes = d.nodes || [];
     if ($('nodesCount')) $('nodesCount').textContent = nodes.length;
     if (!nodes.length){
       body.innerHTML = '<tr><td colspan="5" class="empty">暂无远端节点</td></tr>';
       return;
     }
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
     body.innerHTML = nodes.map(n => {
       const sid = esc(encodeURIComponent(String(n.id)));
       const st = n.status || {};
       const badge = !st.checked_at ? '<span class="badge mute">未测试</span>'
         : st.ok ? `<span class="badge ok">✓ ${esc(st.message || '在线')}</span> <span class="mono" style="font-size:11px;color:var(--muted)">${st.latency_ms || 0}ms</span>`
         : `<span class="badge bad">✗ ${esc(st.message || '离线')}</span>`;
-      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td>` +
-        `<td><button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button></td></tr>`;
+      const acts = isViewer
+        ? '<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>'
+        : `<button type="button" class="ghost mini" data-node-act="test" data-node-id="${sid}">测试</button> <button type="button" class="danger mini" data-node-act="del" data-node-id="${sid}">删除</button>`;
+      return `<tr><td><b>${esc(n.name)}</b></td><td class="mono">${esc(n.base_url)}</td><td class="mono">${n.weight || 1}</td><td>${badge}</td><td>${acts}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+  }
 }
 
 $('nodesBody')?.addEventListener('click', (e) => {
@@ -8467,6 +8597,7 @@ async function delNode(encId){
 async function loadRequests(){
   const body = $('reqBody');
   if (!body) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const st = $('reqStatusFilter')?.value || '';
     const q = ($('reqSearch')?.value || '').trim();
@@ -8474,6 +8605,7 @@ async function loadRequests(){
     if (st) params.set('status', st);
     if (q) params.set('q', q);
     const d = await api('/admin/requests?' + params.toString());
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const rows = d.requests || [];
     if ($('reqCount')) $('reqCount').textContent = d.total ?? rows.length;
     if (!rows.length){
@@ -8487,7 +8619,10 @@ async function loadRequests(){
         `<td class="mono">${esc(r.client_ip || '—')}</td><td class="mono">${esc(r.key_hint || '—')}</td>` +
         `<td class="mono" style="font-size:11px;color:var(--muted)">${esc(r.request_id || '—')}</td></tr>`;
     }).join('');
-  }catch(e){ body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`; }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    body.innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+  }
 }
 
 let _adminEventAbort = null;
@@ -8502,14 +8637,29 @@ function stopAdminEventStream(){
 function startAdminEventStream(){
   if (!KEY && authOK !== true) return;
   if (authOK === false) return;
+  if (_adminEventForbiddenKey !== null && _adminEventForbiddenKey === KEY) return;
   if (_adminEventAbort) return;
   if (_adminEventTimer) { clearTimeout(_adminEventTimer); _adminEventTimer = null; }
   const ctrl = new AbortController();
   _adminEventAbort = ctrl;
+  const reqKey = KEY;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   const liveEl = $('live');
   const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
   fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+      if (res.status === 401 || res.status === 403) {
+        _adminEventAbort = null;
+        if (res.status === 403) {
+          _adminEventForbiddenKey = reqKey;
+          if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
+          return;
+        }
+        if (typeof setAuth === 'function') setAuth(false);
+        if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
+        return;
+      }
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       _adminEventRetryMs = 5000;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
@@ -8518,6 +8668,10 @@ function startAdminEventStream(){
       let buf = '';
       while (true) {
         const {value, done} = await reader.read();
+        if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) {
+          try { reader.cancel().catch(() => {}); } catch(_) {}
+          return;
+        }
         if (done) break;
         buf += dec.decode(value, {stream: true});
         const frames = buf.split('\n\n');
@@ -8533,7 +8687,7 @@ function startAdminEventStream(){
       throw new Error('SSE closed');
     })
     .catch(() => {
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>自动刷新';
       const wait = _adminEventRetryMs;
       _adminEventRetryMs = Math.min(30000, _adminEventRetryMs * 1.5);
@@ -8549,7 +8703,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function refreshAll(){
-  await loadStatus();
+  await loadStatus(true);
   if (authOK === false) return;
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   loadPool();
@@ -8562,6 +8716,7 @@ async function refreshAll(){
   } else if ($('apiKeyBody')) {
     $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
   }
+  if (typeof loadWebhookDeliveries === 'function') loadWebhookDeliveries();
   if (typeof loadAuditLog === 'function') loadAuditLog();
   if (typeof loadServerLogs === 'function') loadServerLogs();
   if (typeof loadTemplates === 'function') loadTemplates();

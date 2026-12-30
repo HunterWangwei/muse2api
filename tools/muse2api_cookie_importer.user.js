@@ -107,7 +107,7 @@
 
   async function checkSessionStatus() {
     const { cookies } = await getCookies();
-    const missing = ESSENTIAL.filter(n => !(n in cookies));
+    const missing = ESSENTIAL.filter(n => !String(cookies[n] || '').trim());
     const hasCore = missing.length === 0;
     return { hasCore, count: Object.keys(cookies).length, missing, cookies };
   }
@@ -133,7 +133,7 @@
         return;
       }
 
-      const missing = ESSENTIAL.filter(n => !(n in cookies));
+      const missing = ESSENTIAL.filter(n => !String(cookies[n] || '').trim());
       if (missing.length) {
         showToast(`读到 ${names.length} 条 Cookie，但缺少核心会话令牌：${missing.join(', ')}。请确保已登录账号！`, 'err');
         return;

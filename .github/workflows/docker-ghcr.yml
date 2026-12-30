@@ -85,6 +85,6 @@ jobs:
           if [ "$OWNER_TYPE" = "Organization" ]; then SCOPE="orgs"; fi
           python3 tools/prune_ghcr_versions.py \
             --owner "$GH_OWNER" \
-            --package muse2api \
+            --package "${GH_REPOSITORY#*/}" \
             --scope "$SCOPE" \
             --keep-releases 2

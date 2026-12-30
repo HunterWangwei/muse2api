@@ -44,7 +44,14 @@ let _sessionGen = 0;
 
 function resetSessionState(){
   ++_sessionGen;
+  if (typeof taskLoadSequence !== 'undefined') ++taskLoadSequence;
+  if (typeof _adminEventForbiddenKey !== 'undefined') _adminEventForbiddenKey = null;
+  if (typeof _statusInFlightGen !== 'undefined') _statusInFlightGen = null;
   if (typeof stopChat === 'function') stopChat();
+  if ($('imgBtn')) { $('imgBtn').disabled = false; $('imgBtn').textContent = '开始生成图片'; }
+  if ($('vidBtn')) { $('vidBtn').disabled = false; $('vidBtn').textContent = '开始生成视频'; }
+  if ($('chatBtn')) { $('chatBtn').disabled = false; }
+  if ($('chatStopBtn')) { $('chatStopBtn').style.display = 'none'; }
   if (typeof _chatTurns !== 'undefined') _chatTurns = [];
   if (typeof _updateChatTurnBadge === 'function') _updateChatTurnBadge();
   if (typeof _stagedPlayRefs !== 'undefined') {
@@ -87,6 +94,31 @@ function resetSessionState(){
   if ($('serverLogBox')) $('serverLogBox').textContent = '';
   if ($('reqBody')) $('reqBody').innerHTML = '';
   if ($('nodesBody')) $('nodesBody').innerHTML = '';
+  if ($('proxyPoolBody')) $('proxyPoolBody').innerHTML = '';
+  if ($('proxyPoolCount')) $('proxyPoolCount').textContent = '0';
+  if ($('tplTableBody')) $('tplTableBody').innerHTML = '';
+  if ($('tplCount')) $('tplCount').textContent = '0';
+  for (const id of ['sTotal','sOk','sBad','sDis','sMedia','poolCount','tTotal','tDone','tRun','tQueue','tFail','taskCount','apiKeyCount','auditCount','serverLogCount','reqCount','nodesCount','mediaCount']) {
+    if ($(id)) $(id).textContent = '0';
+  }
+  for (const id of ['rtVersion','rtUptime','rtConcurrency','rtActiveTasks','rtMediaBytes']) {
+    if ($(id)) $(id).textContent = '—';
+  }
+  if ($('whDeliveriesBody')) $('whDeliveriesBody').innerHTML = '';
+  if ($('analyticsKpis')) $('analyticsKpis').innerHTML = '';
+  if ($('analyticsFailReasons')) $('analyticsFailReasons').innerHTML = '';
+  if ($('analyticsDailyChart')) $('analyticsDailyChart').innerHTML = '';
+  if ($('analyticsHourlyChart')) $('analyticsHourlyChart').innerHTML = '';
+  if ($('anModelBody')) $('anModelBody').innerHTML = '';
+  if ($('anKeyBody')) $('anKeyBody').innerHTML = '';
+  if ($('anAccBody')) $('anAccBody').innerHTML = '';
+  if ($('mtLastDigest')) $('mtLastDigest').textContent = '';
+  if ($('selfCheckBox')) { $('selfCheckBox').style.display = 'none'; $('selfCheckBox').innerHTML = ''; }
+  if ($('ahEventsList')) $('ahEventsList').innerHTML = '';
+  if ($('expWarn')) $('expWarn').style.display = 'none';
+  if ($('btnLoadMoreTasks')) { $('btnLoadMoreTasks').hidden = true; $('btnLoadMoreTasks').disabled = false; }
+  if (typeof updateTaskStats === 'function') updateTaskStats([]);
+  if (typeof renderTaskHistoryScope === 'function') renderTaskHistoryScope();
   if ($('inKey')) $('inKey').value = '';
   if ($('exKey')) $('exKey').value = '';
   if ($('whEnabled')) $('whEnabled').checked = false;
@@ -307,6 +339,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => {
       } else if ($('apiKeyBody')) {
         $('apiKeyBody').innerHTML = '<tr><td colspan="8" class="empty">只读观察者模式无法查看或管理密钥</td></tr>';
       }
+      if (typeof loadWebhookDeliveries === 'function') loadWebhookDeliveries();
       if (typeof loadAuditLog === 'function') loadAuditLog();
       if (typeof loadServerLogs === 'function') loadServerLogs();
       if (typeof loadAnalytics === 'function') loadAnalytics();
@@ -332,14 +365,17 @@ let realKey = '';
 let keyShown = false;
 
 async function loadApikey(){
+  const myGen = _sessionGen;
   try{
     const d = await api('/admin/apikey');
+    if (myGen !== _sessionGen) return;
     realKey = d.api_key || '';
     $('inBase').value = d.base_url || (location.origin + '/v1');
     renderKey();
     fillExtFields(d.base_url);
     $('cmdText').textContent = buildCmd(d.base_url);
   }catch(e){
+    if (myGen !== _sessionGen) return;
     realKey = '';
     renderKey();
     $('inBase').value = location.origin + '/v1';
@@ -454,8 +490,10 @@ let _selectedApiKeys = new Set();
 async function loadApiKeys(){
   const body = $('apiKeyBody');
   if (!body) return;
+  const myGen = _sessionGen;
   try{
     const d = await api('/admin/apikeys');
+    if (myGen !== _sessionGen) return;
     _apiKeys = d.api_keys || [];
     _apiKeyModels = d.models || [];
     const aliveIds = new Set(_apiKeys.map(k => String(k.id)));
@@ -467,6 +505,7 @@ async function loadApiKeys(){
     if (typeof renderPlaygroundKeySelect === 'function') renderPlaygroundKeySelect();
     if (typeof renderCanvasKeySelect === 'function') renderCanvasKeySelect();
   }catch(e){
+    if (myGen !== _sessionGen) return;
     _apiKeys = [];
     _selectedApiKeys.clear();
     if ($('apiKeyCount')) $('apiKeyCount').textContent = '0';

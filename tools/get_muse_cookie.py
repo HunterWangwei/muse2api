@@ -122,49 +122,80 @@ class WS:
         self._frame(0x1, text.encode("utf-8"))
 
     # --- 接收 ---
-    def _read(self, n: int) -> bytes:
-        out = bytearray()
-        if getattr(self, "_recv_buf", b""):
-            take = min(n, len(self._recv_buf))
-            out.extend(self._recv_buf[:take])
-            self._recv_buf = self._recv_buf[take:]
-        while len(out) < n:
-            chunk = self.sock.recv(n - len(out))
-            if not chunk:
-                raise ConnectionError("连接已关闭")
-            out.extend(chunk)
-        return bytes(out)
+    _MAX_FRAME_BYTES = 64 * 1024 * 1024
+
+    def _try_parse_frame(self) -> tuple[bool, bool, int, bytes] | None:
+        buf = getattr(self, "_recv_buf", b"")
+        if len(buf) < 2:
+            return None
+        pos = 2
+        fin = bool(buf[0] & 0x80)
+        opcode = buf[0] & 0x0F
+        masked = bool(buf[1] & 0x80)
+        ln = buf[1] & 0x7F
+        if ln == 126:
+            if len(buf) < pos + 2:
+                return None
+            ln = struct.unpack(">H", buf[pos:pos + 2])[0]
+            pos += 2
+        elif ln == 127:
+            if len(buf) < pos + 8:
+                return None
+            ln = struct.unpack(">Q", buf[pos:pos + 8])[0]
+            if ln & (1 << 63):
+                raise ConnectionError("WebSocket 帧长度非法")
+            pos += 8
+        if ln > self._MAX_FRAME_BYTES:
+            raise ConnectionError(f"WebSocket 帧超过安全上限 ({ln} bytes)")
+        mask_len = 4 if masked else 0
+        if len(buf) < pos + mask_len + ln:
+            return None
+        mk = bytes(buf[pos:pos + 4]) if masked else None
+        pos += mask_len
+        data = bytes(buf[pos:pos + ln]) if ln else b""
+        pos += ln
+        # Consume frame only after the entire header + payload has arrived.
+        self._recv_buf = bytearray(buf[pos:])
+        if mk:
+            data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
+        return fin, masked, opcode, data
 
     def recv_text(self) -> str:
-        frag_buf = bytearray()
-        in_text_frag = False
+        if not isinstance(getattr(self, "_frag_buf", None), bytearray):
+            self._frag_buf = bytearray()
+        if not hasattr(self, "_in_text_frag"):
+            self._in_text_frag = False
         while True:
-            h = self._read(2)
-            fin = bool(h[0] & 0x80)
-            opcode = h[0] & 0x0F
-            masked = h[1] & 0x80
-            ln = h[1] & 0x7F
-            if ln == 126:
-                ln = struct.unpack(">H", self._read(2))[0]
-            elif ln == 127:
-                ln = struct.unpack(">Q", self._read(8))[0]
-            mk = self._read(4) if masked else None
-            data = self._read(ln) if ln else b""
-            if mk:
-                data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
+            frame = self._try_parse_frame()
+            while frame is None:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("连接已关闭")
+                if not isinstance(getattr(self, "_recv_buf", None), bytearray):
+                    self._recv_buf = bytearray(getattr(self, "_recv_buf", b""))
+                self._recv_buf.extend(chunk)
+                frame = self._try_parse_frame()
+            fin, _masked, opcode, data = frame
             if opcode == 0x9:                       # ping -> pong
                 self._frame(0xA, data)
             elif opcode == 0x8:
                 raise ConnectionError("服务端关闭了连接")
             elif opcode == 0x1:
+                if self._in_text_frag:
+                    raise ConnectionError("WebSocket 分片序列非法")
                 if fin:
                     return data.decode("utf-8", "replace")
-                frag_buf = bytearray(data)
-                in_text_frag = True
-            elif opcode == 0x0 and in_text_frag:
-                frag_buf.extend(data)
+                self._frag_buf = bytearray(data)
+                self._in_text_frag = True
+            elif opcode == 0x0 and self._in_text_frag:
+                if len(self._frag_buf) + len(data) > self._MAX_FRAME_BYTES:
+                    raise ConnectionError("WebSocket 分片消息超过安全上限")
+                self._frag_buf.extend(data)
                 if fin:
-                    return bytes(frag_buf).decode("utf-8", "replace")
+                    self._in_text_frag = False
+                    out = bytes(self._frag_buf).decode("utf-8", "replace")
+                    self._frag_buf = bytearray()
+                    return out
 
     def call(self, method: str, params: dict | None = None,
              timeout: float = 20.0) -> dict:
@@ -172,20 +203,33 @@ class WS:
         mid = self._id
         self.send_text(json.dumps({"id": mid, "method": method,
                                    "params": params or {}}))
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                msg = json.loads(self.recv_text())
-            except socket.timeout:
-                continue
-            except json.JSONDecodeError:
-                continue
-            except ConnectionError:
-                raise
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise RuntimeError(f"{method}: {msg['error']}")
-                return msg.get("result", {})
+        deadline = time.monotonic() + timeout
+        orig_timeout = self.sock.gettimeout() if hasattr(self.sock, "gettimeout") else None
+        try:
+            while time.monotonic() < deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if hasattr(self.sock, "settimeout"):
+                    self.sock.settimeout(max(0.1, min(1.0, remaining)))
+                try:
+                    msg = json.loads(self.recv_text())
+                except socket.timeout:
+                    continue
+                except json.JSONDecodeError:
+                    continue
+                except ConnectionError:
+                    raise
+                if msg.get("id") == mid:
+                    if "error" in msg:
+                        raise RuntimeError(f"{method}: {msg['error']}")
+                    return msg.get("result", {})
+        finally:
+            if hasattr(self.sock, "settimeout"):
+                try:
+                    self.sock.settimeout(orig_timeout)
+                except OSError:
+                    pass
         raise TimeoutError(f"CDP {method} 超时")
 
     def close(self):
