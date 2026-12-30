@@ -48,6 +48,7 @@ function resetSessionState(){
   if (typeof _adminEventForbiddenKey !== 'undefined') _adminEventForbiddenKey = null;
   if (typeof _repoSeq !== 'undefined') ++_repoSeq;
   if (typeof _repoInFlight !== 'undefined') _repoInFlight = false;
+  if (typeof _advisorInFlight !== 'undefined') _advisorInFlight = false;
   if (typeof _statusInFlightGen !== 'undefined') _statusInFlightGen = null;
   if (typeof stopChat === 'function') stopChat();
   if ($('imgBtn')) { $('imgBtn').disabled = false; $('imgBtn').textContent = '开始生成图片'; }

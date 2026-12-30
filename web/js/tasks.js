@@ -171,11 +171,13 @@ function openTaskDetail(tid){
       <div style="color:var(--muted)">提示词</div>
       <div>
         <pre id="${copyId}" class="out" style="white-space:pre-wrap;margin:0 0 6px">${esc(item.prompt || '')}</pre>
-        <button type="button" class="ghost mini" onclick="copyText($( '${copyId}' ).textContent)">复制</button>
+        <button type="button" class="ghost mini" data-copy-target="${copyId}">复制</button>
       </div>
       ${item.error ? `<div style="color:var(--muted)">错误信息</div><pre class="out" style="white-space:pre-wrap;margin:0;color:var(--bad)">${esc(item.error)}</pre>` : ''}
       ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${(item.result.bytes ?? item.result.size) ? ` <span class="mono">${fmtBytes(item.result.bytes ?? item.result.size)}</span>` : ''}</div>` : ''}
     </div>`;
+  const copyBtn = body.querySelector(`[data-copy-target="${copyId}"]`);
+  if (copyBtn) copyBtn.addEventListener('click', () => copyText($(copyId)?.textContent || ''));
   if (!dlg.open) dlg.showModal();
 }
 

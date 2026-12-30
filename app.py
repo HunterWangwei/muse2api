@@ -189,9 +189,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.18.2")
+            return str(json.load(handle).get("version") or "1.19.0")
     except Exception:
-        return "1.18.2"
+        return "1.19.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -219,6 +219,58 @@ app.add_middleware(CORSMiddleware,
 
 _REQ_TRACE_LOCK = threading.Lock()
 _REQ_TRACE: deque[dict[str, Any]] = deque(maxlen=100)
+
+_IDEMPOTENCY_LOCK = threading.Lock()
+_IDEMPOTENCY_CACHE: OrderedDict[tuple[str, str, str], tuple[float, str]] = OrderedDict()
+_IDEMPOTENCY_MAX_ENTRIES = 1000
+_IDEMPOTENCY_TTL_SEC = 86400.0
+
+
+def _parse_idempotency_key(raw: str | None) -> str:
+    if raw is None:
+        return ""
+    val = str(raw).strip()
+    if not val:
+        return ""
+    if len(val) > 128 or any(ord(ch) < 33 or ord(ch) > 126 for ch in val):
+        raise HTTPException(400, "Idempotency-Key 格式无效（仅支持 1-128 位可见 ASCII 字符）")
+    return val
+
+
+def _idempotency_get(scope: str, kind: str, key: str) -> str | None:
+    if not key:
+        return None
+    now_m = time.monotonic()
+    ck = (scope, kind, key)
+    with _IDEMPOTENCY_LOCK:
+        entry = _IDEMPOTENCY_CACHE.get(ck)
+        if not entry:
+            return None
+        ts, tid = entry
+        if now_m - ts > _IDEMPOTENCY_TTL_SEC:
+            _IDEMPOTENCY_CACHE.pop(ck, None)
+            return None
+        _IDEMPOTENCY_CACHE.move_to_end(ck)
+        return tid
+
+
+def _idempotency_set(scope: str, kind: str, key: str, tid: str) -> None:
+    if not key or not tid:
+        return
+    now_m = time.monotonic()
+    ck = (scope, kind, key)
+    with _IDEMPOTENCY_LOCK:
+        # Prune expired entries from head (OrderedDict preserves recency order)
+        while _IDEMPOTENCY_CACHE:
+            oldest_k, (oldest_ts, _) = next(iter(_IDEMPOTENCY_CACHE.items()))
+            if now_m - oldest_ts > _IDEMPOTENCY_TTL_SEC:
+                _IDEMPOTENCY_CACHE.pop(oldest_k, None)
+            else:
+                break
+        _IDEMPOTENCY_CACHE[ck] = (now_m, tid)
+        _IDEMPOTENCY_CACHE.move_to_end(ck)
+        while len(_IDEMPOTENCY_CACHE) > _IDEMPOTENCY_MAX_ENTRIES:
+            _IDEMPOTENCY_CACHE.popitem(last=False)
 
 
 def _scope_header(scope, name: bytes) -> str:
@@ -3287,12 +3339,25 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
         avail_accs += 1
     credits_remaining = None
     credits_ok = True
+    enabled_ok = True
+    expired = False
     model_allowed = True
     endpoint_allowed = True
     quota_ok = True
     reason = None
     if isinstance(principal, dict) and not principal.get("is_master"):
         rec = store.get_api_key(str(principal.get("id") or "")) or {}
+        if not rec or not rec.get("enabled", True):
+            enabled_ok = False
+            reason = reason or "当前密钥已被禁用或删除"
+        exp_ts = rec.get("expires_at")
+        if exp_ts and not isinstance(exp_ts, bool):
+            try:
+                if int(exp_ts) <= now_s:
+                    expired = True
+                    reason = reason or "当前密钥已过期"
+            except (TypeError, ValueError):
+                pass
         allowed_m = rec.get("allowed_models") or []
         if allowed_m:
             allowed_m_set = {str(m).strip().lower() for m in allowed_m if str(m).strip()}
@@ -3330,7 +3395,7 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
             credits_ok = credits_remaining >= total_credits
             if not credits_ok and not reason:
                 reason = f"积分不足（需 {total_credits}，剩余 {credits_remaining}）"
-    can_afford = bool(credits_ok and model_allowed and endpoint_allowed and quota_ok)
+    can_afford = bool(enabled_ok and not expired and credits_ok and model_allowed and endpoint_allowed and quota_ok)
     est_timeout = (
         default_video_timeout(req.duration, CFG.video_timeout) if raw_kind == "video"
         else CFG.image_timeout if raw_kind == "image"
@@ -3343,11 +3408,14 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
         "total_credits": total_credits,
         "credits_remaining": credits_remaining,
         "can_afford": can_afford,
+        "enabled_ok": enabled_ok,
+        "expired": expired,
         "model_allowed": model_allowed,
         "endpoint_allowed": endpoint_allowed,
         "quota_ok": quota_ok,
         "reason": reason,
         "available_accounts": avail_accs,
+        "active_tasks": store.active_task_count(),
         "estimated_timeout_sec": est_timeout,
         "recommended_script": _recommended_canvas_script(req.model or resolved, raw_kind),
     }
@@ -3423,6 +3491,92 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
             "credits": max(0, cr_lim - credits_used) if cr_lim > 0 else None,
         },
         "expires_at": rec.get("expires_at"),
+    }
+
+
+@app.get("/v1/usage/history")
+def get_v1_usage_history(days: int = 7, principal: dict = Depends(api_auth_readonly)):
+    """Caller-scoped daily usage breakdown, recent tasks, and current quota summary."""
+    safe_days = max(1, min(int(days or 7), 30))
+    is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
+    kid = "" if is_master else str(principal.get("id") or "")
+    scope_id = "master" if is_master else kid
+    now = int(time.time())
+    day_keys = [
+        time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+        for i in range(safe_days - 1, -1, -1)
+    ]
+    day_set = set(day_keys)
+    analytics_by_day = store.get_daily_for_key(scope_id, safe_days) if hasattr(store, "get_daily_for_key") else {}
+
+    buckets: dict[str, dict[str, int]] = {
+        dk: {"total": 0, "completed": 0, "failed": 0, "cancelled": 0, "image": 0, "video": 0, "chat": 0}
+        for dk in day_keys
+    }
+    recent_tasks: list[dict[str, Any]] = []
+    for t in store.list_tasks(500):
+        if not is_master and str(t.get("api_key_id") or "") != kid:
+            continue
+        tkind = str(t.get("kind") or "").lower()
+        cur_st = str(t.get("status") or "").lower()
+        norm_st = "completed" if cur_st in ("succeeded", "success", "done") else cur_st
+        if len(recent_tasks) < 20:
+            vurl = t.get("url") or (t.get("result") or {}).get("url") if isinstance(t.get("result"), dict) else t.get("url")
+            recent_tasks.append({
+                "id": t.get("id"),
+                "kind": tkind,
+                "status": norm_st,
+                "model": t.get("model"),
+                "prompt": str(t.get("prompt") or "")[:120],
+                "created_at": t.get("created_at"),
+                "batch_id": t.get("batch_id"),
+                "url": vurl,
+            })
+        ts = t.get("created_at")
+        if ts and not isinstance(ts, bool):
+            try:
+                dk = time.strftime("%Y-%m-%d", time.localtime(int(ts)))
+            except (TypeError, ValueError, OSError):
+                continue
+            if dk in day_set:
+                b = buckets[dk]
+                b["total"] += 1
+                if norm_st == "completed":
+                    b["completed"] += 1
+                elif norm_st == "failed":
+                    b["failed"] += 1
+                elif norm_st == "cancelled":
+                    b["cancelled"] += 1
+                if tkind in ("image", "video", "chat"):
+                    b[tkind] += 1
+
+    days_out = []
+    for dk in day_keys:
+        b = buckets[dk]
+        a_row = analytics_by_day.get(dk) or {"calls": 0, "ok": 0, "fail": 0}
+        chat_est = max(b["chat"], max(0, int(a_row["calls"]) - (b["image"] + b["video"])))
+        days_out.append({
+            "date": dk,
+            "total": b["total"],
+            "completed": b["completed"],
+            "failed": b["failed"],
+            "cancelled": b["cancelled"],
+            "image": b["image"],
+            "video": b["video"],
+            "chat": chat_est,
+            "api_calls": int(a_row["calls"]),
+            "api_ok": int(a_row["ok"]),
+            "api_fail": int(a_row["fail"]),
+        })
+
+    return {
+        "object": "usage.history",
+        "key_type": "master" if is_master else "subkey",
+        "id": None if is_master else kid,
+        "period_days": safe_days,
+        "days": days_out,
+        "recent_tasks": recent_tasks,
+        "summary": get_v1_usage(principal),
     }
 
 
@@ -3818,10 +3972,9 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                  raw_request_hash: str | None = None,
                  charge_image_credit: bool = False):
     """Opt-in polling avoids reverse-proxy timeouts; no generation is repeated by polling."""
-    if idempotency_key and len(idempotency_key) > 256:
-        raise HTTPException(400, "Idempotency-Key too long")
+    idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
     key_scope = api_key_id or "master"
-    key_hash = hashlib.sha256(f"{key_scope}:{idempotency_key}".encode()).hexdigest() if idempotency_key else None
+    key_hash = hashlib.sha256(f"{key_scope}:{idem_key}".encode()).hexdigest() if idem_key else None
     request_hash = raw_request_hash or hashlib.sha256(json.dumps(
         {"request": req.model_dump(by_alias=True), "references": reference_images},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -3833,10 +3986,10 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
         tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
         if key_hash:
             for existing in tasks:
-                if existing.get("image_request_key") == key_hash:
+                if existing.get("image_request_key") == key_hash and existing.get("status") not in ("failed", "cancelled"):
                     if existing.get("image_request_hash") != request_hash:
                         raise HTTPException(409, "Idempotency-Key reused with different request")
-                    return JSONResponse(status_code=202, content={
+                    return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
                         "id": existing["id"], "task_id": existing["id"],
                         "object": "image.task", "status": existing["status"],
                         "progress": existing.get("progress", 0),
@@ -3863,6 +4016,8 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                               response_format=req.response_format, progress=0, queue_elapsed=0.0,
                               image_request_key=key_hash, image_request_hash=request_hash,
                               api_key_id=api_key_id)
+            if idem_key:
+                _idempotency_set(key_scope, "image", idem_key, tid)
 
     def worker():
         timing = TaskTiming(store, tid)
@@ -3958,25 +4113,36 @@ def create_image_task(req: ImageRequest,
         {"request": req.model_dump(by_alias=True), "references": refs},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     # Check idempotency hit before prompt enhancement to avoid nondeterministic 409 mismatch
-    if idempotency_key:
-        if len(idempotency_key) > 256:
-            raise HTTPException(400, "Idempotency-Key too long")
+    idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
+    if idem_key:
         key_scope = api_key_id or "master"
-        key_hash = hashlib.sha256(f"{key_scope}:{idempotency_key}".encode()).hexdigest()
+        cached_tid = _idempotency_get(key_scope, "image", idem_key)
+        if cached_tid:
+            existing = store.get_task(cached_tid)
+            if existing and existing.get("status") not in ("failed", "cancelled") and str(existing.get("api_key_id") or "master") == str(key_scope):
+                if existing.get("image_request_hash") and existing.get("image_request_hash") != raw_req_hash:
+                    raise HTTPException(409, "Idempotency-Key reused with different request")
+                return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
+                    "id": existing["id"], "task_id": existing["id"],
+                    "object": "image.task", "status": existing["status"],
+                    "progress": existing.get("progress", 0),
+                    "created_at": existing["created_at"]})
+        key_hash = hashlib.sha256(f"{key_scope}:{idem_key}".encode()).hexdigest()
         with IMAGE_TASK_LOCK:
             tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
             for existing in tasks:
-                if existing.get("image_request_key") == key_hash:
+                if existing.get("image_request_key") == key_hash and existing.get("status") not in ("failed", "cancelled"):
                     if existing.get("image_request_hash") != raw_req_hash:
                         raise HTTPException(409, "Idempotency-Key reused with different request")
-                    return JSONResponse(status_code=202, content={
+                    _idempotency_set(key_scope, "image", idem_key, existing["id"])
+                    return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
                         "id": existing["id"], "task_id": existing["id"],
                         "object": "image.task", "status": existing["status"],
                         "progress": existing.get("progress", 0),
                         "created_at": existing["created_at"]})
     if req.enhance_prompt:
         req.prompt = _enhance_prompt_sync(req.prompt, "image", allowed_ids, principal=principal)
-    return _queue_image(req, build_image_prompt(req, _reference_kinds(refs)), refs, idempotency_key,
+    return _queue_image(req, build_image_prompt(req, _reference_kinds(refs)), refs, idem_key or None,
                         allowed_ids=allowed_ids,
                         api_key_id=api_key_id,
                         principal=principal,
@@ -4465,16 +4631,35 @@ async def _parse_video_request(request: Request) -> VideoRequest:
 
 @app.post("/v1/videos")
 @app.post("/v1/videos/generations")
-async def create_video_route(request: Request, principal: dict = Depends(api_auth)):
+async def create_video_route(request: Request,
+                             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                             principal: dict = Depends(api_auth)):
+    idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
     req = await _parse_video_request(request)
-    return await create_video(req, principal=principal)
+    return await create_video(req, principal=principal, idempotency_key=idem_key or None)
 
 
 async def create_video(req: VideoRequest, principal: dict | None = None,
-                       api_key_id_override: str | None = None):
+                       api_key_id_override: str | None = None,
+                       idempotency_key: str | None = None):
     _enforce_endpoint_access(principal, "video")
     resolved_model = resolve_model(req.model, default="muse-video")
     _enforce_model_access(principal, req.model, resolved_model)
+    idem_key = _parse_idempotency_key(idempotency_key) if idempotency_key else ""
+    api_key_id_eff = api_key_id_override if api_key_id_override is not None else (principal.get("id") if isinstance(principal, dict) else None)
+    idem_scope = str(api_key_id_eff or "master")
+    if idem_key:
+        cached_tid = _idempotency_get(idem_scope, "video", idem_key)
+        if cached_tid:
+            existing = store.get_task(cached_tid)
+            if existing and existing.get("kind") == "video" and existing.get("status") not in ("failed", "cancelled"):
+                owner_scope = str(existing.get("api_key_id") or "master")
+                if owner_scope == idem_scope:
+                    return JSONResponse(status_code=200, headers={"X-Idempotency-Replayed": "true"}, content={
+                        "id": existing["id"], "task_id": existing["id"], "request_id": existing["id"],
+                        "object": "video.task", "status": existing.get("status", "queued"),
+                        "progress": existing.get("progress", 10), "created_at": existing["created_at"],
+                    })
     allowed_ids = _principal_allowed_accounts(principal)
     default_cb = str((principal or {}).get("default_callback_url") or "").strip() if isinstance(principal, dict) and not principal.get("is_master") else ""
     callback_url = str(req.callback_url or "").strip() or default_cb or None
@@ -4524,6 +4709,8 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                               enhance_prompt=bool(req.enhance_prompt),
                               callback_url=callback_url,
                               queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
+            if idem_key:
+                _idempotency_set(idem_scope, "video", idem_key, tid)
 
     def worker():
         timing = TaskTiming(store, tid)
@@ -4606,6 +4793,224 @@ def _cancel_task(tid: str) -> dict:
     updated = store.update_task(tid, status="cancelled", error="任务已手动取消")
     _publish_admin_event("task_updated", {"task_id": tid, "kind": task.get("kind") or "", "status": "cancelled"})
     return updated or task
+
+
+class BatchTaskItem(BaseModel):
+    kind: str
+    prompt: str
+    model: str | None = None
+    size: str | None = None
+    n: int = Field(default=1, ge=1, le=4)
+    duration: int | None = None
+    callback_url: str | None = None
+
+
+class BatchTaskRequest(BaseModel):
+    items: list[BatchTaskItem] = Field(min_length=1, max_length=10)
+    batch_id: str | None = None
+
+
+_BATCH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+
+def _extract_task_payload(resp: Any) -> dict:
+    if isinstance(resp, JSONResponse):
+        return json.loads(resp.body.decode("utf-8"))
+    if isinstance(resp, dict):
+        return dict(resp)
+    return {}
+
+
+@app.post("/v1/batch/tasks")
+async def create_batch_tasks(req: BatchTaskRequest, principal: dict = Depends(api_auth)):
+    """Submit a mixed batch of 1-10 image/video tasks with atomic upfront validation and credit pre-check."""
+    raw_bid = str(req.batch_id or "").strip()
+    if raw_bid:
+        if not _BATCH_ID_RE.match(raw_bid):
+            raise HTTPException(400, "batch_id 格式无效（仅支持 1-48 位字母、数字、下划线或连字符）")
+        batch_id = raw_bid
+    else:
+        batch_id = f"batch_{secrets.token_hex(5)}"
+
+    allowed_ids = _principal_allowed_accounts(principal)
+    api_key_id = principal.get("id") if isinstance(principal, dict) else None
+    weights = _credit_weights()
+    total_cost = 0
+    img_count = 0
+    vid_count = 0
+    prepared: list[tuple[str, Any]] = []
+
+    for idx, item in enumerate(req.items):
+        kind = str(item.kind or "").strip().lower()
+        if kind not in ("image", "video"):
+            raise HTTPException(400, f"items[{idx}].kind 仅支持 image 或 video")
+        prompt = str(item.prompt or "").strip()
+        if not prompt:
+            raise HTTPException(400, f"items[{idx}].prompt 不能为空")
+        _enforce_endpoint_access(principal, kind)
+        cb_url = str(item.callback_url or "").strip() or None
+        if cb_url:
+            cb_url = _validate_webhook_url(cb_url)
+        if kind == "image":
+            resolved_m = resolve_model(item.model, default="muse-image")
+            _enforce_model_access(principal, item.model, resolved_m)
+            img_req = ImageRequest(
+                prompt=prompt,
+                model=item.model or "muse-image",
+                size=item.size,
+                n=item.n,
+                callback_url=cb_url,
+            )
+            prepared.append(("image", img_req))
+            img_count += 1
+            total_cost += weights.get("image", 1)
+        else:
+            resolved_m = resolve_model(item.model, default="muse-video")
+            _enforce_model_access(principal, item.model, resolved_m)
+            vid_req = VideoRequest(
+                prompt=prompt,
+                model=item.model or "muse-video",
+                size=item.size,
+                duration=item.duration,
+                callback_url=cb_url,
+            )
+            prepared.append(("video", vid_req))
+            vid_count += 1
+            total_cost += weights.get("video", 1)
+
+    if vid_count > 0:
+        earliest = store.earliest_video_cooldown(allowed_ids=allowed_ids)
+        if earliest is not None and earliest > 0:
+            now_s = int(time.time())
+            if earliest > now_s:
+                wake = store.format_cooldown_wake(earliest, now_s)
+                raise HTTPException(503, detail=f"无可用渠道：当前可用账号的视频额度均在冷却中，最早于 {wake} 自动恢复")
+            raise HTTPException(503, detail="无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号")
+
+    # Upfront capacity, concurrency and credit check (strict lock order: conc -> credits)
+    all_tasks = store.list_tasks(500)
+    active_images = sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing") for t in all_tasks)
+    active_videos = sum(t.get("kind") == "video" and t.get("status") in ("queued", "processing") for t in all_tasks)
+    if img_count > 0 and active_images + img_count > 8:
+        raise HTTPException(429, "Image queue capacity insufficient for batch; retry later")
+    if vid_count > 0 and active_videos + vid_count > MAX_VIDEO_QUEUE:
+        raise HTTPException(429, "Video queue capacity insufficient for batch; retry later")
+
+    if isinstance(principal, dict) and not principal.get("is_master"):
+        kid = str(principal.get("id") or "")
+        max_c = int(principal.get("max_concurrency") or 0)
+        with _API_KEY_CONC_LOCK:
+            if kid and max_c > 0:
+                in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
+                if in_flight + _active_tasks_for_key(kid) + len(prepared) > max_c:
+                    raise HTTPException(429, f"当前 API Key 并发余量不足以提交 {len(prepared)} 条批量任务（上限 {max_c}）")
+            with _CREDITS_RESERVE_LOCK:
+                rec = store.get_api_key(kid)
+                if not rec:
+                    raise HTTPException(429, "API Key 不存在或已被删除")
+                lim = int(rec.get("credit_limit") or 0)
+                used = int(rec.get("credits_used") or 0)
+                reserved = _CREDITS_RESERVED.get(kid, 0)
+                if lim > 0 and used + reserved + total_cost > lim:
+                    raise HTTPException(429, f"当前 API Key 积分不足以提交整批任务（已用 {used}/{lim}，预占 {reserved}，整批需 {total_cost} 积分）")
+
+    created: list[dict[str, Any]] = []
+    for kind, req_obj in prepared:
+        if kind == "image":
+            resp = _queue_image(
+                req_obj,
+                build_image_prompt(req_obj, []),
+                [],
+                allowed_ids=allowed_ids,
+                api_key_id=api_key_id,
+                principal=principal,
+                charge_image_credit=True,
+            )
+        else:
+            resp = await create_video(req_obj, principal=principal)
+        item_data = _extract_task_payload(resp)
+        tid = str(item_data.get("id") or item_data.get("task_id") or "")
+        if tid:
+            store.update_task(tid, batch_id=batch_id)
+            item_data["batch_id"] = batch_id
+        item_data["kind"] = kind
+        created.append(item_data)
+
+    return JSONResponse(status_code=202, content={
+        "ok": True,
+        "batch_id": batch_id,
+        "total": len(created),
+        "tasks": created,
+    })
+
+
+def _batch_tasks_for_principal(batch_id: str, principal: dict) -> list[dict]:
+    bid = str(batch_id or "").strip()
+    if not bid:
+        raise HTTPException(400, "batch_id 不能为空")
+    is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
+    kid = "" if is_master else str(principal.get("id") or "")
+    matched = []
+    for t in store.list_tasks(500):
+        if str(t.get("batch_id") or "") != bid:
+            continue
+        if not is_master and str(t.get("api_key_id") or "") != kid:
+            continue
+        matched.append(dict(t))
+    if not matched:
+        raise HTTPException(404, "batch 不存在")
+    return matched
+
+
+@app.get("/v1/batch/tasks/{batch_id}")
+def get_batch_tasks(batch_id: str, principal: dict = Depends(api_auth_readonly)):
+    matched = _batch_tasks_for_principal(batch_id, principal)
+    counts = {"queued": 0, "processing": 0, "completed": 0, "failed": 0, "cancelled": 0}
+    formatted = []
+    for row in matched:
+        cur_st = str(row.get("status") or "").lower()
+        norm_st = "completed" if cur_st in ("succeeded", "success", "done") else cur_st
+        if norm_st == "pending":
+            norm_st = "queued"
+        elif norm_st == "running":
+            norm_st = "processing"
+        elif norm_st == "error":
+            norm_st = "failed"
+        row["status"] = norm_st
+        if norm_st in counts:
+            counts[norm_st] += 1
+        vurl = row.get("url") or (row.get("result") or {}).get("url") if isinstance(row.get("result"), dict) else row.get("url")
+        if vurl:
+            row["url"] = vurl
+        formatted.append(row)
+    total = len(formatted)
+    done = counts["completed"] + counts["failed"] + counts["cancelled"]
+    return {
+        "batch_id": batch_id,
+        "total": total,
+        **counts,
+        "done": done,
+        "progress_pct": round((done * 100) / total) if total > 0 else 0,
+        "tasks": formatted,
+    }
+
+
+@app.post("/v1/batch/tasks/{batch_id}/cancel")
+def cancel_batch_tasks(batch_id: str, principal: dict = Depends(api_auth_readonly)):
+    matched = _batch_tasks_for_principal(batch_id, principal)
+    cancelled_ids: list[str] = []
+    for row in matched:
+        if str(row.get("status") or "").lower() in ("queued", "processing", "pending", "running"):
+            tid = str(row.get("id") or "")
+            if tid:
+                _cancel_task(tid)
+                cancelled_ids.append(tid)
+    return {
+        "ok": True,
+        "batch_id": batch_id,
+        "cancelled": len(cancelled_ids),
+        "task_ids": cancelled_ids,
+    }
 
 
 @app.post("/v1/videos/{task_id}/cancel")
@@ -5645,9 +6050,13 @@ def get_media(name: str):
             return RedirectResponse(ext_url, status_code=302,
                                     headers={"Cache-Control": "private, max-age=300"})
         raise HTTPException(404, "文件不存在")
-    if os.path.splitext(name)[1].lower() in (".svg", ".html", ".htm", ".xml"):
-        return FileResponse(p, media_type="application/octet-stream", filename=name)
-    return FileResponse(p, headers={"Cache-Control": "public, max-age=604800"})
+    sec_headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+    if os.path.splitext(name)[1].lower() in (".svg", ".html", ".htm", ".xml", ".xhtml"):
+        return FileResponse(p, media_type="application/octet-stream", filename=name, headers=sec_headers)
+    return FileResponse(p, headers={**sec_headers, "Cache-Control": "public, max-age=604800"})
 
 
 @app.get("/admin/generation-queue")
@@ -5909,14 +6318,161 @@ def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "",
     return payload, headers
 
 
+@app.get("/admin/pool/advisor")
+def get_pool_advisor(_=Depends(auth_readonly)):
+    """Analyze live pool, proxy, subkey, and storage state and return prioritized recommendations."""
+    now = int(time.time())
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    accs = store.list_accounts() if hasattr(store, "list_accounts") else []
+    enabled_accs = [a for a in accs if a.get("enabled", True)]
+    proxies = store.list_proxies() if hasattr(store, "list_proxies") else []
+    keys = store.list_api_keys() if hasattr(store, "list_api_keys") else []
+
+    expired_cnt = 0
+    expiring_24h_cnt = 0
+    circuit_cnt = 0
+    error_cnt = 0
+    healthy_accs = []
+    proxy_usage: dict[str, int] = {}
+
+    for a in enabled_accs:
+        exp = a.get("expires_at")
+        is_exp = False
+        if exp and not isinstance(exp, bool):
+            try:
+                exp_i = int(exp)
+                if exp_i <= now:
+                    expired_cnt += 1
+                    is_exp = True
+                elif exp_i <= now + 86400:
+                    expiring_24h_cnt += 1
+            except (TypeError, ValueError):
+                pass
+        if (a.get("circuit_open_left") or 0) > 0:
+            circuit_cnt += 1
+        if a.get("ok") is False:
+            error_cnt += 1
+        elif not is_exp:
+            healthy_accs.append(a)
+        px = a.get("proxy")
+        if isinstance(px, dict) and px.get("server"):
+            srv = str(px["server"]).strip()
+            proxy_usage[srv] = proxy_usage.get(srv, 0) + 1
+
+    video_saturated = bool(healthy_accs) and all((a.get("video_cooldown_left") or 0) > 0 for a in healthy_accs)
+    concentrated_proxy = max(proxy_usage.values(), default=0) > 5
+    no_proxy_crowd = len(enabled_accs) > 5 and len(proxies) == 0
+
+    near_limit_keys = 0
+    for k in keys:
+        if not k.get("enabled", True):
+            continue
+        cr_lim = int(k.get("credit_limit") or 0)
+        cr_used = int(k.get("credits_used") or 0)
+        d_lim = int(k.get("daily_limit") or 0)
+        d_used = int(k.get("daily_count") or 0) if k.get("daily_date") == today else 0
+        if (cr_lim > 0 and cr_used / cr_lim >= 0.85) or (d_lim > 0 and d_used / d_lim >= 0.85):
+            near_limit_keys += 1
+
+    media_bytes = 0
+    if int(getattr(CFG, "media_retention_days", 0) or 0) == 0 and os.path.isdir(CFG.media_dir):
+        try:
+            for name in os.listdir(CFG.media_dir):
+                if name.startswith("."):
+                    continue
+                fp = os.path.join(CFG.media_dir, name)
+                if os.path.isfile(fp) and not os.path.islink(fp):
+                    media_bytes += os.stat(fp).st_size
+        except OSError:
+            pass
+    media_large = media_bytes > 2 * 1024 * 1024 * 1024
+
+    score = 100
+    recs: list[dict[str, str]] = []
+
+    def _rec(severity: str, penalty: int, code: str, title: str, detail: str, action_hint: str) -> None:
+        nonlocal score
+        score -= penalty
+        recs.append({
+            "severity": severity,
+            "code": code,
+            "title": title,
+            "detail": detail,
+            "action_hint": action_hint,
+        })
+
+    if not enabled_accs:
+        _rec("critical", 60, "no_enabled_accounts", "没有已启用的账号", "当前无可用账号，所有生成请求都会失败。", "add_account")
+    if expired_cnt:
+        _rec("critical", 25, "accounts_expired", f"{expired_cnt} 个启用账号已过期", "会话已到期，建议禁用或重新导入 Cookie。", "disable_expired")
+    if expiring_24h_cnt:
+        _rec("warn", 12, "accounts_expiring_24h", f"{expiring_24h_cnt} 个账号将于 24 小时内过期", "请及时执行保活续签或提前补充 Cookie。", "keepalive")
+    if circuit_cnt:
+        _rec("warn", 15, "accounts_circuit_open", f"{circuit_cnt} 个账号处于熔断保护中", "连续失败已触发熔断，排除故障后可解除熔断。", "clear_circuits")
+    if error_cnt:
+        _rec("warn", 12, "accounts_error", f"{error_cnt} 个启用账号状态异常", "建议测试连通性或尝试恢复异常账号。", "recover_errors")
+    if video_saturated:
+        _rec("warn", 15, "video_quota_saturated", "可用视频账号额度已全部进入冷却", "建议扩容账号池或等待冷却窗口自动恢复。", "clear_cooldowns")
+    if no_proxy_crowd or concentrated_proxy:
+        detail_msg = "超过 5 个启用账号但未配置代理池。" if no_proxy_crowd else "超过 5 个启用账号共享同一个代理出口。"
+        _rec("info", 5, "proxy_concentration", "代理出口较为集中", detail_msg + "建议分散出口降低风控风险。", "add_proxy")
+    if near_limit_keys:
+        _rec("info", 5, "subkey_near_limit", f"{near_limit_keys} 个子密钥额度接近上限", "已用积分或今日配额达到 85% 以上，可提前充值或扩容。", "topup_apikey")
+    if media_large:
+        gb = media_bytes / (1024 ** 3)
+        _rec("info", 5, "media_storage_large", f"本地媒体占用 {gb:.2f} GiB", "未开启自动保留天数，建议预览清理或配置保留策略。", "cleanup_storage")
+
+    score = max(0, min(100, score))
+    grade = "healthy" if score >= 85 else ("degraded" if score >= 60 else "critical")
+    return {
+        "score": score,
+        "grade": grade,
+        "summary": {
+            "total_accounts": len(accs),
+            "enabled_accounts": len(enabled_accs),
+            "healthy_accounts": len(healthy_accs),
+            "expired_accounts": expired_cnt,
+            "expiring_24h": expiring_24h_cnt,
+            "circuit_open": circuit_cnt,
+            "error_accounts": error_cnt,
+            "proxies": len(proxies),
+            "near_limit_keys": near_limit_keys,
+            "media_bytes": media_bytes,
+            "active_tasks": store.active_task_count(),
+        },
+        "recommendations": recs,
+        "checked_at": now,
+    }
+
+
 _WEBHOOK_DELIVERIES_LOCK = threading.Lock()
 _WEBHOOK_DELIVERIES: deque[dict[str, Any]] = deque(maxlen=50)
 
 
+def _sanitize_webhook_replay_data(payload_data: dict | None) -> dict[str, Any] | None:
+    if not isinstance(payload_data, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k, v in list(payload_data.items())[:16]:
+        ks = str(k)[:60]
+        if any(s in ks.lower() for s in ("secret", "token", "password", "cookie", "api_key")):
+            continue
+        if isinstance(v, (bool, int, float)) or v is None:
+            out[ks] = v
+        elif isinstance(v, str):
+            out[ks] = v[:300]
+        else:
+            out[ks] = str(v)[:300]
+    return out
+
+
 def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code: int | None,
-                             ok: bool, latency_ms: int, error: str = "") -> None:
+                             ok: bool, latency_ms: int, error: str = "",
+                             payload_data: dict | None = None) -> None:
+    safe_data = _sanitize_webhook_replay_data(payload_data)
     with _WEBHOOK_DELIVERIES_LOCK:
         _WEBHOOK_DELIVERIES.append({
+            "id": f"wh_{secrets.token_hex(5)}",
             "ts": int(time.time()),
             "event": str(event)[:40],
             "format": str(fmt)[:20],
@@ -5925,6 +6481,8 @@ def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code
             "ok": bool(ok),
             "latency_ms": max(0, int(latency_ms)),
             "error": str(error)[:160],
+            "replayable": safe_data is not None,
+            "_data": safe_data,
         })
 
 
@@ -5932,7 +6490,10 @@ def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code
 def list_webhook_deliveries(limit: int = 20, _=Depends(auth_readonly)):
     safe_limit = max(1, min(int(limit or 20), 50))
     with _WEBHOOK_DELIVERIES_LOCK:
-        items = list(reversed(_WEBHOOK_DELIVERIES))
+        items = [
+            {k: v for k, v in entry.items() if not k.startswith("_")}
+            for entry in reversed(_WEBHOOK_DELIVERIES)
+        ]
     return {"deliveries": items[:safe_limit], "total": len(items)}
 
 
@@ -5943,6 +6504,25 @@ def clear_webhook_deliveries(_=Depends(auth)):
         _WEBHOOK_DELIVERIES.clear()
     _record_audit("webhook_deliveries_cleared", f"cleared={cleared}")
     return {"ok": True, "cleared": cleared}
+
+
+@app.post("/admin/webhook/deliveries/{delivery_id}/replay")
+async def replay_webhook_delivery(delivery_id: str, _=Depends(auth)):
+    did = str(delivery_id or "").strip()
+    with _WEBHOOK_DELIVERIES_LOCK:
+        entry = next((x for x in _WEBHOOK_DELIVERIES if x.get("id") == did), None)
+        if not entry:
+            raise HTTPException(404, "投递记录不存在")
+        if not entry.get("replayable") or not isinstance(entry.get("_data"), dict):
+            raise HTTPException(400, "该投递记录不包含可重放负载")
+        ev_name = str(entry["event"])
+        ev_data = dict(entry["_data"])
+    cfg_obj = store.get_webhook()
+    if not cfg_obj.get("url"):
+        raise HTTPException(400, "请先配置 Webhook URL")
+    res = await asyncio.to_thread(_send_webhook_sync, cfg_obj, ev_name, ev_data)
+    _record_audit("webhook_replayed", f"replayed={did},event={ev_name},status={res.get('status_code')}", target=did)
+    return {"ok": True, "replayed_id": did, "status_code": res.get("status_code")}
 
 
 def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
@@ -5968,13 +6548,13 @@ def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
         resp = requests.post(url, data=raw_bytes, headers=headers, timeout=10, allow_redirects=False)
     except requests.RequestException as exc:
         lat = int((time.monotonic() - t0) * 1000)
-        _record_webhook_delivery(event, fmt, target_host, 0, False, lat, type(exc).__name__)
+        _record_webhook_delivery(event, fmt, target_host, 0, False, lat, type(exc).__name__, payload_data=data)
         raise HTTPException(502, f"Webhook 推送失败: {type(exc).__name__}") from None
     lat = int((time.monotonic() - t0) * 1000)
     if not (200 <= resp.status_code < 300):
-        _record_webhook_delivery(event, fmt, target_host, resp.status_code, False, lat, f"HTTP {resp.status_code}")
+        _record_webhook_delivery(event, fmt, target_host, resp.status_code, False, lat, f"HTTP {resp.status_code}", payload_data=data)
         raise HTTPException(502, f"Webhook 目标返回 HTTP {resp.status_code}")
-    _record_webhook_delivery(event, fmt, target_host, resp.status_code, True, lat, "")
+    _record_webhook_delivery(event, fmt, target_host, resp.status_code, True, lat, "", payload_data=data)
     return {"ok": True, "status_code": resp.status_code}
 
 
@@ -8529,7 +9109,7 @@ def _verify_share_token(token: str) -> dict:
 def create_media_share_link(name: str, payload: Any = Body(default=None), _=Depends(auth)):
     fpath = _safe_media_path(name)
     ext_url = _safe_external_media_url(name)
-    if not os.path.isfile(fpath) and not ext_url:
+    if (os.path.islink(fpath) or not os.path.isfile(fpath)) and not ext_url:
         raise HTTPException(404, "媒体文件不存在")
     body = payload if isinstance(payload, dict) else {}
     ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", 86400, min_val=60, max_val=604800)
@@ -8552,7 +9132,7 @@ def serve_media_share_link(token: str):
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "X-Content-Type-Options": "nosniff",
     }
-    if not os.path.isfile(fpath):
+    if os.path.islink(fpath) or not os.path.isfile(fpath):
         ext_url = _safe_external_media_url(name)
         if ext_url:
             return RedirectResponse(ext_url, status_code=302, headers=headers)
@@ -8581,7 +9161,14 @@ def admin_requests(limit: int = 50, status: str = "", q: str = "", _=Depends(aut
             code = int(st_filter)
             items = [x for x in items if x["status"] == code]
     if kw:
-        items = [x for x in items if kw in x["path"].lower() or kw in x["client_ip"].lower() or kw in x["key_hint"].lower()]
+        items = [
+            x for x in items
+            if kw in str(x.get("path") or "").lower()
+            or kw in str(x.get("client_ip") or "").lower()
+            or kw in str(x.get("key_hint") or "").lower()
+            or kw in str(x.get("request_id") or "").lower()
+            or kw in str(x.get("method") or "").lower()
+        ]
     return {"requests": items[:safe_limit], "total": len(items)}
 
 
@@ -8668,6 +9255,95 @@ def admin_list_templates(kind: str = "", _=Depends(auth_readonly)):
     return {"templates": store.list_templates(kind=kind or None)}
 
 
+@app.get("/admin/templates/export")
+def admin_export_templates(include_builtin: bool = False, _=Depends(auth_readonly)):
+    items = store.list_templates(include_builtin=bool(include_builtin))
+    return {
+        "format": "muse2api-templates-v1",
+        "exported_at": int(time.time()),
+        "count": len(items),
+        "templates": items,
+    }
+
+
+@app.post("/admin/templates/import")
+def admin_import_templates(payload: Any = Body(...), _=Depends(auth)):
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
+    raw_list = payload.get("templates")
+    if not isinstance(raw_list, list) or not raw_list:
+        raise HTTPException(400, "templates 必须是非空数组")
+    if len(raw_list) > 200:
+        raise HTTPException(400, "单次最多导入 200 条模板")
+    mode = str(payload.get("mode") or "merge").strip().lower()
+    if mode not in ("merge", "replace"):
+        raise HTTPException(400, "mode 仅支持 merge 或 replace")
+
+    valid_items: list[dict[str, Any]] = []
+    skipped = 0
+    for raw in raw_list:
+        if not isinstance(raw, dict):
+            skipped += 1
+            continue
+        kind = str(raw.get("kind") or "").strip().lower()
+        name = str(raw.get("name") or "").strip()[:80]
+        prompt = str(raw.get("prompt") or "").strip()[:4000]
+        if kind not in ("chat", "image", "video") or not name or not prompt:
+            skipped += 1
+            continue
+        dur = raw.get("duration")
+        if isinstance(dur, bool) or dur in (None, ""):
+            dur_val = None
+        else:
+            try:
+                dur_val = max(4, min(30, int(dur)))
+            except (TypeError, ValueError):
+                dur_val = None
+        valid_items.append({
+            "name": name,
+            "kind": kind,
+            "prompt": prompt,
+            "model": str(raw.get("model") or "").strip()[:80],
+            "size": str(raw.get("size") or "").strip()[:20],
+            "duration": dur_val,
+            "tags": raw.get("tags") if isinstance(raw.get("tags"), (list, str)) else [],
+        })
+
+    if not valid_items:
+        raise HTTPException(400, "未找到有效的模板条目")
+
+    imported = 0
+    updated = 0
+    if mode == "replace":
+        imported = store.replace_custom_templates(valid_items)
+    else:
+        existing = store.list_templates(include_builtin=False)
+        by_key = {(str(t.get("kind") or "").lower(), str(t.get("name") or "").strip().lower()): t for t in existing}
+        for item in valid_items:
+            key = (item["kind"], item["name"].lower())
+            if key in by_key:
+                tid = by_key[key]["id"]
+                store.update_template(tid, **item)
+                updated += 1
+            else:
+                try:
+                    created = store.add_template(**item)
+                    by_key[key] = created
+                    imported += 1
+                except ValueError:
+                    skipped += 1
+    total_custom = len(store.list_templates(include_builtin=False))
+    _record_audit("templates_imported", f"mode={mode},imported={imported},updated={updated},skipped={skipped}")
+    return {
+        "ok": True,
+        "mode": mode,
+        "imported": imported,
+        "updated": updated,
+        "skipped": skipped,
+        "total_custom": total_custom,
+    }
+
+
 @app.post("/admin/templates")
 def admin_create_template(payload: dict = Body(...), _=Depends(auth)):
     if not isinstance(payload, dict):
@@ -8715,11 +9391,27 @@ def admin_delete_template(tid: str, _=Depends(auth)):
     return {"ok": True, "deleted": tid}
 
 
+def _validate_node_base_url(raw_url: str) -> str:
+    from urllib.parse import urlsplit
+    raw_in = str(raw_url or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_in):
+        raise HTTPException(400, "节点 Base URL 包含非法空白或控制字符")
+    raw = raw_in.strip()
+    if not raw:
+        return ""
+    if any(ch.isspace() for ch in raw):
+        raise HTTPException(400, "节点 Base URL 包含非法空白或控制字符")
+    parsed = urlsplit(raw)
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(400, "节点 Base URL 不允许内嵌账号密码，请使用 API Key 字段")
+    return _s3_validate_endpoint(raw).rstrip("/")
+
+
 @app.post("/admin/nodes")
 def create_federation_node(payload: dict = Body(...), _=Depends(auth)):
     if not isinstance(payload, dict):
         raise HTTPException(400, "请求体必须是对象")
-    base_url = _s3_validate_endpoint(str(payload.get("base_url") or ""))
+    base_url = _validate_node_base_url(str(payload.get("base_url") or ""))
     if not base_url:
         raise HTTPException(400, "请填写节点 Base URL（例如 https://node2.example.com/v1）")
     api_key = str(payload.get("api_key") or "").strip()
@@ -8737,7 +9429,7 @@ def patch_federation_node(nid: str, payload: dict = Body(...), _=Depends(auth)):
         raise HTTPException(400, "请求体必须是对象")
     allowed = {k: payload[k] for k in ("name", "base_url", "api_key", "weight", "enabled") if k in payload}
     if "base_url" in allowed:
-        val = _s3_validate_endpoint(str(allowed["base_url"] or ""))
+        val = _validate_node_base_url(str(allowed["base_url"] or ""))
         if not val:
             raise HTTPException(400, "节点 Base URL 不能为空")
         allowed["base_url"] = val
@@ -8770,10 +9462,16 @@ def _test_node_sync(nid: str) -> dict:
                          headers={"Authorization": f"Bearer {node['api_key']}"})
         st["latency_ms"] = int((time.monotonic() - t0) * 1000)
         if r.status_code == 200:
-            data = r.json()
-            st["models_count"] = len(data.get("data") or [])
-            st["ok"] = True
-            st["message"] = f"在线（{st['models_count']} 个模型）"
+            try:
+                data = r.json()
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                st["message"] = "响应非有效 JSON"
+            else:
+                st["models_count"] = len(data.get("data") or [])
+                st["ok"] = True
+                st["message"] = f"在线（{st['models_count']} 个模型）"
         else:
             st["message"] = f"HTTP {r.status_code}"
     except HTTPException as exc:
@@ -9384,6 +10082,17 @@ _MCP_TOOLS = [
             "required": ["template_id"],
         },
     },
+    {
+        "name": "muse_batch_status",
+        "description": "Check aggregated status and progress of a batch task submission.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "batch_id": {"type": "string"},
+            },
+            "required": ["batch_id"],
+        },
+    },
 ]
 
 
@@ -9401,9 +10110,12 @@ def mcp_discovery():
 
 
 @app.post("/mcp")
-async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_auth_readonly)):
+async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_auth_readonly)):
+    if not isinstance(payload, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     req_id = payload.get("id")
-    method = str(payload.get("method") or "")
+    raw_method = payload.get("method")
+    method = raw_method.strip() if isinstance(raw_method, str) else ""
     params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
 
     def _ok(result: dict):
@@ -9411,6 +10123,9 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
 
     def _err(code: int, message: str):
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    if not method:
+        return _err(-32600, "Invalid Request: missing method")
 
     # JSON-RPC 2.0 / MCP notifications carry no id.
     if "id" not in payload and method != "initialize":
@@ -9457,10 +10172,12 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                 res = await images_generations(img_req, principal=principal)
                 txt = json.dumps(res, ensure_ascii=False)
             elif name == "muse_generate_video":
+                raw_dur = args.get("duration")
+                dur_val = _parse_strict_int(raw_dur, "duration", 5, min_val=1, max_val=60) if raw_dur is not None else 5
                 vid_req = VideoRequest(
                     prompt=str(args.get("prompt") or ""),
                     model=str(args.get("model") or "muse-video-2.0"),
-                    duration=args.get("duration") or 5,
+                    duration=dur_val,
                     size=str(args.get("size") or "16:9"),
                 )
                 if not (vid_req.prompt or "").strip():
@@ -9513,10 +10230,13 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                     raise HTTPException(404, "task 不存在")
                 _check_task_key_access(principal, t_check)
                 _enforce_subkey_quota(principal)
+                raw_at_sec = args.get("at_sec")
+                if isinstance(raw_at_sec, bool):
+                    raise HTTPException(400, "at_sec 不能是布尔值")
                 res = await _extract_frame_for_task(
                     tid,
                     mode=str(args.get("mode") or "last"),
-                    at_sec=args.get("at_sec"),
+                    at_sec=raw_at_sec,
                     principal=principal,
                 )
                 txt = json.dumps(res, ensure_ascii=False)
@@ -9528,6 +10248,12 @@ async def mcp_endpoint(payload: dict = Body(...), principal: dict = Depends(api_
                 _check_task_key_access(principal, t)
                 updated = _cancel_task(tid)
                 res = {"ok": True, "id": tid, "status": updated.get("status", "cancelled")}
+                txt = json.dumps(res, ensure_ascii=False)
+            elif name == "muse_batch_status":
+                bid = str(args.get("batch_id") or "").strip()
+                if not bid:
+                    raise HTTPException(400, "batch_id 不能为空")
+                res = get_batch_tasks(bid, principal=principal)
                 txt = json.dumps(res, ensure_ascii=False)
             else:
                 return _err(-32601, f"Unknown tool: {name}")

@@ -82,6 +82,55 @@ $('tplTableBody')?.addEventListener('click', (e) => {
   else if (act === 'del') deleteTemplateItem(tid);
 });
 
+async function exportTemplatePack(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  try{
+    const pack = await api('/admin/templates/export');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const blob = new Blob([JSON.stringify(pack, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `muse2api-templates-${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`✓ 已导出 ${pack.count || 0} 条自定义模板`, 'ok');
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('导出模板包失败：' + e.message, 'bad');
+  }
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-tpl-export]')) exportTemplatePack();
+  else if (e.target.closest('[data-tpl-import]')) $('tplImportFile')?.click();
+});
+
+$('tplImportFile')?.addEventListener('change', async (e) => {
+  const inp = e.target;
+  const file = inp.files && inp.files[0];
+  inp.value = '';
+  if (!file) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  try{
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.templates) ? parsed.templates : null);
+    if (!list || !list.length) return toast('模板包文件格式无效或为空', 'warn');
+    const mode = confirm('点击「确定」合并导入（同名更新），点击「取消」取消操作？') ? 'merge' : '';
+    if (!mode) return;
+    const r = await api('/admin/templates/import', {method: 'POST', body: JSON.stringify({mode, templates: list})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 导入完成：新增 ${r.imported || 0}，更新 ${r.updated || 0}，跳过 ${r.skipped || 0}`, 'ok');
+    loadTemplates();
+  }catch(err){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('导入模板包失败：' + err.message, 'bad');
+  }
+});
+
 function _renderTemplateVarsBar(kind, tpl){
   const barId = kind === 'chat' ? 'tplVarsChat' : kind === 'image' ? 'tplVarsImg' : 'tplVarsVid';
   const targetId = kind === 'chat' ? 'chatPrompt' : kind === 'image' ? 'imgPrompt' : 'vidPrompt';

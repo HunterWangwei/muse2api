@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix='muse-viewer-test-', dir=Path.home(), ig
             return 'clicked'
         engine._send = fake_send_no_viewer
         page.js('document.body.innerHTML="";')
-        engine._full_image_src = lambda a, timeout=2.0: module.MuseEngine._full_image_src(engine, a, timeout)
+        engine._full_image_src = lambda a, timeout=2.0, deadline=None, stop_event=None: module.MuseEngine._full_image_src(engine, a, timeout, deadline=deadline, stop_event=stop_event)
         res = engine._generate_attached('apple', 'image', time.monotonic() + 30, None, None, set())
         ok((res['w'], res['h']) == (498, 664) and os.path.getsize(res['path']) > 0, 'without a viewer the thumbnail is still delivered')
 
@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix='muse-viewer-test-', dir=Path.home(), ig
             """ % (REF_A, REF_B, THUMB, GEN_WIDE))
             return 'clicked'
         engine._send = fake_send_multi_ref
-        engine._full_image_src = lambda a, timeout=8.0: module.MuseEngine._full_image_src(engine, a, timeout)
+        engine._full_image_src = lambda a, timeout=8.0, deadline=None, stop_event=None: module.MuseEngine._full_image_src(engine, a, timeout, deadline=deadline, stop_event=stop_event)
         page.js('document.body.innerHTML="";')
         res = engine._generate_attached('inpaint', 'image', time.monotonic() + 30, None, None, set())
         saved = open(res['path'], 'rb').read()

@@ -2745,20 +2745,20 @@ class MuseEngine:
         if self._send(prompt) not in ("clicked", "enter-sent"):
             raise MuseGenerationError("提示词发送未确认，已停止对话生成")
 
-        t_sent = time.time()
+        t_sent = time.monotonic()
         deadline = t_sent + timeout
         first_token_deadline = min(deadline, t_sent + 40.0)
         sent, last, stable, last_cnt = "", None, 0, base_agent
         got_first = False
 
         # 1. 等待助手生成并开始吐字（高频 60ms 采样，捕获到首批增量文字瞬间 yield 出去）
-        while time.time() < first_token_deadline:
+        while time.monotonic() < first_token_deadline:
             if stop_event is not None and stop_event.is_set():
                 return
             time.sleep(0.06)
             cnt, cur, has_stop = self._poll_chat()
             if not cur or not (cnt > base_agent or (cnt > 0 and cur != base_text and has_stop)):
-                if time.time() - t_sent > 14.0:
+                if time.monotonic() - t_sent > 14.0:
                     try:
                         tail = self.page.js("document.body.innerText.slice(-500)") or ""
                     except Exception:
@@ -2780,7 +2780,7 @@ class MuseEngine:
             raise MuseGenerationError("等待助手首字响应超时")
 
         # 2. 持续捕获增量文本
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if stop_event is not None and stop_event.is_set():
                 return
             time.sleep(0.06)
@@ -2915,8 +2915,8 @@ class MuseEngine:
             log.warning("图片只有 %sx%s 缩略图，没能打开查看器取原图（%s），先返回缩略图", w, h, opened)
             return None
         best, stable = None, 0
-        viewer_deadline = time.time() + timeout
-        while time.time() < viewer_deadline:
+        viewer_deadline = time.monotonic() + timeout
+        while time.monotonic() < viewer_deadline:
             if stop_event is not None and stop_event.is_set():
                 try:
                     self._close_viewer()
@@ -2977,8 +2977,8 @@ class MuseEngine:
                                         "windowsVirtualKeyCode": 27, "nativeVirtualKeyCode": 27})
                 except Exception:  # noqa: BLE001
                     pass
-            deadline = time.time() + 2.0
-            while time.time() < deadline:
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
                 try:
                     if not self.page.js(self._DIALOG_OPEN_JS):
                         return
@@ -3016,8 +3016,8 @@ class MuseEngine:
         })(%s)""" % json.dumps(src))
         if clicked == "none":
             return None
-        dl_deadline = time.time() + timeout
-        while time.time() < dl_deadline:
+        dl_deadline = time.monotonic() + timeout
+        while time.monotonic() < dl_deadline:
             if stop_event is not None and stop_event.is_set():
                 return None
             time.sleep(1.5)

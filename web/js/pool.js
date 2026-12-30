@@ -174,6 +174,7 @@ async function loadPool(){
     } else {
       renderPool();
     }
+    if (typeof loadPoolAdvisor === 'function') loadPoolAdvisor();
     if (typeof renderApiKeys === 'function') renderApiKeys();
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
@@ -975,4 +976,48 @@ async function saveAccRouting(){
     loadPool();
   }catch(e){ toast('保存失败：' + e.message, 'bad'); }
 }
+
+/* ================= 智能巡检建议 ================= */
+let _advisorInFlight = false;
+async function loadPoolAdvisor(){
+  const body = $('poolAdvisorBody');
+  const badge = $('poolAdvisorScore');
+  if (!body || !badge || _advisorInFlight) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  _advisorInFlight = true;
+  const btn = $('btnAdvisorRefresh');
+  if (btn) btn.disabled = true;
+  try{
+    const d = await api('/admin/pool/advisor');
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    const score = Number.isFinite(Number(d.score)) ? Number(d.score) : 0;
+    const cls = d.grade === 'healthy' ? 'ok' : (d.grade === 'degraded' ? 'warn' : 'bad');
+    badge.className = `badge ${cls} mono`;
+    badge.textContent = `${score}/100`;
+    const recs = Array.isArray(d.recommendations) ? d.recommendations : [];
+    if (!recs.length){
+      body.innerHTML = `<span style="color:var(--ok)">✓ 账号池状态健康，暂无需要处理的告警或优化项。</span>`;
+      return;
+    }
+    body.innerHTML = recs.map(r => {
+      const sCls = r.severity === 'critical' ? 'bad' : (r.severity === 'warn' ? 'warn' : 'info');
+      const sLbl = r.severity === 'critical' ? '严重' : (r.severity === 'warn' ? '警告' : '建议');
+      return `<div style="display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid var(--line)">` +
+        `<span class="badge ${sCls}" style="flex-shrink:0">${sLbl}</span>` +
+        `<div style="flex:1;min-width:0"><b>${esc(r.title || '')}</b> <span style="color:var(--muted)">${esc(r.detail || '')}</span></div>` +
+        `</div>`;
+    }).join('');
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    badge.className = 'badge mute mono';
+    badge.textContent = '—';
+    body.innerHTML = `<span style="color:var(--muted)">巡检加载失败：${esc(e.message || '')}</span>`;
+  }finally{
+    _advisorInFlight = false;
+    if (btn) btn.disabled = false;
+  }
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-advisor-refresh]')) loadPoolAdvisor();
+});
 

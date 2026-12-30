@@ -187,8 +187,8 @@
           <button type="button" class="ghost mini admin-only" onclick="clearWebhookDeliveries()">清空投递历史</button>
         </div>
         <div class="tblwrap" style="margin-top:10px"><table>
-          <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th></tr></thead>
-          <tbody id="whDeliveriesBody"><tr><td colspan="6" class="empty">暂无投递记录</td></tr></tbody>
+          <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th><th>操作</th></tr></thead>
+          <tbody id="whDeliveriesBody"><tr><td colspan="7" class="empty">暂无投递记录</td></tr></tbody>
         </table></div>
       </div>
 
@@ -329,8 +329,11 @@
       <div class="card" id="templatesPanel" style="grid-column:1 / -1">
         <div class="card-bar">
           <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
-          <div class="card-bar-right" style="display:flex;gap:8px">
+          <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="ghost mini admin-only" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini" data-tpl-export>导出模板包</button>
+            <button type="button" class="ghost mini admin-only" data-tpl-import>导入模板包</button>
+            <input type="file" id="tplImportFile" accept=".json,application/json" style="display:none">
             <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
           </div>
         </div>

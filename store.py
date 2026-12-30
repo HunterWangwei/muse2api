@@ -1881,6 +1881,26 @@ class Store:
                 },
             }
 
+    def get_daily_for_key(self, key_id: str, days: int = 7) -> dict[str, dict]:
+        """Return per-day analytics rows scoped to a single API key id (or 'master')."""
+        safe_days = max(1, min(int(days or 7), 30))
+        scope = str(key_id or "master")
+        with _LOCK:
+            now = int(time.time())
+            daily = self.analytics.get("daily") or {}
+            out: dict[str, dict] = {}
+            for i in range(safe_days - 1, -1, -1):
+                dk = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+                rec = daily.get(dk) or {}
+                by_key = rec.get("by_key") or {}
+                row = by_key.get(scope) or {}
+                out[dk] = {
+                    "calls": int(row.get("calls") or 0),
+                    "ok": int(row.get("ok") or 0),
+                    "fail": int(row.get("fail") or 0),
+                }
+            return out
+
     # ---------- 定时维护配置 ----------
     def get_maintenance(self) -> dict:
         defaults = {
@@ -2332,40 +2352,88 @@ class Store:
                 counts["maintenance"] = 1
 
             if isinstance(bundle.get("media_meta"), dict):
-                def _keep_meta(v):
-                    return isinstance(v, dict) and (v.get("favorite") or self._has_media_info(v))
+                def _clean_meta(v):
+                    if not isinstance(v, dict):
+                        return None
+                    item = dict(v)
+                    if "tags" in item:
+                        raw_tags = item["tags"]
+                        item["tags"] = normalize_groups(raw_tags) if isinstance(raw_tags, (list, str)) else []
+                    for sf, lim in (("prompt", 4000), ("model", 80), ("account", 80), ("task_id", 80)):
+                        if sf in item and item[sf] is not None:
+                            item[sf] = str(item[sf]).strip()[:lim]
+                    if "favorite" in item:
+                        item["favorite"] = bool(item["favorite"])
+                    if not (item.get("favorite") or self._has_media_info(item)):
+                        return None
+                    return item
                 if mode == "replace":
-                    self.media_meta = {
-                        str(k): dict(v) for k, v in bundle["media_meta"].items()
-                        if _keep_meta(v)
-                    }
+                    new_mm = {}
+                    for k, v in bundle["media_meta"].items():
+                        if not isinstance(k, str):
+                            continue
+                        ks = k.strip()
+                        if not ks or len(ks) > 255:
+                            continue
+                        cm = _clean_meta(v)
+                        if cm is not None:
+                            new_mm[ks] = cm
+                    self.media_meta = new_mm
                 else:
                     for k, v in bundle["media_meta"].items():
-                        if _keep_meta(v):
-                            merged = dict(self.media_meta.get(str(k)) or {})
-                            merged.update(v)
-                            self.media_meta[str(k)] = merged
+                        if not isinstance(k, str):
+                            continue
+                        ks = k.strip()
+                        if not ks or len(ks) > 255:
+                            continue
+                        cm = _clean_meta(v)
+                        if cm is not None:
+                            merged = dict(self.media_meta.get(ks) or {})
+                            merged.update(cm)
+                            self.media_meta[ks] = merged
                 _write(self._media_meta_file, self.media_meta)
                 counts["media_meta"] = len(self.media_meta)
 
             if isinstance(bundle.get("templates"), list):
-                incoming_tpl = [
-                    t for t in bundle["templates"]
-                    if isinstance(t, dict) and t.get("id") and not t.get("builtin")
-                    and str(t.get("kind") or "").strip().lower() in ("chat", "image", "video")
-                    and str(t.get("name") or "").strip() and str(t.get("prompt") or "").strip()
-                ]
+                def _clean_tpl(t):
+                    if not isinstance(t, dict) or not t.get("id") or t.get("builtin"):
+                        return None
+                    tid = str(t.get("id")).strip()[:80]
+                    kind = str(t.get("kind") or "").strip().lower()
+                    name = str(t.get("name") or "").strip()[:80]
+                    prompt = str(t.get("prompt") or "").strip()[:4000]
+                    if not tid or kind not in ("chat", "image", "video") or not name or not prompt:
+                        return None
+                    dur = t.get("duration")
+                    if isinstance(dur, bool) or dur in (None, ""):
+                        dur_val = None
+                    else:
+                        try:
+                            di = int(dur)
+                            dur_val = di if di > 0 else None
+                        except (TypeError, ValueError):
+                            dur_val = None
+                    return {
+                        **t,
+                        "id": tid,
+                        "kind": kind,
+                        "name": name,
+                        "prompt": prompt,
+                        "model": str(t.get("model") or "").strip()[:80],
+                        "size": str(t.get("size") or "").strip()[:40],
+                        "duration": dur_val,
+                        "tags": normalize_groups(t.get("tags")) if isinstance(t.get("tags"), (list, str)) else [],
+                        "builtin": False,
+                    }
+                incoming_tpl = [ct for t in bundle["templates"] if (ct := _clean_tpl(t)) is not None]
                 if mode == "replace":
-                    self.templates = [dict(t) for t in incoming_tpl[:200]]
+                    self.templates = incoming_tpl[:200]
                     counts["templates"] = len(self.templates)
                 else:
                     by_id = {t.get("id"): t for t in self.templates}
                     t_cnt = 0
-                    for t in incoming_tpl:
-                        tid = str(t["id"])
-                        item = dict(t)
-                        item["builtin"] = False
-                        item["tags"] = normalize_groups(item.get("tags"))
+                    for item in incoming_tpl:
+                        tid = item["id"]
                         if tid in by_id:
                             by_id[tid].update(item)
                             t_cnt += 1
@@ -2678,3 +2746,44 @@ class Store:
                 _write(self._templates_file, self.templates)
                 return True
             return False
+
+    def replace_custom_templates(self, items: list[dict]) -> int:
+        """Atomically replace custom templates while leaving built-in templates untouched."""
+        with _LOCK:
+            now = int(time.time())
+            cleaned: list[dict] = []
+            for raw in items[:200]:
+                if not isinstance(raw, dict):
+                    continue
+                kind = str(raw.get("kind") or "").strip().lower()
+                name = str(raw.get("name") or "").strip()[:80]
+                prompt = str(raw.get("prompt") or "").strip()[:4000]
+                if kind not in ("chat", "image", "video") or not name or not prompt:
+                    continue
+                dur = raw.get("duration")
+                if isinstance(dur, bool) or dur in (None, ""):
+                    dur_val = None
+                else:
+                    try:
+                        dur_val = max(4, min(30, int(dur)))
+                    except (TypeError, ValueError):
+                        dur_val = None
+                tid = str(raw.get("id") or "").strip()[:80]
+                if not tid or tid.startswith("tpl_builtin_"):
+                    tid = "tpl_" + uuid.uuid4().hex[:10]
+                cleaned.append({
+                    "id": tid,
+                    "name": name,
+                    "kind": kind,
+                    "prompt": prompt,
+                    "model": str(raw.get("model") or "").strip()[:80],
+                    "size": str(raw.get("size") or "").strip()[:20],
+                    "duration": dur_val,
+                    "tags": normalize_groups(raw.get("tags")) if isinstance(raw.get("tags"), (list, str)) else [],
+                    "builtin": False,
+                    "created_at": int(raw.get("created_at") or now) if not isinstance(raw.get("created_at"), bool) else now,
+                    "updated_at": now,
+                })
+            self.templates = cleaned
+            _write(self._templates_file, self.templates)
+            return len(self.templates)

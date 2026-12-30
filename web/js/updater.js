@@ -200,16 +200,41 @@ async function loadWebhookDeliveries(){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const rows = d.deliveries || [];
     if (!rows.length){
-      body.innerHTML = '<tr><td colspan="6" class="empty">暂无投递记录</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="empty">暂无投递记录</td></tr>';
       return;
     }
-    body.innerHTML = rows.map(r =>
-      `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.event)}</td><td class="mono">${esc(r.target_host || '—')}</td>` +
-      `<td><span class="badge ${r.ok ? 'ok' : 'bad'} mono">${r.ok ? 'OK' : 'FAIL'} ${r.status_code || ''}</span></td>` +
-      `<td class="mono">${r.latency_ms || 0}ms</td><td class="mono">${esc(r.error || '—')}</td></tr>`
-    ).join('');
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+    body.innerHTML = rows.map(r => {
+      const act = (r.replayable && r.id && !isViewer)
+        ? `<button type="button" class="ghost mini admin-only" data-wh-replay="${esc(r.id)}">重放</button>`
+        : '<span style="color:var(--muted)">—</span>';
+      return `<tr><td class="mono">${fmtTime(r.ts)}</td><td class="mono">${esc(r.event)}</td><td class="mono">${esc(r.target_host || '—')}</td>` +
+        `<td><span class="badge ${r.ok ? 'ok' : 'bad'} mono">${r.ok ? 'OK' : 'FAIL'} ${r.status_code || ''}</span></td>` +
+        `<td class="mono">${r.latency_ms || 0}ms</td><td class="mono">${esc(r.error || '—')}</td><td>${act}</td></tr>`;
+    }).join('');
   }catch(_){}
 }
+
+$('whDeliveriesBody')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-wh-replay]');
+  if (!btn || btn.disabled) return;
+  const did = btn.dataset.whReplay || '';
+  if (!did) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  btn.disabled = true;
+  try{
+    const r = await api('/admin/webhook/deliveries/' + encodeURIComponent(did) + '/replay', {method: 'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast(`✓ 重放成功 (HTTP ${r.status_code || 200})`, 'ok');
+    loadWebhookDeliveries();
+  }catch(err){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('重放失败：' + err.message, 'bad');
+    loadWebhookDeliveries();
+  }finally{
+    btn.disabled = false;
+  }
+});
 
 async function clearWebhookDeliveries(){
   if (!confirm('确定清空 Webhook 投递历史？')) return;

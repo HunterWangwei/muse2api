@@ -78,7 +78,7 @@ def main() -> int:
 
     rendered = build_html()
     if args.check:
-        current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
+        current = OUTPUT.read_bytes().decode("utf-8") if OUTPUT.exists() else ""
         if current != rendered:
             print("admin.html is out of date. Run: python3 tools/build_admin.py", file=sys.stderr)
             return 1
