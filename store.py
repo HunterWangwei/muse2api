@@ -5,6 +5,7 @@ import copy
 import datetime as _dt
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -53,11 +54,34 @@ DEVICE_RENEW_THRESHOLD = 15 * 86400
 ONETAP_RENEW_THRESHOLD = 30 * 86400
 
 
-def _is_pos(v) -> bool:
+def _const_eq(a: str, b: str) -> bool:
+    return secrets.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
+
+
+def _safe_int(v, default: int = 0, *, min_val: int | None = None,
+              max_val: int | None = None) -> int:
+    if isinstance(v, bool) or v is None:
+        return default
     try:
-        return int(v) > 0
-    except (TypeError, ValueError):
-        return False
+        fv = float(v)
+        if not math.isfinite(fv):
+            return default
+        iv = int(fv)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if min_val is not None:
+        iv = max(min_val, iv)
+    if max_val is not None:
+        iv = min(max_val, iv)
+    return iv
+
+
+def _reject_nonfinite(tok: str):
+    raise ValueError(f"Non-finite JSON constant: {tok}")
+
+
+def _is_pos(v) -> bool:
+    return _safe_int(v, 0) > 0
 
 
 def normalize_groups(raw) -> list[str]:
@@ -86,9 +110,11 @@ def normalize_groups(raw) -> list[str]:
 def clean_auth_cookies(cookies: dict | None,
                        cookies_exp: dict | None = None) -> tuple[dict, dict]:
     """清理瞬时认证握手 cookie 与无效过期时间戳，保留有效业务及免密续签凭据。"""
-    ck = {k: v for k, v in (cookies or {}).items()
+    ck_src = cookies if isinstance(cookies, dict) else {}
+    ce_src = cookies_exp if isinstance(cookies_exp, dict) else {}
+    ck = {k: v for k, v in ck_src.items()
           if v and k not in EPHEMERAL_AUTH_COOKIES}
-    ce = {k: int(v) for k, v in (cookies_exp or {}).items()
+    ce = {k: _safe_int(v, 0) for k, v in ce_src.items()
           if _is_pos(v) and k not in EPHEMERAL_AUTH_COOKIES}
     return ck, ce
 
@@ -125,25 +151,18 @@ VML_TTL = 2 * 86400
 
 def min_expiry(cookies_exp: dict | None) -> int | None:
     """核心 cookie 里最早过期的那个（通用兜底，不区分哪条决定寿命）。"""
-    if not cookies_exp:
+    if not isinstance(cookies_exp, dict) or not cookies_exp:
         return None
     vals = []
     for name in ESSENTIAL_COOKIES:
-        v = cookies_exp.get(name)
-        try:
-            v = int(v)
-        except (TypeError, ValueError):
-            continue
+        v = _safe_int(cookies_exp.get(name), 0)
         if v > 0:
             vals.append(v)
     if not vals:
         for v in cookies_exp.values():
-            try:
-                v = int(v)
-            except (TypeError, ValueError):
-                continue
-            if v > 0:
-                vals.append(v)
+            iv = _safe_int(v, 0)
+            if iv > 0:
+                vals.append(iv)
     return min(vals) if vals else None
 
 
@@ -156,18 +175,18 @@ def account_expiry(cookies_exp: dict | None,
       2) 拿不到就用 base_ts(导入/同步时刻) + VML_TTL 估算 —— 因为寿命就是 2 天；
       3) 都没有再退回核心 cookie 最早过期。
     """
-    ce = cookies_exp or {}
-    vml = ce.get("hatch_vml")
-    sess = ce.get("hatch_sess")
-    if _is_pos(vml):
-        exp = int(vml)
-    elif base_ts:
-        exp = int(base_ts) + VML_TTL
+    ce = cookies_exp if isinstance(cookies_exp, dict) else {}
+    vml = _safe_int(ce.get("hatch_vml"), 0)
+    sess = _safe_int(ce.get("hatch_sess"), 0)
+    bt = _safe_int(base_ts, 0)
+    if vml > 0:
+        exp = vml
+    elif bt > 0:
+        exp = bt + VML_TTL
     else:
         exp = min_expiry(ce)
-    if _is_pos(sess):
-        sess_ts = int(sess)
-        exp = min(exp, sess_ts) if exp is not None else sess_ts
+    if sess > 0:
+        exp = min(exp, sess) if exp is not None else sess
     return exp
 
 
@@ -176,7 +195,7 @@ def _read(path: str, default):
         return default
     try:
         with open(path, encoding="utf-8") as f:
-            value = json.load(f)
+            value = json.load(f, parse_constant=_reject_nonfinite)
         if isinstance(default, dict) and not isinstance(value, dict):
             raise ValueError("expected JSON object")
         if isinstance(default, list) and not isinstance(value, list):
@@ -196,11 +215,13 @@ def _write(path: str, obj):
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d)
+    f_obj = None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
+        f_obj = os.fdopen(fd, "w", encoding="utf-8")
+        with f_obj:
+            json.dump(obj, f_obj, ensure_ascii=False, indent=1, allow_nan=False)
+            f_obj.flush()
+            os.fsync(f_obj.fileno())
         if os.name != "nt":
             try:
                 os.chmod(tmp, 0o600)
@@ -214,9 +235,19 @@ def _write(path: str, obj):
                 if os.name != "nt" or _attempt == 4:
                     raise
                 time.sleep(0.02 * (_attempt + 1))
+    except Exception:
+        if f_obj is None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        raise
     finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
 
 
 _TEMPLATE_VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)(?:\|([^}]*))?\s*\}\}")
@@ -347,7 +378,8 @@ class Store:
     def __init__(self, cfg):
         self.cfg = cfg
         self._last_task_disk_write = 0.0
-        self.accounts: list[dict] = _read(cfg.accounts_file, [])
+        raw_accs = _read(cfg.accounts_file, [])
+        self.accounts: list[dict] = [a for a in raw_accs if isinstance(a, dict) and a.get("id")]
         for a in self.accounts:
             ck, ce = clean_auth_cookies(a.get("cookies"), a.get("cookies_exp"))
             a["cookies"] = ck
@@ -355,13 +387,18 @@ class Store:
             if _is_pos(ce.get("hatch_vml")) or _is_pos(ce.get("hatch_sess")):
                 a["expires_at"] = account_expiry(
                     ce, a.get("expiry_anchor") or a.get("created_at"))
-        self.tasks: dict[str, dict] = _read(cfg.tasks_file, {})
+        raw_tasks = _read(cfg.tasks_file, {})
+        self.tasks: dict[str, dict] = {
+            str(k): v for k, v in raw_tasks.items() if isinstance(v, dict)
+        }
         self._api_keys_file = getattr(
             cfg, "api_keys_file",
             os.path.join(os.path.dirname(cfg.accounts_file), "api_keys.json"),
         )
-        self.api_keys: list[dict] = _read(self._api_keys_file, [])
+        raw_ak = _read(self._api_keys_file, [])
+        self.api_keys: list[dict] = [k for k in raw_ak if isinstance(k, dict) and k.get("id")]
         self._last_apikey_disk_write = 0.0
+        self._apikey_dirty = False
         self._webhook_file = getattr(
             cfg, "webhook_file",
             os.path.join(os.path.dirname(cfg.accounts_file), "webhook.json"),
@@ -371,16 +408,21 @@ class Store:
         base_data = os.path.dirname(cfg.accounts_file)
         self._proxies_file = getattr(cfg, "proxies_file", os.path.join(base_data, "proxies.json"))
         raw_px = _read(self._proxies_file, [])
-        self.proxies: list[dict] = raw_px if isinstance(raw_px, list) else []
+        self.proxies: list[dict] = [p for p in raw_px if isinstance(p, dict) and p.get("id")]
         self._analytics_file = getattr(cfg, "analytics_file", os.path.join(base_data, "analytics.json"))
         raw_an = _read(self._analytics_file, {"daily": {}, "hourly": {}})
         self.analytics: dict = raw_an if isinstance(raw_an, dict) else {"daily": {}, "hourly": {}}
-        self.analytics.setdefault("daily", {})
-        self.analytics.setdefault("hourly", {})
+        if not isinstance(self.analytics.get("daily"), dict):
+            self.analytics["daily"] = {}
+        if not isinstance(self.analytics.get("hourly"), dict):
+            self.analytics["hourly"] = {}
         self._last_analytics_disk_write = 0.0
+        self._analytics_dirty = False
         self._media_meta_file = getattr(cfg, "media_meta_file", os.path.join(base_data, "media_meta.json"))
         raw_mm = _read(self._media_meta_file, {})
-        self.media_meta: dict[str, dict] = raw_mm if isinstance(raw_mm, dict) else {}
+        self.media_meta: dict[str, dict] = {
+            str(k): v for k, v in raw_mm.items() if isinstance(v, dict)
+        }
         self._maintenance_file = getattr(cfg, "maintenance_file", os.path.join(base_data, "maintenance.json"))
         raw_mt = _read(self._maintenance_file, {})
         self.maintenance: dict = raw_mt if isinstance(raw_mt, dict) else {}
@@ -389,10 +431,10 @@ class Store:
         self.s3: dict = raw_s3 if isinstance(raw_s3, dict) else {}
         self._nodes_file = getattr(cfg, "nodes_file", os.path.join(base_data, "nodes.json"))
         raw_nd = _read(self._nodes_file, [])
-        self.nodes: list[dict] = raw_nd if isinstance(raw_nd, list) else []
+        self.nodes: list[dict] = [n for n in raw_nd if isinstance(n, dict) and n.get("id")]
         self._templates_file = getattr(cfg, "templates_file", os.path.join(base_data, "templates.json"))
         raw_tpl = _read(self._templates_file, [])
-        self.templates: list[dict] = raw_tpl if isinstance(raw_tpl, list) else []
+        self.templates: list[dict] = [t for t in raw_tpl if isinstance(t, dict) and t.get("id")]
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
@@ -417,14 +459,14 @@ class Store:
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
             if proxy is not None:
-                acc["proxy"] = proxy
+                acc["proxy"] = copy.deepcopy(proxy)
             self.accounts.append(acc)
             _write(self.cfg.accounts_file, self.accounts)
             return acc
 
     @staticmethod
     def public_account(account: dict) -> dict:
-        item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
+        item = {k: copy.deepcopy(v) for k, v in account.items() if k not in ("cookies", "proxy")}
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
         item["groups"] = list(account.get("groups") or [])
@@ -446,17 +488,18 @@ class Store:
             out = []
             for a in self.accounts:
                 item = self.public_account(a)
-                ck = a.get("cookies") or {}
-                ce = a.get("cookies_exp") or {}
+                ck = a.get("cookies") if isinstance(a.get("cookies"), dict) else {}
+                ce = a.get("cookies_exp") if isinstance(a.get("cookies_exp"), dict) else {}
                 if _is_pos(ce.get("hatch_vml")) or _is_pos(ce.get("hatch_sess")):
                     item["expires_at"] = account_expiry(
                         ce, a.get("expiry_anchor") or a.get("created_at"))
-                item["vml_expires_at"] = int(ce["hatch_vml"]) if _is_pos(ce.get("hatch_vml")) else None
-                item["sess_expires_at"] = int(ce["hatch_sess"]) if _is_pos(ce.get("hatch_sess")) else None
-                item["onetap_expires_at"] = int(ce[ONE_TAP_COOKIE]) if _is_pos(ce.get(ONE_TAP_COOKIE)) else None
-                item["device_expires_at"] = int(ce[DEVICE_COOKIE]) if _is_pos(ce.get(DEVICE_COOKIE)) else None
+                item["vml_expires_at"] = _safe_int(ce.get("hatch_vml"), 0) or None
+                item["sess_expires_at"] = _safe_int(ce.get("hatch_sess"), 0) or None
+                item["onetap_expires_at"] = _safe_int(ce.get(ONE_TAP_COOKIE), 0) or None
+                item["device_expires_at"] = _safe_int(ce.get(DEVICE_COOKIE), 0) or None
+                ot_exp = _safe_int(ce.get(ONE_TAP_COOKIE), 0)
                 item["one_tap_ready"] = bool(ck.get(ONE_TAP_COOKIE)) and (
-                    not _is_pos(ce.get(ONE_TAP_COOKIE)) or int(ce[ONE_TAP_COOKIE]) > now
+                    ot_exp <= 0 or ot_exp > now
                 )
                 item["one_tap_due"] = needs_one_tap_renewal(ck, ce, now)
                 item["cookie_count"] = len(ck)
@@ -464,22 +507,24 @@ class Store:
                 # 有效期是 hatch_vml 的实测 expires，还是按「2 天寿命」推算的
                 item["expires_estimated"] = not _is_pos(ce.get("hatch_vml"))
                 vts = self._prune_video_ts(a, now)
-                v_until = int(a.get("video_cooldown_until") or 0)
+                v_until = _safe_int(a.get("video_cooldown_until"), 0)
                 item["video_24h_count"] = len(vts)
                 item["video_next_slot_at"] = (min(vts) + 86400) if vts else None
                 item["video_cooldown_until"] = v_until if v_until > now else None
                 item["video_cooldown_left"] = max(0, v_until - now)
                 item["video_cooldown_reason"] = (a.get("video_cooldown_reason") or "") if v_until > now else ""
-                c_until = int(a.get("circuit_open_until") or 0)
+                c_until = _safe_int(a.get("circuit_open_until"), 0)
                 item["health_score"] = self.account_health_score(a, now)
-                item["consecutive_failures"] = int(a.get("consecutive_failures") or 0)
+                item["consecutive_failures"] = _safe_int(a.get("consecutive_failures"), 0)
                 item["circuit_open_until"] = c_until if c_until > now else None
                 item["circuit_open_left"] = max(0, c_until - now)
                 item["circuit_reason"] = (a.get("circuit_reason") or "") if c_until > now else ""
-                item["avg_latency_ms"] = int(a.get("avg_latency_ms") or 0)
-                item["health_events"] = list(a.get("health_events") or [])[-10:]
-                item["priority"] = int(a.get("priority") or 0)
-                item["preferred_kinds"] = list(a.get("preferred_kinds") or [])
+                item["avg_latency_ms"] = _safe_int(a.get("avg_latency_ms"), 0)
+                ev_raw = a.get("health_events")
+                item["health_events"] = copy.deepcopy(ev_raw[-10:]) if isinstance(ev_raw, list) else []
+                item["priority"] = _safe_int(a.get("priority"), 0)
+                pk_raw = a.get("preferred_kinds")
+                item["preferred_kinds"] = list(pk_raw) if isinstance(pk_raw, list) else []
                 out.append(item)
             return out
 
@@ -541,13 +586,24 @@ class Store:
         cur = int(now if now is not None else time.time())
         cutoff = cur - cls.VIDEO_WINDOW_SEC
         raw = acc.get("video_timestamps") or []
-        cleaned = sorted(int(x) for x in raw if isinstance(x, (int, float)) and int(x) > cutoff)
-        return cleaned
+        cleaned = []
+        if isinstance(raw, list):
+            for x in raw:
+                if isinstance(x, bool) or not isinstance(x, (int, float)):
+                    continue
+                if not math.isfinite(x):
+                    continue
+                iv = int(x)
+                if iv > cutoff:
+                    cleaned.append(iv)
+        return sorted(cleaned)
 
     @staticmethod
     def _weekly_reset_ts(acc: dict) -> int:
         """Parse the account quota snapshot's weekly reset date to a timestamp."""
-        quota = acc.get("quota") or {}
+        quota = acc.get("quota")
+        if not isinstance(quota, dict):
+            return 0
         text = str(quota.get("weekly_reset") or "").strip()
         if not text:
             return 0
@@ -555,16 +611,32 @@ class Store:
         now_dt = _dt.datetime.now()
         m_cn = re.search(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日?", text)
         if m_cn:
-            year = int(m_cn.group(1)) if m_cn.group(1) else now_dt.year
-            try:
-                parsed = _dt.datetime(year, int(m_cn.group(2)), int(m_cn.group(3)))
-            except ValueError:
-                return 0
-            if not m_cn.group(1) and (now_dt - parsed).days > 1:
+            month_i, day_i = int(m_cn.group(2)), int(m_cn.group(3))
+            if m_cn.group(1):
                 try:
-                    parsed = parsed.replace(year=year + 1)
+                    parsed = _dt.datetime(int(m_cn.group(1)), month_i, day_i)
                 except ValueError:
                     return 0
+            else:
+                try:
+                    parsed = _dt.datetime(2024, month_i, day_i)
+                except ValueError:
+                    return 0
+                try:
+                    parsed = parsed.replace(year=now_dt.year)
+                except ValueError:
+                    yr = now_dt.year + 1
+                    while not (yr % 4 == 0 and (yr % 100 != 0 or yr % 400 == 0)):
+                        yr += 1
+                    parsed = parsed.replace(year=yr)
+                if (now_dt - parsed).days > 1:
+                    yr = now_dt.year + 1
+                    try:
+                        parsed = parsed.replace(year=yr)
+                    except ValueError:
+                        while not (yr % 4 == 0 and (yr % 100 != 0 or yr % 400 == 0)):
+                            yr += 1
+                        parsed = parsed.replace(year=yr)
             if parsed.date() == now_dt.date() and parsed <= now_dt:
                 parsed = parsed.replace(hour=23, minute=59, second=59)
             return int(parsed.timestamp())
@@ -816,27 +888,30 @@ class Store:
                     is_weekly = weekly or (is_quota and self.is_weekly_video_quota_reason(err_txt))
                     is_hi_timeout = ("等待生成超时" in err_txt and len(merged) >= self.VIDEO_TIMEOUT_HIGH_USAGE)
                     if is_weekly and now - fts <= self.VIDEO_WEEKLY_COOLDOWN_SEC and fts > cleared_at:
-                        until = fts + self.VIDEO_WEEKLY_COOLDOWN_SEC
+                        already_served = (fts <= cur_until <= now)
                         reset_ts = self._weekly_reset_ts(a)
-                        if reset_ts and reset_ts > now:
-                            until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN, min(reset_ts, until))
-                        if until > now and cur_until < until - 60:
-                            a["video_cooldown_until"] = int(until)
-                            a["video_cooldown_reason"] = err_txt[:200]
-                            a["video_quota_streak"] = max(1, int(a.get("video_quota_streak") or 0))
-                            wake_str = self.format_cooldown_wake(int(until), now)
-                            a["note"] = f"⏳ 视频7天额度冷却至 {wake_str}（24h已出 {len(merged)} 条）: {err_txt[:130]}"
-                            cur_until = int(until)
-                            changed = True
-                    elif now - fts <= 6 * 3600 and fts > cleared_at and cur_until <= now:
+                        reset_passed = bool(reset_ts and fts < reset_ts <= now)
+                        if not already_served and not reset_passed:
+                            until = fts + self.VIDEO_WEEKLY_COOLDOWN_SEC
+                            if reset_ts and reset_ts > now:
+                                until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN, min(reset_ts, until))
+                            if until > now and (cur_until < fts or (cur_until > now and cur_until < until - 60)):
+                                a["video_cooldown_until"] = int(until)
+                                a["video_cooldown_reason"] = err_txt[:200]
+                                a["video_quota_streak"] = max(1, _safe_int(a.get("video_quota_streak"), 0))
+                                wake_str = self.format_cooldown_wake(int(until), now)
+                                a["note"] = f"⏳ 视频7天额度冷却至 {wake_str}（24h已出 {len(merged)} 条）: {err_txt[:130]}"
+                                cur_until = int(until)
+                                changed = True
+                    elif now - fts <= 6 * 3600 and fts > cleared_at and cur_until < fts:
                         if is_quota or is_hi_timeout:
                             rolling_wake = (min(merged) + self.VIDEO_WINDOW_SEC + self.VIDEO_QUOTA_BUFFER_SEC) if merged else 0
-                            until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN,
-                                        min(rolling_wake, now + self.VIDEO_QUOTA_MAX_COOLDOWN)) if rolling_wake > now else (fts + 2 * 3600)
+                            until = max(fts + self.VIDEO_QUOTA_MIN_COOLDOWN,
+                                        min(rolling_wake, fts + self.VIDEO_QUOTA_MAX_COOLDOWN)) if rolling_wake > now else (fts + 2 * 3600)
                             if until > now:
                                 a["video_cooldown_until"] = int(until)
                                 a["video_cooldown_reason"] = err_txt[:200]
-                                a["video_quota_streak"] = max(1, int(a.get("video_quota_streak") or 0))
+                                a["video_quota_streak"] = max(1, _safe_int(a.get("video_quota_streak"), 0))
                                 wake_str = self.format_cooldown_wake(int(until), now)
                                 a["note"] = f"⏳ 视频额度冷却至 {wake_str}（24h已出 {len(merged)} 条）: {err_txt[:130]}"
                                 cur_until = int(until)
@@ -845,20 +920,22 @@ class Store:
                 # 若账号自身已记录 7 天限额冷却原因（例如任务内换号成功未落入 tasks.json 失败项），
                 # 且旧版本只给了 <=6h 冷却，则升级补足至 7 天。
                 saved_reason = str(a.get("video_cooldown_reason") or "")
-                checked_at = int(a.get("checked_at") or 0)
+                checked_at = _safe_int(a.get("checked_at"), 0)
                 if (saved_reason and self.is_weekly_video_quota_reason(saved_reason)
                         and self._QUOTA_TEXT_RE.search(saved_reason)
                         and checked_at > cleared_at and now - checked_at <= self.VIDEO_WEEKLY_COOLDOWN_SEC):
                     # 若在 checked_at 之后有成功视频，说明额度已恢复，不重复冷却
                     newest_ok = max(merged) if merged else 0
-                    if newest_ok <= checked_at:
+                    already_served_chk = (checked_at <= cur_until <= now)
+                    reset_ts = self._weekly_reset_ts(a)
+                    reset_passed_chk = bool(reset_ts and checked_at < reset_ts <= now)
+                    if newest_ok <= checked_at and not already_served_chk and not reset_passed_chk:
                         until = checked_at + self.VIDEO_WEEKLY_COOLDOWN_SEC
-                        reset_ts = self._weekly_reset_ts(a)
                         if reset_ts and reset_ts > now:
                             until = max(now + self.VIDEO_QUOTA_MIN_COOLDOWN, min(reset_ts, until))
-                        if until > now and cur_until < until - 60:
+                        if until > now and (cur_until < checked_at or (cur_until > now and cur_until < until - 60)):
                             a["video_cooldown_until"] = int(until)
-                            a["video_quota_streak"] = max(1, int(a.get("video_quota_streak") or 0))
+                            a["video_quota_streak"] = max(1, _safe_int(a.get("video_quota_streak"), 0))
                             wake_str = self.format_cooldown_wake(int(until), now)
                             a["note"] = f"⏳ 视频7天额度冷却至 {wake_str}（24h已出 {len(merged)} 条）: {saved_reason[:130]}"
                             changed = True
@@ -878,10 +955,14 @@ class Store:
     @staticmethod
     def account_health_score(acc: dict, now: float | None = None) -> int:
         cur = now if now is not None else time.time()
-        hist = acc.get("health_history") or []
-        valid = [1 if int(x) else 0 for x in hist[-10:] if isinstance(x, (int, float, bool))]
+        raw_hist = acc.get("health_history") or []
+        valid = [
+            1 if (x if isinstance(x, bool) else _safe_int(x, 0)) else 0
+            for x in (raw_hist[-10:] if isinstance(raw_hist, list) else [])
+            if isinstance(x, (int, float, bool)) and (isinstance(x, bool) or math.isfinite(x))
+        ]
         score = int(round((sum(valid) / len(valid)) * 100)) if valid else 100
-        if (acc.get("circuit_open_until") or 0) > cur:
+        if _safe_int(acc.get("circuit_open_until"), 0) > cur:
             score = max(0, score - 30)
         if acc.get("ok") is False:
             score = min(score, 20)
@@ -894,8 +975,12 @@ class Store:
             for a in self.accounts:
                 if a["id"] != aid:
                     continue
-                hist = [1 if int(x) else 0 for x in (a.get("health_history") or [])
-                        if isinstance(x, (int, float, bool))]
+                raw_hist = a.get("health_history") or []
+                hist = [
+                    1 if (x if isinstance(x, bool) else _safe_int(x, 0)) else 0
+                    for x in (raw_hist if isinstance(raw_hist, list) else [])
+                    if isinstance(x, (int, float, bool)) and (isinstance(x, bool) or math.isfinite(x))
+                ]
                 hist.append(1 if ok else 0)
                 a["health_history"] = hist[-10:]
                 evs = list(a.get("health_events") or [])
@@ -1107,7 +1192,7 @@ class Store:
                         kw["preferred_kinds"] = list(dict.fromkeys(pref))
                     for k, v in kw.items():
                         if v is not None or k == "ok":
-                            a[k] = v
+                            a[k] = copy.deepcopy(v)
                     if "cookies_exp" in kw and kw["cookies_exp"] is not None:
                         ce = a["cookies_exp"]
                         if _is_pos(ce.get("hatch_vml")):
@@ -1156,16 +1241,16 @@ class Store:
             max_tasks = int(getattr(self.cfg, "max_tasks", 2000) or 0)
             if max_tasks > 0 and len(self.tasks) > max_tasks:
                 terminal = sorted(
-                    (item for item in self.tasks.values()
+                    ((k, item) for k, item in self.tasks.items()
                      if item.get("status") not in _ACTIVE_TASK_STATUSES),
-                    key=lambda item: item.get("created_at") or 0,
+                    key=lambda kv: kv[1].get("created_at") or 0,
                 )
                 overflow = len(self.tasks) - max_tasks
-                for old in terminal[:overflow]:
-                    self.tasks.pop(old["id"], None)
+                for old_k, _old_v in terminal[:overflow]:
+                    self.tasks.pop(old_k, None)
             _write(self.cfg.tasks_file, self.tasks)
             self._last_task_disk_write = time.monotonic()
-            return dict(t)
+            return copy.deepcopy(t)
 
     def active_task_count(self) -> int:
         with _LOCK:
@@ -1173,7 +1258,7 @@ class Store:
 
     def snapshot_tasks(self) -> list[dict]:
         with _LOCK:
-            return [dict(t) for t in self.tasks.values()]
+            return [copy.deepcopy(t) for t in self.tasks.values()]
 
     def active_tasks_for_key(self, kid: str) -> int:
         if not kid:
@@ -1190,7 +1275,7 @@ class Store:
             if not t:
                 return None
             old_progress = t.get("progress") or 0
-            t.update(kw)
+            t.update(copy.deepcopy(kw))
             t["updated_at"] = int(time.time())
             progress_only = bool(kw) and set(kw.keys()) <= {"progress", "queue_elapsed"}
             now_mono = time.monotonic()
@@ -1203,7 +1288,32 @@ class Store:
             if should_flush:
                 _write(self.cfg.tasks_file, self.tasks)
                 self._last_task_disk_write = now_mono
-            return dict(t)
+            return copy.deepcopy(t)
+
+    def update_task_if_active(self, tid: str, **kw) -> dict | None:
+        """Atomically update a task only if it is not already in a terminal state."""
+        with _LOCK:
+            t = self.tasks.get(tid)
+            if not t:
+                return None
+            st = str(t.get("status") or "").lower()
+            if st in ("completed", "failed", "cancelled"):
+                return None
+            old_progress = t.get("progress") or 0
+            t.update(copy.deepcopy(kw))
+            t["updated_at"] = int(time.time())
+            progress_only = bool(kw) and set(kw.keys()) <= {"progress", "queue_elapsed"}
+            now_mono = time.monotonic()
+            new_progress = t.get("progress") or 0
+            should_flush = (
+                not progress_only
+                or abs(float(new_progress) - float(old_progress)) >= 10
+                or (now_mono - self._last_task_disk_write) >= 3.0
+            )
+            if should_flush:
+                _write(self.cfg.tasks_file, self.tasks)
+                self._last_task_disk_write = now_mono
+            return copy.deepcopy(t)
 
     def has_active_tasks(self) -> bool:
         with _LOCK:
@@ -1216,14 +1326,14 @@ class Store:
     def get_task(self, tid: str) -> dict | None:
         with _LOCK:
             t = self.tasks.get(tid)
-            return dict(t) if t is not None else None
+            return copy.deepcopy(t) if t is not None else None
 
     def list_tasks(self, limit: int = 50) -> list[dict]:
         lim = max(0, int(limit or 0))
         with _LOCK:
             items = sorted(self.tasks.values(),
                            key=lambda t: t.get("created_at") or 0, reverse=True)
-            return [dict(t) for t in items[:lim]]
+            return [copy.deepcopy(t) for t in items[:lim]]
 
     def delete_task(self, tid: str) -> bool:
         with _LOCK:
@@ -1249,11 +1359,11 @@ class Store:
                 if t.get("status") in _ACTIVE_TASK_STATUSES
             }
             terminal = sorted(
-                (t for t in self.tasks.values()
+                ((tid, t) for tid, t in self.tasks.items()
                  if t.get("status") not in _ACTIVE_TASK_STATUSES),
-                key=lambda t: t.get("created_at") or 0, reverse=True)
+                key=lambda kv: kv[1].get("created_at") or 0, reverse=True)
             keep_n = max(0, int(keep or 0))
-            keep_ids = active_ids | {t["id"] for t in terminal[:keep_n]}
+            keep_ids = active_ids | {tid for tid, _t in terminal[:keep_n]}
             removed = len(self.tasks) - len(keep_ids)
             if removed > 0:
                 self.tasks = {k: v for k, v in self.tasks.items() if k in keep_ids}
@@ -1263,13 +1373,13 @@ class Store:
     # ---------- 多 API Key 与权限管理 ----------
     def list_api_keys(self) -> list[dict]:
         with _LOCK:
-            return [dict(k) for k in self.api_keys]
+            return [copy.deepcopy(k) for k in self.api_keys]
 
     def get_api_key(self, kid: str) -> dict | None:
         with _LOCK:
             for k in self.api_keys:
                 if k.get("id") == kid:
-                    return dict(k)
+                    return copy.deepcopy(k)
             return None
 
     def find_api_key_by_secret(self, token: str) -> dict | None:
@@ -1279,8 +1389,8 @@ class Store:
             matched = None
             for k in self.api_keys:
                 secret = str(k.get("key") or "")
-                if secret and secrets.compare_digest(token, secret):
-                    matched = dict(k)
+                if secret and _const_eq(token, secret):
+                    matched = copy.deepcopy(k)
             return matched
 
     def add_api_key(self, name: str, key: str,
@@ -1340,7 +1450,9 @@ class Store:
                 if "name" in kw and kw["name"] is not None:
                     k["name"] = str(kw["name"]).strip()[:80] or k.get("name", "未命名密钥")
                 if "key" in kw and kw["key"] is not None:
-                    k["key"] = str(kw["key"]).strip()
+                    new_key = str(kw["key"]).strip()
+                    if new_key:
+                        k["key"] = new_key
                 if "enabled" in kw and kw["enabled"] is not None:
                     k["enabled"] = bool(kw["enabled"])
                 if "allowed_accounts" in kw and kw["allowed_accounts"] is not None:
@@ -1436,15 +1548,23 @@ class Store:
             return None
 
     def consume_api_key_credits(self, kid: str, cost: int) -> tuple[bool, str]:
-        cost_val = max(0, int(cost or 0))
-        if cost_val <= 0:
-            return True, ""
+        if isinstance(cost, bool):
+            return False, "积分消耗参数无效"
+        try:
+            cost_f = float(0 if cost is None else cost)
+            if not math.isfinite(cost_f) or cost_f < 0:
+                return False, "积分消耗参数无效"
+            cost_val = int(cost_f)
+        except (TypeError, ValueError, OverflowError):
+            return False, "积分消耗参数无效"
         with _LOCK:
             for k in self.api_keys:
                 if k.get("id") != kid:
                     continue
-                lim = int(k.get("credit_limit") or 0)
-                used = int(k.get("credits_used") or 0)
+                if cost_val <= 0:
+                    return True, ""
+                lim = _safe_int(k.get("credit_limit"), 0, min_val=0)
+                used = _safe_int(k.get("credits_used"), 0, min_val=0)
                 if lim > 0 and used + cost_val > lim:
                     return False, f"当前 API Key 积分不足（已用 {used}/{lim}，本次需 {cost_val} 积分）"
                 k["credits_used"] = used + cost_val
@@ -1452,11 +1572,49 @@ class Store:
                 return True, ""
             return False, "API Key 不存在或已被删除"
 
+    def refund_api_key_credits(self, kid: str, cost: int) -> bool:
+        cost_val = _safe_int(cost, 0, min_val=0)
+        if not kid or cost_val <= 0:
+            return False
+        with _LOCK:
+            for k in self.api_keys:
+                if k.get("id") != kid:
+                    continue
+                used = _safe_int(k.get("credits_used"), 0, min_val=0)
+                k["credits_used"] = max(0, used - cost_val)
+                _write(self._api_keys_file, self.api_keys)
+                return True
+            return False
+
+    def mark_task_credits_refunded(self, tid: str) -> tuple[str | None, int]:
+        """Atomically refund upfront credits charged on a task exactly once."""
+        with _LOCK:
+            t = self.tasks.get(tid)
+            if not isinstance(t, dict):
+                return None, 0
+            cost = _safe_int(t.get("credits_charged"), 0, min_val=0)
+            kid = str(t.get("api_key_id") or "")
+            if cost <= 0 or not kid or t.get("credits_refunded"):
+                return None, 0
+            t["credits_refunded"] = True
+            t["updated_at"] = int(time.time())
+            _write(self.cfg.tasks_file, self.tasks)
+            refunded = False
+            for k in self.api_keys:
+                if k.get("id") == kid:
+                    used = _safe_int(k.get("credits_used"), 0, min_val=0)
+                    k["credits_used"] = max(0, used - cost)
+                    _write(self._api_keys_file, self.api_keys)
+                    refunded = True
+                    break
+            return (kid, cost) if refunded else (None, 0)
+
     def flush_api_keys(self) -> None:
         with _LOCK:
-            if self._last_apikey_disk_write > 0.0:
+            if self._apikey_dirty:
                 _write(self._api_keys_file, self.api_keys)
                 self._last_apikey_disk_write = time.monotonic()
+                self._apikey_dirty = False
 
     def consume_api_key_quota(self, kid: str) -> tuple[bool, str]:
         """Atomically enforce daily/monthly/total limits and increment usage counters."""
@@ -1479,30 +1637,35 @@ class Store:
                 if d_lim > 0 and int(k.get("daily_count") or 0) >= d_lim:
                     _write(self._api_keys_file, self.api_keys)
                     self._last_apikey_disk_write = now_mono
+                    self._apikey_dirty = False
                     return False, f"当前 API Key 今日调用次数已达上限 ({d_lim}/天)"
                 m_lim = int(k.get("monthly_limit") or 0)
                 if m_lim > 0 and int(k.get("monthly_count") or 0) >= m_lim:
                     _write(self._api_keys_file, self.api_keys)
                     self._last_apikey_disk_write = now_mono
+                    self._apikey_dirty = False
                     return False, f"当前 API Key 本月调用次数已达上限 ({m_lim}/月)"
                 t_lim = int(k.get("total_limit") or 0)
                 if t_lim > 0 and int(k.get("use_count") or 0) >= t_lim:
                     _write(self._api_keys_file, self.api_keys)
                     self._last_apikey_disk_write = now_mono
+                    self._apikey_dirty = False
                     return False, f"当前 API Key 总调用次数已达上限 ({t_lim} 次)"
                 first = k.get("last_used") is None
                 k["last_used"] = now
                 k["use_count"] = int(k.get("use_count") or 0) + 1
                 k["daily_count"] = int(k.get("daily_count") or 0) + 1
                 k["monthly_count"] = int(k.get("monthly_count") or 0) + 1
+                self._apikey_dirty = True
                 hit_limit = (
                     (d_lim > 0 and k["daily_count"] >= d_lim)
                     or (m_lim > 0 and k["monthly_count"] >= m_lim)
                     or (t_lim > 0 and k["use_count"] >= t_lim)
                 )
-                if first or hit_limit or (now_mono - self._last_apikey_disk_write) >= 5.0:
+                if first or hit_limit or self._last_apikey_disk_write == 0.0 or (now_mono - self._last_apikey_disk_write) >= 5.0:
                     _write(self._api_keys_file, self.api_keys)
                     self._last_apikey_disk_write = now_mono
+                    self._apikey_dirty = False
                 return True, ""
             return False, "API Key 不存在或已被删除"
 
@@ -1531,22 +1694,24 @@ class Store:
                     k["use_count"] = int(k.get("use_count") or 0) + 1
                     k["daily_count"] = int(k.get("daily_count") or 0) + 1
                     k["monthly_count"] = int(k.get("monthly_count") or 0) + 1
-                    if first or (now_mono - self._last_apikey_disk_write) >= 5.0:
+                    self._apikey_dirty = True
+                    if first or self._last_apikey_disk_write == 0.0 or (now_mono - self._last_apikey_disk_write) >= 5.0:
                         _write(self._api_keys_file, self.api_keys)
                         self._last_apikey_disk_write = now_mono
+                        self._apikey_dirty = False
                     return True, limit
             return False, 0
 
     # ---------- Webhook 通知配置 ----------
     def get_webhook(self) -> dict:
         with _LOCK:
-            return dict(self.webhook)
+            return copy.deepcopy(self.webhook)
 
     def save_webhook(self, cfg_dict: dict) -> dict:
         with _LOCK:
-            self.webhook = dict(cfg_dict or {})
+            self.webhook = copy.deepcopy(cfg_dict or {})
             _write(self._webhook_file, self.webhook)
-            return dict(self.webhook)
+            return copy.deepcopy(self.webhook)
 
     # ---------- 代理池管理 ----------
     @staticmethod
@@ -1570,20 +1735,13 @@ class Store:
     def list_raw_proxies(self) -> list[dict]:
         """Thread-safe snapshot of proxy pool entries including raw proxy config."""
         with _LOCK:
-            return [
-                {
-                    **p,
-                    "proxy": dict(p.get("proxy") or {}) if isinstance(p.get("proxy"), dict) else {},
-                    "status": dict(p.get("status") or {}) if isinstance(p.get("status"), dict) else {},
-                }
-                for p in self.proxies
-            ]
+            return [copy.deepcopy(p) for p in self.proxies]
 
     def get_proxy(self, pid: str) -> dict | None:
         with _LOCK:
             for p in self.proxies:
                 if p.get("id") == pid:
-                    return dict(p)
+                    return copy.deepcopy(p)
             return None
 
     def add_proxy(self, name: str, proxy_cfg: dict, tags: list[str] | str | None = None,
@@ -1691,6 +1849,8 @@ class Store:
                 d_rec["fail"] = int(d_rec.get("fail") or 0) + 1
                 reason_key = str(error_category or "other").strip().lower()[:40] or "other"
                 fbr = d_rec.setdefault("fail_by_reason", {})
+                if reason_key not in fbr and len(fbr) >= 100:
+                    reason_key = "other"
                 fbr[reason_key] = int(fbr.get(reason_key) or 0) + 1
             lat = int(latency_ms or 0)
             if lat > 0:
@@ -1701,11 +1861,18 @@ class Store:
                 if len(samples) > 200:
                     del samples[:-200]
 
-            def _bump(bucket_name: str, item_key: str, *, keep_samples: bool = False):
+            def _bump(bucket_name: str, item_key: str, *, keep_samples: bool = False,
+                      cap: int = 0, extra_kind: str = ""):
                 bucket = d_rec.setdefault(bucket_name, {})
+                if cap > 0 and item_key not in bucket and len(bucket) >= cap:
+                    item_key = "other"
                 row = bucket.setdefault(item_key, {"calls": 0, "ok": 0, "fail": 0, "latency_ms_sum": 0, "latency_count": 0})
                 row["calls"] = int(row.get("calls") or 0) + 1
                 row["ok" if ok else "fail"] = int(row.get("ok" if ok else "fail") or 0) + 1
+                if extra_kind:
+                    bk = row.setdefault("by_kind", {})
+                    if isinstance(bk, dict):
+                        bk[extra_kind] = int(bk.get(extra_kind) or 0) + 1
                 if lat > 0:
                     row["latency_ms_sum"] = int(row.get("latency_ms_sum") or 0) + lat
                     row["latency_count"] = int(row.get("latency_count") or 0) + 1
@@ -1715,9 +1882,11 @@ class Store:
                         if len(rs) > 200:
                             del rs[:-200]
 
-            _bump("by_kind", str(kind or "unknown"), keep_samples=True)
-            _bump("by_model", str(model or "unknown"), keep_samples=True)
-            _bump("by_key", str(key_id or "master"))
+            clean_kind = str(kind or "unknown").strip().lower()[:40] or "unknown"
+            clean_model = str(model or "unknown").strip()[:80] or "unknown"
+            _bump("by_kind", clean_kind, keep_samples=True)
+            _bump("by_model", clean_model, keep_samples=True, cap=100)
+            _bump("by_key", str(key_id or "master"), extra_kind=clean_kind)
             if account_id:
                 _bump("by_account", str(account_id))
 
@@ -1734,16 +1903,19 @@ class Store:
                 for old_h in sorted(hourly.keys())[:-48]:
                     hourly.pop(old_h, None)
 
+            self._analytics_dirty = True
             now_mono = time.monotonic()
             if self._last_analytics_disk_write == 0.0 or (now_mono - self._last_analytics_disk_write) >= 10.0:
                 _write(self._analytics_file, self.analytics)
                 self._last_analytics_disk_write = now_mono
+                self._analytics_dirty = False
 
     def flush_analytics(self) -> None:
         with _LOCK:
-            if self._last_analytics_disk_write > 0.0:
+            if self._analytics_dirty:
                 _write(self._analytics_file, self.analytics)
                 self._last_analytics_disk_write = time.monotonic()
+                self._analytics_dirty = False
 
     def get_analytics(self, days: int = 7) -> dict:
         days = max(1, min(int(days or 7), 30))
@@ -1898,6 +2070,7 @@ class Store:
                     "calls": int(row.get("calls") or 0),
                     "ok": int(row.get("ok") or 0),
                     "fail": int(row.get("fail") or 0),
+                    "by_kind": dict(row.get("by_kind") or {}) if isinstance(row.get("by_kind"), dict) else {},
                 }
             return out
 
@@ -1919,25 +2092,18 @@ class Store:
             merged = dict(defaults)
             if isinstance(self.maintenance, dict):
                 merged.update(self.maintenance)
-            try:
-                merged["chat_cache_ttl"] = max(0, min(86400, int(merged.get("chat_cache_ttl") or 0)))
-            except (TypeError, ValueError):
-                merged["chat_cache_ttl"] = 0
-            try:
-                merged["proxy_auto_disable_threshold"] = max(0, min(100, int(merged.get("proxy_auto_disable_threshold") or 0)))
-            except (TypeError, ValueError):
-                merged["proxy_auto_disable_threshold"] = 0
+            merged["keepalive_interval_min"] = _safe_int(merged.get("keepalive_interval_min"), 15, min_val=5, max_val=1440)
+            merged["daily_digest_hour"] = _safe_int(merged.get("daily_digest_hour"), 9, min_val=0, max_val=23)
+            merged["chat_cache_ttl"] = _safe_int(merged.get("chat_cache_ttl"), 0, min_val=0, max_val=86400)
+            merged["proxy_auto_disable_threshold"] = _safe_int(merged.get("proxy_auto_disable_threshold"), 0, min_val=0, max_val=100)
             merged["auto_disable_expired"] = bool(merged.get("auto_disable_expired", False))
             cw = dict(defaults["credit_weights"])
             if isinstance(merged.get("credit_weights"), dict):
                 for ck in ("chat", "image", "video"):
                     if ck in merged["credit_weights"]:
-                        try:
-                            cw[ck] = max(0, min(10000, int(merged["credit_weights"][ck])))
-                        except (TypeError, ValueError):
-                            pass
+                        cw[ck] = _safe_int(merged["credit_weights"][ck], cw[ck], min_val=0, max_val=10000)
             merged["credit_weights"] = cw
-            return merged
+            return copy.deepcopy(merged)
 
     def save_maintenance(self, cfg_dict: dict) -> dict:
         with _LOCK:
@@ -1983,7 +2149,7 @@ class Store:
                 cur["credit_weights"] = cw
             self.maintenance = cur
             _write(self._maintenance_file, self.maintenance)
-            return dict(cur)
+            return copy.deepcopy(cur)
 
     # ---------- 媒体收藏元数据 ----------
     @staticmethod
@@ -2005,21 +2171,21 @@ class Store:
     def get_media_meta(self, name: str) -> dict:
         with _LOCK:
             rec = self.media_meta.get(name)
-            return dict(rec) if isinstance(rec, dict) else {}
+            return copy.deepcopy(rec) if isinstance(rec, dict) else {}
 
     def set_media_info(self, name: str, *, prompt: str = "", model: str = "",
                        account: str = "", elapsed: float | None = None,
                        task_id: str | None = None, external_url: str = "",
                        tags: list[str] | None = None) -> dict:
         with _LOCK:
-            rec = dict(self.media_meta.get(name) or {})
+            rec = copy.deepcopy(self.media_meta.get(name)) if isinstance(self.media_meta.get(name), dict) else {}
             if prompt:
                 rec["prompt"] = str(prompt)[:500]
             if model:
                 rec["model"] = str(model)[:80]
             if account:
                 rec["account"] = str(account)[:64]
-            if elapsed is not None and elapsed > 0:
+            if elapsed is not None and not isinstance(elapsed, bool) and isinstance(elapsed, (int, float)) and math.isfinite(elapsed) and elapsed > 0:
                 rec["elapsed"] = round(float(elapsed), 2)
             if task_id:
                 rec["task_id"] = str(task_id)[:64]
@@ -2030,7 +2196,7 @@ class Store:
             rec["updated_at"] = int(time.time())
             self.media_meta[name] = rec
             _write(self._media_meta_file, self.media_meta)
-            return dict(rec)
+            return copy.deepcopy(rec)
 
     def set_media_favorite(self, name: str, favorite: bool) -> dict:
         with _LOCK:
@@ -2128,15 +2294,15 @@ class Store:
                       queue_settings: dict | None = None) -> dict:
         with _LOCK:
             if include_secrets:
-                accs = [dict(a) for a in self.accounts]
-                keys = [dict(k) for k in self.api_keys]
-                proxies = [dict(p) for p in self.proxies]
-                wh = dict(self.webhook)
+                accs = [copy.deepcopy(a) for a in self.accounts]
+                keys = [copy.deepcopy(k) for k in self.api_keys]
+                proxies = [copy.deepcopy(p) for p in self.proxies]
+                wh = copy.deepcopy(self.webhook)
             else:
                 accs = [self.public_account(a) for a in self.accounts]
-                keys = [{k: v for k, v in item.items() if k != "key"} for item in self.api_keys]
+                keys = [{k: copy.deepcopy(v) for k, v in item.items() if k != "key"} for item in self.api_keys]
                 proxies = [self.public_proxy_item(p) for p in self.proxies]
-                wh = {k: v for k, v in self.webhook.items() if k != "secret"}
+                wh = {k: copy.deepcopy(v) for k, v in self.webhook.items() if k != "secret"}
             return {
                 "format": "muse2api-backup-v1",
                 "exported_at": int(time.time()),
@@ -2146,12 +2312,28 @@ class Store:
                 "proxies": proxies,
                 "webhook": wh,
                 "maintenance": self.get_maintenance(),
-                "media_meta": {k: dict(v) for k, v in self.media_meta.items() if isinstance(v, dict)},
-                "queue_settings": dict(queue_settings or {}),
-                "s3": (dict(self.s3) if include_secrets else self.public_s3()),
-                "nodes": ([dict(n) for n in self.nodes] if include_secrets else self.list_nodes()),
-                "templates": [dict(t) for t in self.templates],
+                "media_meta": {k: copy.deepcopy(v) for k, v in self.media_meta.items() if isinstance(v, dict)},
+                "queue_settings": copy.deepcopy(queue_settings or {}),
+                "s3": (copy.deepcopy(self.s3) if include_secrets else self.public_s3()),
+                "nodes": ([copy.deepcopy(n) for n in self.nodes] if include_secrets else self.list_nodes()),
+                "templates": [copy.deepcopy(t) for t in self.templates],
             }
+
+    @staticmethod
+    def _validate_strict_nonneg_int(val, field_name: str, *, min_val: int = 0,
+                                    max_val: int | None = None) -> int:
+        if isinstance(val, bool):
+            raise ValueError(f"{field_name} 必须是非负整数")
+        try:
+            fv = float(val)
+            if not math.isfinite(fv) or fv < min_val:
+                raise ValueError
+            iv = int(fv)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field_name} 必须是非负整数") from None
+        if max_val is not None:
+            iv = min(max_val, iv)
+        return iv
 
     def import_backup(self, bundle: dict, mode: str = "merge") -> dict:
         if not isinstance(bundle, dict) or bundle.get("format") not in ("muse2api-backup-v1", None):
@@ -2162,32 +2344,162 @@ class Store:
             raise ValueError("覆盖模式 (replace) 仅接受含完整凭据的备份 (include_secrets=true)，请改用合并模式 (merge) 或导出完整备份")
         counts = {"accounts": 0, "api_keys": 0, "proxies": 0, "webhook": 0, "maintenance": 0, "media_meta": 0, "templates": 0, "s3": 0, "nodes": 0}
         with _LOCK:
-            # Pre-validate api_keys before mutating accounts/disk to prevent partial overwrites on error.
-            validated_api_keys: list[dict] | None = None
+            # --- Stage & pre-validate ALL sections before mutating any state or disk ---
+            staged_api_keys: list[dict] | None = None
             if isinstance(bundle.get("api_keys"), list):
                 raw_ak_list = bundle["api_keys"]
                 incoming_keys = [k for k in raw_ak_list if isinstance(k, dict) and k.get("id")]
                 if mode == "replace":
                     if len(incoming_keys) != len(raw_ak_list) or any(not isinstance(k.get("key"), str) or not k.get("key").strip() for k in incoming_keys):
                         raise ValueError("覆盖模式 (replace) 中存在无效的 api_keys 条目（缺少 id 或有效 key）")
-                validated_api_keys = []
+                staged_api_keys = []
+                seen_k_ids: set[str] = set()
                 for k in incoming_keys:
-                    item = dict(k)
-                    if mode == "replace" or item.get("key"):
-                        for cf in ("credits_used", "use_count", "daily_count", "monthly_count"):
-                            if cf in item and item[cf] is not None:
-                                try:
-                                    item[cf] = max(0, int(item[cf]))
-                                except (TypeError, ValueError):
-                                    raise ValueError(f"api_keys.{cf} 必须是非负整数") from None
-                    validated_api_keys.append(item)
+                    kid_s = str(k["id"]).strip()
+                    if not kid_s or kid_s in seen_k_ids:
+                        if mode == "replace":
+                            raise ValueError(f"api_keys 存在重复或无效的 id: {kid_s}")
+                        continue
+                    seen_k_ids.add(kid_s)
+                    item = copy.deepcopy(k)
+                    item["id"] = kid_s
+                    for lf in ("allowed_accounts", "allowed_groups", "allowed_models", "allowed_endpoints", "allowed_ips"):
+                        if lf in item and item[lf] is not None:
+                            if not isinstance(item[lf], list):
+                                raise ValueError(f"api_keys.{lf} 必须是列表")
+                            item[lf] = [str(x).strip() for x in item[lf] if str(x).strip()]
+                    for cf in ("credits_used", "use_count", "daily_count", "monthly_count",
+                               "rpm_limit", "daily_limit", "monthly_limit", "total_limit",
+                               "credit_limit", "max_concurrency"):
+                        if cf in item and item[cf] is not None:
+                            item[cf] = self._validate_strict_nonneg_int(item[cf], f"api_keys.{cf}")
+                    if "expires_at" in item and item["expires_at"] is not None:
+                        ev = self._validate_strict_nonneg_int(item["expires_at"], "api_keys.expires_at")
+                        item["expires_at"] = ev if ev > 0 else None
+                    staged_api_keys.append(item)
 
+            staged_accounts: list[dict] | None = None
             if isinstance(bundle.get("accounts"), list):
-                incoming_accs = [a for a in bundle["accounts"] if isinstance(a, dict) and a.get("id")]
+                staged_accounts = []
+                seen_a_ids: set[str] = set()
+                for a in bundle["accounts"]:
+                    if not isinstance(a, dict) or not a.get("id"):
+                        continue
+                    aid_s = str(a["id"]).strip()
+                    if not aid_s or aid_s in seen_a_ids:
+                        continue
+                    seen_a_ids.add(aid_s)
+                    item = copy.deepcopy(a)
+                    item["id"] = aid_s
+                    for df in ("cookies", "cookies_exp", "quota"):
+                        if df in item and item[df] is not None and not isinstance(item[df], dict):
+                            raise ValueError(f"accounts.{df} 必须是对象")
+                    if "proxy" in item and item["proxy"] is not None and not isinstance(item["proxy"], dict):
+                        raise ValueError("accounts.proxy 必须是对象")
+                    for lf in ("video_timestamps", "health_history", "health_events"):
+                        if lf in item and item[lf] is not None and not isinstance(item[lf], list):
+                            raise ValueError(f"accounts.{lf} 必须是列表")
+                    for nf in ("video_cooldown_until", "circuit_open_until", "consecutive_failures",
+                               "avg_latency_ms", "use_count", "last_used", "created_at", "expiry_anchor"):
+                        if nf in item and item[nf] is not None:
+                            iv = _safe_int(item[nf], 0, min_val=0)
+                            item[nf] = None if (nf in ("last_used", "expiry_anchor") and iv == 0 and item[nf] is None) else iv
+                    if "preferred_kinds" in item and item["preferred_kinds"] is not None:
+                        if isinstance(item["preferred_kinds"], list):
+                            item["preferred_kinds"] = list(dict.fromkeys(
+                                str(x).strip().lower() for x in item["preferred_kinds"]
+                                if str(x).strip().lower() in ("chat", "image", "video")
+                            ))
+                        else:
+                            item["preferred_kinds"] = []
+                    staged_accounts.append(item)
+
+            staged_proxies: list[dict] | None = None
+            if isinstance(bundle.get("proxies"), list):
+                staged_proxies = []
+                seen_p_ids: set[str] = set()
+                for p in bundle["proxies"]:
+                    if not isinstance(p, dict) or not p.get("id"):
+                        continue
+                    pid_s = str(p["id"]).strip()
+                    if not pid_s or pid_s in seen_p_ids:
+                        continue
+                    seen_p_ids.add(pid_s)
+                    item = copy.deepcopy(p)
+                    item["id"] = pid_s
+                    if "status" in item and item["status"] is not None and not isinstance(item["status"], dict):
+                        item["status"] = {}
+                    if "tags" in item and item["tags"] is not None:
+                        item["tags"] = normalize_groups(item["tags"]) if isinstance(item["tags"], (list, str)) else []
+                    if isinstance(item.get("proxy"), dict):
+                        item["proxy"].pop("has_password", None)
+                    staged_proxies.append(item)
+
+            staged_templates: list[dict] | None = None
+            if isinstance(bundle.get("templates"), list):
+                def _clean_tpl(t):
+                    if not isinstance(t, dict) or not t.get("id") or t.get("builtin"):
+                        return None
+                    tid = str(t.get("id")).strip()[:80]
+                    if tid.startswith("tpl_builtin_"):
+                        return None
+                    kind = str(t.get("kind") or "").strip().lower()
+                    name = str(t.get("name") or "").strip()[:80]
+                    prompt = str(t.get("prompt") or "").strip()[:4000]
+                    if not tid or kind not in ("chat", "image", "video") or not name or not prompt:
+                        return None
+                    dur = t.get("duration")
+                    if isinstance(dur, bool) or dur in (None, ""):
+                        dur_val = None
+                    else:
+                        di = _safe_int(dur, 0)
+                        dur_val = max(4, min(30, di)) if di > 0 else None
+                    return {
+                        **copy.deepcopy(t),
+                        "id": tid,
+                        "kind": kind,
+                        "name": name,
+                        "prompt": prompt,
+                        "model": str(t.get("model") or "").strip()[:80],
+                        "size": str(t.get("size") or "").strip()[:40],
+                        "duration": dur_val,
+                        "tags": normalize_groups(t.get("tags")) if isinstance(t.get("tags"), (list, str)) else [],
+                        "builtin": False,
+                    }
+                seen_t_ids: set[str] = set()
+                staged_templates = []
+                for t in bundle["templates"]:
+                    ct = _clean_tpl(t)
+                    if ct is not None and ct["id"] not in seen_t_ids:
+                        seen_t_ids.add(ct["id"])
+                        staged_templates.append(ct)
+
+            staged_nodes: list[dict] | None = None
+            if isinstance(bundle.get("nodes"), list):
+                staged_nodes = []
+                seen_n_ids: set[str] = set()
+                for n in bundle["nodes"]:
+                    if not isinstance(n, dict) or not n.get("id") or not n.get("base_url"):
+                        continue
+                    nid_s = str(n["id"]).strip()
+                    if not nid_s or nid_s in seen_n_ids:
+                        continue
+                    seen_n_ids.add(nid_s)
+                    item = copy.deepcopy(n)
+                    item["id"] = nid_s
+                    item.pop("has_api_key", None)
+                    item.pop("masked_key", None)
+                    item["base_url"] = str(item.get("base_url") or "").strip().rstrip("/")
+                    if "status" in item and item["status"] is not None and not isinstance(item["status"], dict):
+                        item["status"] = {}
+                    item["weight"] = _safe_int(item.get("weight", 1), 1, min_val=1, max_val=100)
+                    staged_nodes.append(item)
+
+            # --- Apply validated sections ---
+            if staged_accounts is not None:
                 if mode == "replace":
                     new_accs = []
-                    for a in incoming_accs:
-                        item = dict(a)
+                    for item in staged_accounts:
                         ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
                         item["cookies"] = ck
                         item["cookies_exp"] = ce
@@ -2198,22 +2510,13 @@ class Store:
                             item["proxy"].pop("has_password", None)
                         else:
                             item["proxy"] = {}
-                        if "priority" in item:
-                            try:
-                                item["priority"] = max(-10, min(100, int(item["priority"])))
-                            except (TypeError, ValueError):
-                                item["priority"] = 0
-                        if isinstance(item.get("preferred_kinds"), list):
-                            item["preferred_kinds"] = list(dict.fromkeys(
-                                str(x).strip().lower() for x in item["preferred_kinds"]
-                                if str(x).strip().lower() in ("chat", "image", "video")
-                            ))
+                        item["priority"] = _safe_int(item.get("priority", 0), 0, min_val=-10, max_val=100)
                         new_accs.append(item)
                     self.accounts = new_accs
                     counts["accounts"] = len(new_accs)
                 else:
                     by_id = {a.get("id"): a for a in self.accounts}
-                    for a in incoming_accs:
+                    for a in staged_accounts:
                         aid = a["id"]
                         if aid in by_id:
                             target = by_id[aid]
@@ -2221,15 +2524,9 @@ class Store:
                                 if k in a:
                                     target[k] = a[k]
                             if "priority" in a:
-                                try:
-                                    target["priority"] = max(-10, min(100, int(a["priority"])))
-                                except (TypeError, ValueError):
-                                    pass
+                                target["priority"] = _safe_int(a["priority"], 0, min_val=-10, max_val=100)
                             if "preferred_kinds" in a and isinstance(a["preferred_kinds"], list):
-                                target["preferred_kinds"] = list(dict.fromkeys(
-                                    str(x).strip().lower() for x in a["preferred_kinds"]
-                                    if str(x).strip().lower() in ("chat", "image", "video")
-                                ))
+                                target["preferred_kinds"] = list(a["preferred_kinds"])
                             if "groups" in a:
                                 target["groups"] = normalize_groups(a.get("groups"))
                             if a.get("cookies"):
@@ -2246,7 +2543,7 @@ class Store:
                                 target["proxy"] = px
                             counts["accounts"] += 1
                         elif a.get("cookies"):
-                            item = dict(a)
+                            item = copy.deepcopy(a)
                             ck, ce = clean_auth_cookies(item.get("cookies"), item.get("cookies_exp"))
                             if not ck:
                                 continue
@@ -2259,28 +2556,19 @@ class Store:
                                 item["proxy"].pop("has_password", None)
                             else:
                                 item["proxy"] = {}
-                            if "priority" in item:
-                                try:
-                                    item["priority"] = max(-10, min(100, int(item["priority"])))
-                                except (TypeError, ValueError):
-                                    item["priority"] = 0
-                            if isinstance(item.get("preferred_kinds"), list):
-                                item["preferred_kinds"] = list(dict.fromkeys(
-                                    str(x).strip().lower() for x in item["preferred_kinds"]
-                                    if str(x).strip().lower() in ("chat", "image", "video")
-                                ))
+                            item["priority"] = _safe_int(item.get("priority", 0), 0, min_val=-10, max_val=100)
                             self.accounts.append(item)
                             by_id[aid] = item
                             counts["accounts"] += 1
                 _write(self.cfg.accounts_file, self.accounts)
 
-            if validated_api_keys is not None:
+            if staged_api_keys is not None:
                 if mode == "replace":
-                    self.api_keys = validated_api_keys
-                    counts["api_keys"] = len(validated_api_keys)
+                    self.api_keys = staged_api_keys
+                    counts["api_keys"] = len(staged_api_keys)
                 else:
                     by_id = {k.get("id"): k for k in self.api_keys}
-                    for k in validated_api_keys:
+                    for k in staged_api_keys:
                         kid = k["id"]
                         if kid in by_id:
                             target = by_id[kid]
@@ -2289,7 +2577,7 @@ class Store:
                                         "monthly_limit", "total_limit", "credit_limit", "max_concurrency",
                                         "expires_at", "note", "default_callback_url"):
                                 if fld in k:
-                                    target[fld] = k[fld]
+                                    target[fld] = copy.deepcopy(k[fld])
                             if k.get("key"):
                                 target["key"] = k["key"]
                             counts["api_keys"] += 1
@@ -2299,25 +2587,16 @@ class Store:
                             counts["api_keys"] += 1
                 _write(self._api_keys_file, self.api_keys)
 
-            if isinstance(bundle.get("proxies"), list):
-                incoming_px = [p for p in bundle["proxies"] if isinstance(p, dict) and p.get("id")]
+            if staged_proxies is not None:
                 if mode == "replace":
-                    new_px = []
-                    for p in incoming_px:
-                        item = dict(p)
-                        if isinstance(item.get("proxy"), dict):
-                            item["proxy"].pop("has_password", None)
-                        new_px.append(item)
-                    self.proxies = new_px
-                    counts["proxies"] = len(new_px)
+                    self.proxies = staged_proxies
+                    counts["proxies"] = len(staged_proxies)
                 else:
                     by_id = {p.get("id"): p for p in self.proxies}
-                    for p in incoming_px:
-                        pid = p["id"]
-                        item = dict(p)
+                    for item in staged_proxies:
+                        pid = item["id"]
                         if isinstance(item.get("proxy"), dict):
                             px = dict(item["proxy"])
-                            px.pop("has_password", None)
                             if pid in by_id and not px.get("password") and isinstance(by_id[pid].get("proxy"), dict):
                                 old_px = by_id[pid]["proxy"]
                                 if old_px.get("server") == px.get("server") and old_px.get("password"):
@@ -2331,31 +2610,43 @@ class Store:
                         counts["proxies"] += 1
                 _write(self._proxies_file, self.proxies)
 
-            if isinstance(bundle.get("webhook"), dict) and bundle["webhook"]:
-                incoming_wh = dict(bundle["webhook"])
-                incoming_wh.pop("has_secret", None)
-                if mode == "merge":
-                    wh = dict(self.webhook or {})
+            if "webhook" in bundle and isinstance(bundle.get("webhook"), dict):
+                if mode == "replace":
+                    incoming_wh = copy.deepcopy(bundle["webhook"])
+                    incoming_wh.pop("has_secret", None)
+                    self.webhook = incoming_wh
+                    _write(self._webhook_file, self.webhook)
+                    counts["webhook"] = 1 if incoming_wh else 0
+                elif bundle["webhook"]:
+                    incoming_wh = copy.deepcopy(bundle["webhook"])
+                    incoming_wh.pop("has_secret", None)
+                    wh = copy.deepcopy(self.webhook or {})
                     old_secret = wh.get("secret")
                     wh.update(incoming_wh)
                     if not incoming_wh.get("secret") and old_secret:
                         wh["secret"] = old_secret
-                else:
-                    wh = incoming_wh
-                wh.pop("has_secret", None)
-                self.webhook = wh
-                _write(self._webhook_file, self.webhook)
-                counts["webhook"] = 1
+                    wh.pop("has_secret", None)
+                    self.webhook = wh
+                    _write(self._webhook_file, self.webhook)
+                    counts["webhook"] = 1
 
-            if isinstance(bundle.get("maintenance"), dict) and bundle["maintenance"]:
-                self.save_maintenance(bundle["maintenance"])
-                counts["maintenance"] = 1
+            if "maintenance" in bundle and isinstance(bundle.get("maintenance"), dict):
+                if mode == "replace":
+                    self.maintenance = {}
+                    if bundle["maintenance"]:
+                        self.save_maintenance(bundle["maintenance"])
+                        counts["maintenance"] = 1
+                    else:
+                        _write(self._maintenance_file, self.maintenance)
+                elif bundle["maintenance"]:
+                    self.save_maintenance(bundle["maintenance"])
+                    counts["maintenance"] = 1
 
             if isinstance(bundle.get("media_meta"), dict):
                 def _clean_meta(v):
                     if not isinstance(v, dict):
                         return None
-                    item = dict(v)
+                    item = copy.deepcopy(v)
                     if "tags" in item:
                         raw_tags = item["tags"]
                         item["tags"] = normalize_groups(raw_tags) if isinstance(raw_tags, (list, str)) else []
@@ -2388,51 +2679,20 @@ class Store:
                             continue
                         cm = _clean_meta(v)
                         if cm is not None:
-                            merged = dict(self.media_meta.get(ks) or {})
+                            merged = copy.deepcopy(self.media_meta.get(ks)) if isinstance(self.media_meta.get(ks), dict) else {}
                             merged.update(cm)
                             self.media_meta[ks] = merged
                 _write(self._media_meta_file, self.media_meta)
                 counts["media_meta"] = len(self.media_meta)
 
-            if isinstance(bundle.get("templates"), list):
-                def _clean_tpl(t):
-                    if not isinstance(t, dict) or not t.get("id") or t.get("builtin"):
-                        return None
-                    tid = str(t.get("id")).strip()[:80]
-                    kind = str(t.get("kind") or "").strip().lower()
-                    name = str(t.get("name") or "").strip()[:80]
-                    prompt = str(t.get("prompt") or "").strip()[:4000]
-                    if not tid or kind not in ("chat", "image", "video") or not name or not prompt:
-                        return None
-                    dur = t.get("duration")
-                    if isinstance(dur, bool) or dur in (None, ""):
-                        dur_val = None
-                    else:
-                        try:
-                            di = int(dur)
-                            dur_val = di if di > 0 else None
-                        except (TypeError, ValueError):
-                            dur_val = None
-                    return {
-                        **t,
-                        "id": tid,
-                        "kind": kind,
-                        "name": name,
-                        "prompt": prompt,
-                        "model": str(t.get("model") or "").strip()[:80],
-                        "size": str(t.get("size") or "").strip()[:40],
-                        "duration": dur_val,
-                        "tags": normalize_groups(t.get("tags")) if isinstance(t.get("tags"), (list, str)) else [],
-                        "builtin": False,
-                    }
-                incoming_tpl = [ct for t in bundle["templates"] if (ct := _clean_tpl(t)) is not None]
+            if staged_templates is not None:
                 if mode == "replace":
-                    self.templates = incoming_tpl[:200]
+                    self.templates = staged_templates[:200]
                     counts["templates"] = len(self.templates)
                 else:
                     by_id = {t.get("id"): t for t in self.templates}
                     t_cnt = 0
-                    for item in incoming_tpl:
+                    for item in staged_templates:
                         tid = item["id"]
                         if tid in by_id:
                             by_id[tid].update(item)
@@ -2444,28 +2704,34 @@ class Store:
                     counts["templates"] = t_cnt
                 _write(self._templates_file, self.templates)
 
-            if isinstance(bundle.get("s3"), dict) and bundle["s3"]:
-                s3_in = dict(bundle["s3"])
-                s3_in.pop("has_secret_key", None)
-                if mode == "merge" and not s3_in.get("secret_key") and self.s3.get("secret_key"):
-                    s3_in["secret_key"] = self.s3["secret_key"]
-                elif mode == "replace" and not str(s3_in.get("secret_key") or "").strip():
-                    s3_in["clear_secret"] = True
-                self.save_s3(s3_in)
-                counts["s3"] = 1
-
-            if isinstance(bundle.get("nodes"), list):
-                incoming_nd = [n for n in bundle["nodes"] if isinstance(n, dict) and n.get("id") and n.get("base_url")]
+            if "s3" in bundle and isinstance(bundle.get("s3"), dict):
                 if mode == "replace":
-                    self.nodes = [dict(n) for n in incoming_nd if n.get("api_key")]
+                    self.s3 = {}
+                    if bundle["s3"]:
+                        s3_in = copy.deepcopy(bundle["s3"])
+                        s3_in.pop("has_secret_key", None)
+                        if not str(s3_in.get("secret_key") or "").strip():
+                            s3_in["clear_secret"] = True
+                        self.save_s3(s3_in)
+                        counts["s3"] = 1
+                    else:
+                        _write(self._s3_file, self.s3)
+                elif bundle["s3"]:
+                    s3_in = copy.deepcopy(bundle["s3"])
+                    s3_in.pop("has_secret_key", None)
+                    if not s3_in.get("secret_key") and self.s3.get("secret_key"):
+                        s3_in["secret_key"] = self.s3["secret_key"]
+                    self.save_s3(s3_in)
+                    counts["s3"] = 1
+
+            if staged_nodes is not None:
+                if mode == "replace":
+                    self.nodes = [n for n in staged_nodes if n.get("api_key")]
                     counts["nodes"] = len(self.nodes)
                 else:
                     by_id = {n.get("id"): n for n in self.nodes}
-                    for n in incoming_nd:
-                        nid = n["id"]
-                        item = dict(n)
-                        item.pop("has_api_key", None)
-                        item.pop("masked_key", None)
+                    for item in staged_nodes:
+                        nid = item["id"]
                         if nid in by_id:
                             if not item.get("api_key") and by_id[nid].get("api_key"):
                                 item["api_key"] = by_id[nid]["api_key"]
@@ -2548,7 +2814,7 @@ class Store:
         with _LOCK:
             for n in self.nodes:
                 if n.get("id") == nid:
-                    return dict(n)
+                    return copy.deepcopy(n)
             return None
 
     def add_node(self, name: str, base_url: str, api_key: str,
@@ -2752,6 +3018,7 @@ class Store:
         with _LOCK:
             now = int(time.time())
             cleaned: list[dict] = []
+            seen_ids: set[str] = set()
             for raw in items[:200]:
                 if not isinstance(raw, dict):
                     continue
@@ -2764,13 +3031,12 @@ class Store:
                 if isinstance(dur, bool) or dur in (None, ""):
                     dur_val = None
                 else:
-                    try:
-                        dur_val = max(4, min(30, int(dur)))
-                    except (TypeError, ValueError):
-                        dur_val = None
+                    di = _safe_int(dur, 0)
+                    dur_val = max(4, min(30, di)) if di > 0 else None
                 tid = str(raw.get("id") or "").strip()[:80]
-                if not tid or tid.startswith("tpl_builtin_"):
+                if not tid or tid.startswith("tpl_builtin_") or tid in seen_ids:
                     tid = "tpl_" + uuid.uuid4().hex[:10]
+                seen_ids.add(tid)
                 cleaned.append({
                     "id": tid,
                     "name": name,
@@ -2781,7 +3047,7 @@ class Store:
                     "duration": dur_val,
                     "tags": normalize_groups(raw.get("tags")) if isinstance(raw.get("tags"), (list, str)) else [],
                     "builtin": False,
-                    "created_at": int(raw.get("created_at") or now) if not isinstance(raw.get("created_at"), bool) else now,
+                    "created_at": _safe_int(raw.get("created_at"), now, min_val=1),
                     "updated_at": now,
                 })
             self.templates = cleaned

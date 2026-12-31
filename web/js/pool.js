@@ -37,8 +37,10 @@ function quotaBadge(a){
 async function queryQuota(aid, btn){
   const origHtml = btn ? btn.innerHTML : '';
   if (btn){ btn.disabled = true; btn.textContent = '查询中…'; }
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const q = await api(`/admin/accounts/${encodeURIComponent(aid)}/quota`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (q.found){
       const extra = q.extra_left ? `，额外剩 ${q.extra_left}` : '';
       toast(`额度：${q.plan || '?'}，周用量已用 ${q.weekly_used_pct ?? '?'}%${extra}`, 'ok');
@@ -47,6 +49,7 @@ async function queryQuota(aid, btn){
     }
     loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('额度查询失败：' + e.message, 'bad');
   }finally{
     if (btn){ btn.disabled = false; btn.innerHTML = origHtml; }
@@ -265,13 +268,16 @@ async function addAccount(fromManual){
   const body = (!looksJsonObj && (lines.length > 1 || singleBatch))
     ? {batch: raw}
     : {label: label, cookie_header: raw};
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/accounts', {method:'POST', body: JSON.stringify(body)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.warning) toast(r.warning, 'warn');
     else toast(`成功导入 ${r.count} 个账号`, 'ok');
     ckEl.value = ''; labelEl.value = '';
     loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     // 请求失败后立即重新读取后端，避免页面继续显示旧的账号数量。
     await loadPool();
     toast('导入失败：' + e.message, 'bad');
@@ -279,13 +285,18 @@ async function addAccount(fromManual){
 }
 
 async function testAcc(id){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在真实打开 muse.ai 校验会话…');
   try{
     const r = await api(`/admin/accounts/${encodeURIComponent(id)}/test`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const quotaStatus = r.quota_error ? `；额度读取失败：${r.quota_error}` : r.quota ? `；额度已刷新：${r.quota.weekly_used_pct ?? '?'}%` : '';
     toast((r.ok ? '✓ ' : '✗ ') + r.message + quotaStatus, r.ok && !r.quota_error ? 'ok' : 'warn');
     loadPool();
-  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('测试失败：' + e.message, 'bad');
+  }
 }
 
 let proxyAccountId = null;
@@ -345,12 +356,15 @@ async function saveProxy(remove){
   updateProxyMode();
   $('proxyError').textContent = '';
   $('proxyResult').textContent = '';
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     await api('/admin/accounts/' + encodeURIComponent(id), {method:'PATCH', body:JSON.stringify({proxy})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) $('proxyDialog').close();
     toast(proxy ? '代理已保存，下次请求生效' : '代理已移除，恢复默认网络', 'ok');
     await loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) $('proxyError').textContent = e.message;
   }finally{
     if (proxyAccountId === id) { proxyBusy = false; updateProxyMode(); }
@@ -369,8 +383,10 @@ async function testProxy(){
   proxyBusy = true;
   updateProxyMode();
   $('proxyResult').textContent = '正在通过当前输入的代理检测出口与 Muse 会话…';
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', {method:'POST', body:JSON.stringify({proxy})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const label = value => value === true ? '已确认' : value === false ? '未通过' : '未确认';
     const lines = ['代理连通：' + label(r.proxy_reachable)];
     if (r.exit_ip) lines.push('出口 IP：' + r.exit_ip);
@@ -383,6 +399,7 @@ async function testProxy(){
     }
     await loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) {
       $('proxyResult').textContent = '';
       $('proxyError').textContent = e.message;
@@ -622,12 +639,17 @@ function renderPool(){
 }
 
 async function keepaliveOne(id){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在为该账号执行会话静默续期…');
   try{
     const r = await api(`/admin/accounts/${encodeURIComponent(id)}/keepalive`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(r.ok ? `✓ 账号保活成功，新到期时间已更新` : `✗ 保活失败: ${r.error||'未知错误'}`, r.ok ? 'ok' : 'bad');
     loadPool();
-  }catch(e){ toast('保活失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('保活失败：' + e.message, 'bad');
+  }
 }
 
 async function testAllAccounts(){
@@ -840,12 +862,17 @@ async function addProxies(){
 
 async function testProxyEntry(encId){
   const pid = decodeURIComponent(encId);
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在检测代理连通性与出口 IP…');
   try{
     const r = await api('/admin/proxies/' + encodeURIComponent(pid) + '/test', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(r.ok ? `✓ 代理连通：${r.result?.exit_ip || ''} (${r.result?.latency_ms || 0}ms)` : `✗ 代理失败：${r.result?.message || ''}`, r.ok ? 'ok' : 'bad');
     loadProxies();
-  }catch(e){ toast('检测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('检测失败：' + e.message, 'bad');
+  }
 }
 
 let _failoverInFlight = false;
@@ -928,12 +955,17 @@ async function submitAssignProxy(){
     group: ($('apGroup')?.value || '').trim(),
     account_ids: Array.from(document.querySelectorAll('#apAccountsBox input[name="apAcc"]:checked')).map(x => x.value),
   };
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/proxies/assign', {method:'POST', body: JSON.stringify(payload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`已分配 ${r.assigned || 0} 个账号${r.skipped_busy ? `，跳过忙碌 ${r.skipped_busy} 个` : ''}`, 'ok');
     $('assignProxyDialog').close();
     loadPool();
-  }catch(e){ toast('分配失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('分配失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 

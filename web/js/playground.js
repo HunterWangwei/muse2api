@@ -271,14 +271,17 @@ async function saveCurrentAsTemplate(kind){
 
 async function extendFromVideoResult(filename){
   if (!filename) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在截取尾帧并准备续拍…');
   try{
     const r = await api('/admin/media/' + encodeURIComponent(filename) + '/frame', {method: 'POST', body: JSON.stringify({mode: 'last'})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     stagePlayRef(r.filename, r.url, 'image');
     if ($('vidMode')) $('vidMode').value = 'extend';
     if ($('vidPrompt')) $('vidPrompt').focus();
     toast('✓ 已截取尾帧并切换至续拍模式', 'ok');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('截取尾帧失败：' + e.message, 'bad');
   }
 }

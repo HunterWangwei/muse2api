@@ -85,8 +85,11 @@ def collect_referenced_digests(image_repo: str, root_digests: set[str], bearer: 
                     protected.add(child)
                     queue.append(child)
         except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                raise
+            try:
+                if exc.code != 404:
+                    raise
+            finally:
+                exc.close()
     return protected
 
 
@@ -170,17 +173,24 @@ def main() -> int:
                 _http_json(url, {"Authorization": f"Bearer {args.token}", "Accept": "application/vnd.github+json"}, method="DELETE")
                 break
             except urllib.error.HTTPError as exc:
-                if exc.code == 404:
+                code = exc.code
+                exc.close()
+                if code == 404:
                     break
-                if exc.code in (401, 403):
+                if code in (401, 403):
                     print(
-                        f"  WARN: token lacks delete:packages permission (HTTP {exc.code}); "
+                        f"  WARN: token lacks delete:packages permission (HTTP {code}); "
                         "grant delete:packages on the GHCR_TOKEN secret to enable auto-pruning. Skipping remaining deletions.",
                         file=sys.stderr,
                     )
                     return 0
                 if attempt == 2:
-                    print(f"  WARN: failed to delete {v['id']}: HTTP {exc.code}", file=sys.stderr)
+                    print(f"  WARN: failed to delete {v['id']}: HTTP {code}", file=sys.stderr)
+                else:
+                    time.sleep(2 * (attempt + 1))
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt == 2:
+                    print(f"  WARN: failed to delete {v['id']}: {exc}", file=sys.stderr)
                 else:
                     time.sleep(2 * (attempt + 1))
     return 0

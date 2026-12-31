@@ -39,6 +39,8 @@ class CDP:
         return msg if isinstance(msg, dict) else None
 
     def _recv_until(self, deadline: float, timeout: float):
+        if getattr(self, "closed", False):
+            raise CDPConnectionClosed("CDP WebSocket connection closed")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
@@ -48,15 +50,18 @@ class CDP:
         except (websocket.WebSocketTimeoutException, TimeoutError):
             return None
         except websocket.WebSocketConnectionClosedException as exc:
-            self.closed = True
+            self.close()
             raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
+        except websocket.WebSocketException as exc:
+            self.close()
+            raise CDPConnectionClosed(f"CDP WebSocket protocol error: {type(exc).__name__}") from exc
         except (ConnectionError, OSError, AttributeError) as exc:
-            self.closed = True
+            self.close()
             raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
         try:
             return self._decode_frame(raw)
         except CDPConnectionClosed:
-            self.closed = True
+            self.close()
             raise
 
     def send(self, method: str, params: dict | None = None, timeout: float | None = None):
@@ -73,12 +78,16 @@ class CDP:
                         self.ws.settimeout(budget)
                     self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
                 except (websocket.WebSocketTimeoutException, TimeoutError) as exc:
+                    self.close()
                     raise TimeoutError(f"CDP {method} 超时") from exc
                 except websocket.WebSocketConnectionClosedException as exc:
-                    self.closed = True
+                    self.close()
                     raise CDPConnectionClosed("CDP WebSocket connection closed") from exc
+                except websocket.WebSocketException as exc:
+                    self.close()
+                    raise CDPConnectionClosed(f"CDP WebSocket protocol error: {type(exc).__name__}") from exc
                 except (ConnectionError, OSError, AttributeError) as exc:
-                    self.closed = True
+                    self.close()
                     raise CDPConnectionClosed(f"CDP WebSocket transport error: {type(exc).__name__}") from exc
                 while time.monotonic() < deadline:
                     msg = self._recv_until(deadline, budget)
@@ -147,6 +156,15 @@ class CDP:
             pass
 
 
+def _close_response(resp) -> None:
+    fn = getattr(resp, "close", None)
+    if callable(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
 def http_json(url: str, timeout: float = 5.0):
     from urllib.parse import urlsplit
     host = (urlsplit(url).hostname or "").lower()
@@ -154,7 +172,14 @@ def http_json(url: str, timeout: float = 5.0):
         with requests.Session() as sess:
             sess.trust_env = False
             resp = sess.get(url, timeout=timeout)
-    else:
-        resp = requests.get(url, timeout=timeout)
-    resp.raise_for_status()
-    return resp.json()
+            try:
+                resp.raise_for_status()
+                return resp.json()
+            finally:
+                _close_response(resp)
+    resp = requests.get(url, timeout=timeout)
+    try:
+        resp.raise_for_status()
+        return resp.json()
+    finally:
+        _close_response(resp)

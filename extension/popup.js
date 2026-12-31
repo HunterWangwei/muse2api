@@ -127,6 +127,7 @@ function normBase(v) {
     const isLocal = /^(localhost|127\.|\[?::1\]?|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
     s = (isLocal ? 'http://' : 'https://') + s;
   }
+  s = s.split(/[?#]/)[0];
   s = s.replace(/\/+$/, '');
   s = s.replace(/\/(?:v1|admin)$/i, '');
   return s;
@@ -213,6 +214,9 @@ async function run() {
 
     log(t('读到 {n} 条 Cookie，正在上传到 {base} …', { n: names.length, base }));
 
+    const useAbort = typeof AbortController === 'function' && typeof setTimeout === 'function';
+    const ctrl = useAbort ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
     const r = await fetch(base + '/admin/accounts', {
       method: 'POST',
       headers: {
@@ -220,6 +224,9 @@ async function run() {
         'Authorization': 'Bearer ' + key,
       },
       body: JSON.stringify({ label, cookies, expires }),
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    }).finally(() => {
+      if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
     });
 
     const text = await r.text();

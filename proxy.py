@@ -35,6 +35,8 @@ def split_proxy_url(value: dict) -> dict:
     raw = value.get("server")
     if not isinstance(raw, str):
         return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        raise ValueError("代理地址包含非法控制字符")
     try:
         parsed = urlsplit(raw.strip())
         if parsed.username is None and parsed.password is None:
@@ -88,6 +90,61 @@ class _RelayServer(socketserver.ThreadingTCPServer):
         pass
 
 
+_TOKEN_CHARS = frozenset(b"!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def _parse_connect_authority(target_text: str) -> tuple[str, int]:
+    if not target_text or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in target_text):
+        raise ValueError("invalid CONNECT target")
+    if any(c in target_text for c in "/\\?#@"):
+        raise ValueError("invalid CONNECT target")
+    parsed = urlsplit("//" + target_text)
+    host = parsed.hostname
+    if not host or parsed.username is not None or parsed.password is not None or parsed.port is None:
+        raise ValueError("invalid CONNECT target")
+    port = parsed.port
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid CONNECT port")
+    return host, port
+
+
+def _forward_http_response_close(upstream: socket.socket, client: socket.socket,
+                                 deadline: float = 15.0) -> None:
+    """Rewrite the first plain-HTTP response header to enforce Connection: close."""
+    buf = bytearray()
+    while True:
+        sep = buf.find(b"\r\n\r\n")
+        if sep != -1:
+            hdr_raw = bytes(buf[:sep])
+            body_head = bytes(buf[sep + 4:])
+            r_lines = hdr_raw.split(b"\r\n")
+            if r_lines and r_lines[0].startswith(b"HTTP/"):
+                kept = [r_lines[0]]
+                for ln in r_lines[1:]:
+                    name = ln.split(b":", 1)[0].strip().lower()
+                    if name in (b"connection", b"proxy-connection", b"keep-alive"):
+                        continue
+                    kept.append(ln)
+                kept.append(b"Connection: close")
+                client.sendall(b"\r\n".join(kept) + b"\r\n\r\n" + body_head)
+            else:
+                client.sendall(bytes(buf))
+            return
+        if len(buf) >= 65536:
+            client.sendall(bytes(buf))
+            return
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("upstream HTTP header timeout")
+        upstream.settimeout(max(0.05, rem))
+        chunk = upstream.recv(4096)
+        if not chunk:
+            if buf:
+                client.sendall(bytes(buf))
+            return
+        buf.extend(chunk)
+
+
 class _RelayHandler(socketserver.BaseRequestHandler):
     def handle(self):
         relay = self.server.relay
@@ -97,11 +154,15 @@ class _RelayHandler(socketserver.BaseRequestHandler):
         try:
             if not relay.track(client):
                 return
-            client.settimeout(15)
+            header_deadline = time.monotonic() + 15.0
             # Read exactly through the header boundary: TLS bytes after CONNECT
             # must remain available for the bidirectional tunnel.
             head = bytearray()
             while not head.endswith(b"\r\n\r\n"):
+                rem = header_deadline - time.monotonic()
+                if rem <= 0:
+                    return
+                client.settimeout(max(0.05, rem))
                 byte = client.recv(1)
                 if not byte:
                     return
@@ -109,18 +170,52 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                 if len(head) > 65536:
                     return
             lines = bytes(head[:-4]).split(b"\r\n")
-            method, target, version = lines[0].split(b" ", 2)
-            if method != b"CONNECT" and urlsplit(target.decode("ascii")).scheme != "http":
+            if not lines or any(b"\r" in ln or b"\n" in ln for ln in lines):
                 return
-            headers = [line for line in lines[1:]
-                       if line.split(b":", 1)[0].lower() not in
-                       (b"proxy-authorization", b"proxy-connection", b"connection")]
-            if relay.scheme in ("socks5", "socks5h"):
-                parsed = urlsplit(("//" if method == b"CONNECT" else "") + target.decode("ascii"))
-                host = parsed.hostname
-                port = parsed.port if parsed.port is not None else (443 if method == b"CONNECT" else 80)
-                if not host or parsed.username is not None or not 1 <= port <= 65535:
+            parts = lines[0].split(b" ")
+            if len(parts) != 3:
+                return
+            method, target, version = parts
+            if not method or any(b not in _TOKEN_CHARS for b in method):
+                return
+            if version not in (b"HTTP/1.0", b"HTTP/1.1"):
+                return
+            target_text = target.decode("ascii")
+            if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in target_text):
+                return
+            if method == b"CONNECT":
+                connect_host, connect_port = _parse_connect_authority(target_text)
+            else:
+                if urlsplit(target_text).scheme != "http":
                     return
+                connect_host, connect_port = None, None
+            raw_headers = []
+            hop_names = {b"proxy-authorization", b"proxy-connection", b"connection", b"keep-alive"}
+            for line in lines[1:]:
+                if b":" not in line:
+                    return
+                if any((b < 32 and b != 9) or b == 127 for b in line):
+                    return
+                h_name, h_val = line.split(b":", 1)
+                h_low = h_name.strip().lower()
+                if not h_low or any(b not in _TOKEN_CHARS for b in h_low):
+                    return
+                if h_low == b"connection":
+                    for tok in h_val.split(b","):
+                        tok_low = tok.strip().lower()
+                        if tok_low:
+                            hop_names.add(tok_low)
+                raw_headers.append((h_low, line))
+            headers = [line for h_low, line in raw_headers if h_low not in hop_names]
+            if relay.scheme in ("socks5", "socks5h"):
+                if method == b"CONNECT":
+                    host, port = connect_host, connect_port
+                else:
+                    parsed = urlsplit(target_text)
+                    host = parsed.hostname
+                    port = parsed.port if parsed.port is not None else 80
+                    if not host or parsed.username is not None or parsed.password is not None or not 1 <= port <= 65535:
+                        return
                 upstream = relay.connect_socks(host, port)
                 if not relay.track(upstream):
                     return
@@ -135,6 +230,7 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     headers.append(b"Connection: close")
                     upstream.sendall(b"\r\n".join([request_line, *headers]) + b"\r\n\r\n")
                     tunnel_established = True
+                    _forward_http_response_close(upstream, client, time.monotonic() + 30.0)
             else:
                 upstream = socket.create_connection(relay.address, timeout=15)
                 if not relay.track(upstream):
@@ -145,6 +241,8 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     headers.append(b"Connection: close")
                 upstream.sendall(b"\r\n".join([lines[0], *headers]) + b"\r\n\r\n")
                 tunnel_established = True
+                if method != b"CONNECT":
+                    _forward_http_response_close(upstream, client, time.monotonic() + 30.0)
             client.settimeout(30)
             upstream.settimeout(30)
             idle_timeout = 300.0
@@ -212,9 +310,14 @@ class HTTPProxyRelay:
         self.thread.start()
 
     @staticmethod
-    def _read_exact(sock, size):
+    def _read_exact(sock, size, deadline: float | None = None):
         data = bytearray()
         while len(data) < size:
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise TimeoutError("SOCKS5 handshake timed out")
+                sock.settimeout(max(0.05, rem))
             chunk = sock.recv(size - len(data))
             if not chunk:
                 raise OSError("SOCKS5 proxy closed the connection")
@@ -222,16 +325,17 @@ class HTTPProxyRelay:
         return bytes(data)
 
     def connect_socks(self, host, port):
+        deadline = time.monotonic() + 15.0
         sock = socket.create_connection(self.address, timeout=15)
         try:
             method = 2 if self.username or self.password else 0
             sock.sendall(bytes((5, 1, method)))
-            if self._read_exact(sock, 2) != bytes((5, method)):
+            if self._read_exact(sock, 2, deadline) != bytes((5, method)):
                 raise OSError("SOCKS5 authentication method rejected")
             if method == 2:
                 sock.sendall(bytes((1, len(self.username))) + self.username
                              + bytes((len(self.password),)) + self.password)
-                if self._read_exact(sock, 2) != bytes((1, 0)):
+                if self._read_exact(sock, 2, deadline) != bytes((1, 0)):
                     raise OSError("SOCKS5 authentication failed")
             try:
                 address = ipaddress.ip_address(host)
@@ -243,15 +347,15 @@ class HTTPProxyRelay:
             else:
                 destination = bytes((1 if address.version == 4 else 4,)) + address.packed
             sock.sendall(bytes((5, 1, 0)) + destination + int(port).to_bytes(2, "big"))
-            reply = self._read_exact(sock, 4)
+            reply = self._read_exact(sock, 4, deadline)
             if reply[:3] != bytes((5, 0, 0)):
                 raise OSError("SOCKS5 connection rejected")
             length = {1: 4, 4: 16}.get(reply[3])
             if reply[3] == 3:
-                length = self._read_exact(sock, 1)[0]
+                length = self._read_exact(sock, 1, deadline)[0]
             if length is None:
                 raise OSError("SOCKS5 response is invalid")
-            self._read_exact(sock, length + 2)
+            self._read_exact(sock, length + 2, deadline)
             return sock
         except Exception:
             sock.close()

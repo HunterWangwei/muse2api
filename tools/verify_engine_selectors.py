@@ -91,9 +91,9 @@ def main():
             old = c.js("""(function(){return Boolean(document.querySelector('button[aria-label*="Remove attachment" i]'));})()""")
             zh = c.js("""(function(){return Boolean(document.querySelector('button[aria-label*="移除附件"]'));})()""")
             img = c.js("""(function(){var ov=document.querySelector('[data-testid="hatch-composer-placeholder-overlay"]');
-                var comp=ov?ov.closest('form')||ov.parentElement.parentElement.parentElement:null;
+                var comp=ov?.closest('form')||ov?.parentElement?.parentElement?.parentElement||null;
                 return comp?comp.querySelectorAll('img').length:-1;})()""")
-            if old or zh or img:
+            if old or zh or (isinstance(img, int) and img > 0):
                 print(f"  [t={i*0.5+0.5}s] OLD(Remove attachment EN)={old}  NEW(移除附件 ZH)={zh}  composerImgs={img}")
                 if old or zh:
                     break

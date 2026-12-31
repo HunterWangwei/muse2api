@@ -326,7 +326,8 @@ def _compress_image_to_budget(
                  "-protocol_whitelist", "file",
                  "-i", src_path, "-filter_complex", vf,
                  "-frames:v", "1", "-q:v", str(qv), dst_path],
-                capture_output=True, text=True, timeout=min(30.0, rem), check=False,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=min(30.0, rem), check=False,
             )
             if proc.returncode != 0 or not os.path.isfile(dst_path):
                 log.warning("ffmpeg 预压缩参考图 %s 失败 (%dx q=%d): %s",
@@ -410,27 +411,62 @@ class _NoRefImageRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _close_response(resp) -> None:
+    fn = getattr(resp, "close", None)
+    if callable(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+def _is_public_ip(ip) -> bool:
+    _nat64 = ipaddress.IPv6Network("64:ff9b::/96")
+    _nat64_local = ipaddress.IPv6Network("64:ff9b:1::/48")
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_public_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and not _is_public_ip(ip.sixtofour):
+            return False
+        if ip.teredo is not None:
+            server_ip, client_ip = ip.teredo
+            if not _is_public_ip(server_ip) or not _is_public_ip(client_ip):
+                return False
+        if ip in _nat64 or ip in _nat64_local:
+            return False
+    return bool(
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
 def _open_public_ref_image(url: str):
     """Open one public HTTP(S) URL with DNS rebinding and redirect checks."""
     for _ in range(11):
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise RefImageSafetyError("参考图重定向仅允许有效的 http(s) URL")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if parsed.port is not None and not (1 <= parsed.port <= 65535):
+            raise RefImageSafetyError("参考图 URL 端口无效")
+        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
         addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
-        _nat64 = ipaddress.IPv6Network("64:ff9b::/96")
         checked = []
         for address in addresses:
             ip = ipaddress.ip_address(address[4][0])
             if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-                ip = ip.ipv4_mapped
-            if (not ip.is_global or ip.is_multicast or ip.is_private or ip.is_loopback
-                    or ip.is_link_local or ip.is_reserved or ip.is_unspecified
-                    or (isinstance(ip, ipaddress.IPv6Address) and ip in _nat64)):
+                check_ip = ip.ipv4_mapped
+            else:
+                check_ip = ip
+            if not _is_public_ip(ip) or not _is_public_ip(check_ip):
                 raise RefImageSafetyError(
                     "参考图地址被拒绝：仅允许公网地址；如确需私网抓取，请显式设置 "
                     "MUSE2API_REF_IMAGE_PRIVATE_FETCH=1")
-            ip_s = str(ip)
+            ip_s = str(check_ip)
             if ip_s not in checked:
                 checked.append(ip_s)
         if not checked:
@@ -442,10 +478,11 @@ def _open_public_ref_image(url: str):
         try:
             return opener.open(req, timeout=20)
         except urllib.error.HTTPError as exc:
-            location = exc.headers.get("Location")
+            location = (exc.headers or {}).get("Location")
             if exc.code not in (301, 302, 303, 307, 308) or not location:
+                _close_response(exc)
                 raise
-            exc.close()
+            _close_response(exc)
             url = urllib.parse.urljoin(url, location)
     raise urllib.error.URLError("参考图重定向次数过多")
 
@@ -673,13 +710,14 @@ class MuseEngine:
                 ctx_ids = list(self._active_contexts)
                 self._active_contexts.clear()
             if browser:
+                send_kw = {"timeout": 5} if isinstance(browser, CDP) else {}
                 for ctx_id in ctx_ids:
                     try:
-                        browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id})
+                        browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id}, **send_kw)
                     except Exception:
                         pass
                 try:
-                    browser.send("Browser.close")
+                    browser.send("Browser.close", **send_kw)
                 except Exception:
                     pass
                 try:
@@ -691,7 +729,10 @@ class MuseEngine:
                 relays = list(self._proxy_relays)
                 self._proxy_relays.clear()
             for relay in relays:
-                relay.close()
+                try:
+                    relay.close()
+                except Exception:
+                    pass
             with self._contexts_lock:
                 download_dirs = list(self._download_dirs)
                 self._download_dirs.clear()
@@ -728,8 +769,9 @@ class MuseEngine:
             self.page = None
         if ctx_id:
             if self.browser:
+                send_kw = {"timeout": 5} if isinstance(self.browser, CDP) else {}
                 try:
-                    self.browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id})
+                    self.browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id}, **send_kw)
                 except Exception:
                     pass
             with self._contexts_lock:
@@ -739,10 +781,14 @@ class MuseEngine:
         local = self._ensure_local()
         relay = getattr(local, "proxy_relay", None)
         if relay:
-            relay.close()
-            with self._contexts_lock:
-                self._proxy_relays.discard(relay)
-            local.proxy_relay = None
+            try:
+                relay.close()
+            except Exception:
+                pass
+            finally:
+                with self._contexts_lock:
+                    self._proxy_relays.discard(relay)
+                local.proxy_relay = None
         local.proxy_config = None
         directory = getattr(local, "download_dir", None)
         if directory:
@@ -862,7 +908,21 @@ class MuseEngine:
                         exp_ts = now_ts + max_age_int
                     elif expires_raw:
                         try:
-                            exp_ts = int(parsedate_to_datetime(expires_raw).timestamp())
+                            import calendar as _cal
+                            from datetime import timezone as _tz
+                            from email.utils import parsedate_tz as _parsedate_tz
+                            try:
+                                _dt_exp = parsedate_to_datetime(expires_raw)
+                                if _dt_exp.tzinfo is None:
+                                    _dt_exp = _dt_exp.replace(tzinfo=_tz.utc)
+                                exp_ts = int(_dt_exp.timestamp())
+                            except (ValueError, TypeError):
+                                _tup = _parsedate_tz(expires_raw)
+                                if _tup is not None:
+                                    _utc_ts = _cal.timegm(_tup[:6]) - int(_tup[9] or 0)
+                                    exp_ts = int(_utc_ts)
+                                else:
+                                    exp_ts = None
                         except Exception:
                             exp_ts = None
                     is_delete = (
@@ -949,31 +1009,34 @@ class MuseEngine:
                         f"账号代理请求 One-Tap /{endpoint} 失败 ({type(exc).__name__})；未回退直连") from None
                 raise MuseGenerationError(
                     f"One-Tap /{endpoint} 网络请求失败 ({type(exc).__name__})") from None
-            if proxy and resp.status_code == 407:
-                raise MuseProxyError("账号代理认证失败 (HTTP 407)，One-Tap 免密续签中止")
-            MuseEngine._harvest_response_cookies(resp, flow_jar, flow_exp, deleted_keys=deleted_keys)
-            return resp
+            try:
+                if proxy and resp.status_code == 407:
+                    raise MuseProxyError("账号代理认证失败 (HTTP 407)，One-Tap 免密续签中止")
+                MuseEngine._harvest_response_cookies(resp, flow_jar, flow_exp, deleted_keys=deleted_keys)
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = None
+                return resp.status_code, body
+            finally:
+                _close_response(resp)
 
-        r_restart = _post_native("restart", {})
-        if r_restart.status_code not in (200, 201):
-            raise MuseGenerationError(f"One-Tap /restart 返回 HTTP {r_restart.status_code}")
-        try:
-            j_restart = r_restart.json()
-        except ValueError:
-            raise MuseGenerationError("One-Tap /restart 返回非 JSON") from None
+        st_restart, j_restart = _post_native("restart", {})
+        if st_restart not in (200, 201):
+            raise MuseGenerationError(f"One-Tap /restart 返回 HTTP {st_restart}")
+        if j_restart is None:
+            raise MuseGenerationError("One-Tap /restart 返回非 JSON")
         csrf = j_restart.get("csrf_token") if isinstance(j_restart, dict) else None
         if not isinstance(csrf, str) or not csrf:
             raise MuseGenerationError("One-Tap /restart 未返回有效 csrf_token")
 
         saved_accounts = j_restart.get("saved_accounts") if isinstance(j_restart, dict) else None
         if not isinstance(saved_accounts, list) or not saved_accounts:
-            r_saved = _post_native("saved-accounts", {}, csrf_token=csrf)
-            if r_saved.status_code != 200:
-                raise MuseGenerationError(f"One-Tap /saved-accounts 返回 HTTP {r_saved.status_code}")
-            try:
-                j_saved = r_saved.json()
-            except ValueError:
-                raise MuseGenerationError("One-Tap /saved-accounts 返回非 JSON") from None
+            st_saved, j_saved = _post_native("saved-accounts", {}, csrf_token=csrf)
+            if st_saved != 200:
+                raise MuseGenerationError(f"One-Tap /saved-accounts 返回 HTTP {st_saved}")
+            if j_saved is None:
+                raise MuseGenerationError("One-Tap /saved-accounts 返回非 JSON")
             saved_accounts = j_saved.get("saved_accounts") if isinstance(j_saved, dict) else None
 
         candidate = next(
@@ -987,28 +1050,23 @@ class MuseEngine:
         if not candidate:
             raise MuseAuthError("One-Tap 免密卡片不可用或已失效，请在官网重新登录一次")
 
-        r_login = _post_native(
+        st_login, j_login = _post_native(
             "one-tap-login",
             {"saved_account_id": candidate["saved_account_id"], "security_key_related_origins": False},
             csrf_token=csrf,
             timeout=20,
         )
-        if r_login.status_code not in (200, 201, 302, 303):
-            if r_login.status_code in (400, 401):
-                raise MuseAuthError(f"One-Tap 免密续签被拒 (HTTP {r_login.status_code})")
-            raise MuseGenerationError(f"One-Tap 免密续签暂时失败 (HTTP {r_login.status_code})")
-        if r_login.status_code in (200, 201):
-            try:
-                j_login = r_login.json()
-            except ValueError:
-                j_login = {}
-            if isinstance(j_login, dict):
-                if j_login.get("one_tap") == "unavailable":
-                    raise MuseAuthError(f"One-Tap 免密续签不可用 ({j_login.get('reason') or 'unavailable'})")
-                if j_login.get("registration_state") == "two_factor_required":
-                    raise MuseAuthError("One-Tap 免密续签需二次验证 (2FA)")
-                if j_login.get("reactivation_required") is True:
-                    raise MuseAuthError("账号需在官网确认重新激活 (reactivation_required)")
+        if st_login not in (200, 201, 302, 303):
+            if st_login in (400, 401):
+                raise MuseAuthError(f"One-Tap 免密续签被拒 (HTTP {st_login})")
+            raise MuseGenerationError(f"One-Tap 免密续签暂时失败 (HTTP {st_login})")
+        if st_login in (200, 201) and isinstance(j_login, dict):
+            if j_login.get("one_tap") == "unavailable":
+                raise MuseAuthError(f"One-Tap 免密续签不可用 ({j_login.get('reason') or 'unavailable'})")
+            if j_login.get("registration_state") == "two_factor_required":
+                raise MuseAuthError("One-Tap 免密续签需二次验证 (2FA)")
+            if j_login.get("reactivation_required") is True:
+                raise MuseAuthError("账号需在官网确认重新激活 (reactivation_required)")
 
         if not flow_jar.get("hatch_sess"):
             raise MuseAuthError("One-Tap 免密续签未下发新 hatch_sess")
@@ -1020,7 +1078,7 @@ class MuseEngine:
         }
         merged_exp = {
             **{k: v for k, v in base_exp.items()
-               if k not in EPHEMERAL_AUTH_COOKIES and k not in deleted_keys and k != "hatch_vml"},
+               if k not in EPHEMERAL_AUTH_COOKIES and k not in deleted_keys and k not in ("hatch_sess", "hatch_vml")},
             **{k: v for k, v in flow_exp.items() if k not in EPHEMERAL_AUTH_COOKIES},
         }
         merged_cookies, merged_exp = clean_auth_cookies(merged_cookies, merged_exp)
@@ -1116,58 +1174,62 @@ class MuseEngine:
                     raise _attach_rotated(err) from None
 
             headers, r = _fetch_session()
-            if proxy and r.status_code == 407:
-                raise _attach_rotated(MuseProxyError("账号代理认证失败 (HTTP 407)，请检查代理用户名和密码"))
-
-            # 被动自愈：hatch_sess 已满 30 天过期返回 401 时，若持有 __Host-hatch_one_tap 立即静默免密重登一次
-            if r.status_code == 401 and allow_one_tap and not one_tap_attempted and cur_cookies.get(ONE_TAP_COOKIE):
-                one_tap_attempted = True
-                try:
-                    ot_res = MuseEngine._renew_one_tap_with_proxy(
-                        cur_cookies, cur_exp, proxy, proxy_options)
-                except MuseProxyError:
-                    raise
-                except MuseAuthError as ot_auth_exc:
-                    one_tap_error = str(ot_auth_exc)
-                    cur_cookies.pop(ONE_TAP_COOKIE, None)
-                    cur_exp.pop(ONE_TAP_COOKIE, None)
-                    one_tap_pruned = True
-                    log.warning("【One-Tap 401 自愈】免密令牌已失效并自动剔除: %s", ot_auth_exc)
-                except Exception as ot_exc:
-                    one_tap_error = str(ot_exc)
-                    log.warning("【One-Tap 401 自愈】免密重登未通过: %s", ot_exc)
-                else:
-                    cur_cookies = ot_res["cookies"]
-                    cur_exp = ot_res["cookies_exp"]
-                    one_tap_renewed = True
-                    cookies_mutated = True
-                    log.info("【One-Tap 401 自愈】账号 hatch_sess 已过期，免密自动重登成功 (%s)",
-                             ot_res.get("display_label") or "ok")
-                    headers, r = _fetch_session()
-                    if proxy and r.status_code == 407:
-                        raise _attach_rotated(MuseProxyError("账号代理认证失败 (HTTP 407)，请检查代理用户名和密码"))
-
-            if r.status_code == 401:
-                detail = (f"；One-Tap 自动续签失败: {one_tap_error[:160]}"
-                          if one_tap_error else "")
-                raise _attach_rotated(MuseAuthError(
-                    "会话认证失败 (/api/session HTTP 401)，请在官网确认登录后重新导入 cookie" + detail
-                ))
-            if r.status_code != 200:
-                hint = ("访问被拒绝，请检查服务器出口/地区/访问限制；不能据此判定 Cookie 失效"
-                        if r.status_code == 403 else "上游请求未成功，请稍后重试并检查服务器网络")
-                raise _attach_rotated(MuseGenerationError(f"/api/session HTTP {r.status_code}：{hint}"))
             try:
-                sj = r.json()
-            except ValueError:
-                raise _attach_rotated(MuseGenerationError("/api/session HTTP 200 返回非 JSON；会话状态未确认")) from None
-            if not isinstance(sj, dict):
-                raise _attach_rotated(MuseGenerationError("/api/session HTTP 200 未返回 assigned 会话；请在官网检查账号/工作区状态"))
-            # A genuine session answer may rotate credentials even when no workspace is
-            # assigned. Harvest Set-Cookie before evaluating the workspace status.
-            rotated = MuseEngine._harvest_response_cookies(
-                r, cur_cookies, cur_exp, ignore_deletions=True) or one_tap_renewed or one_tap_pruned
-            cookies_mutated = cookies_mutated or rotated
+                if proxy and r.status_code == 407:
+                    raise _attach_rotated(MuseProxyError("账号代理认证失败 (HTTP 407)，请检查代理用户名和密码"))
+
+                # 被动自愈：hatch_sess 已满 30 天过期返回 401 时，若持有 __Host-hatch_one_tap 立即静默免密重登一次
+                if r.status_code == 401 and allow_one_tap and not one_tap_attempted and cur_cookies.get(ONE_TAP_COOKIE):
+                    one_tap_attempted = True
+                    try:
+                        ot_res = MuseEngine._renew_one_tap_with_proxy(
+                            cur_cookies, cur_exp, proxy, proxy_options)
+                    except MuseProxyError:
+                        raise
+                    except MuseAuthError as ot_auth_exc:
+                        one_tap_error = str(ot_auth_exc)
+                        cur_cookies.pop(ONE_TAP_COOKIE, None)
+                        cur_exp.pop(ONE_TAP_COOKIE, None)
+                        one_tap_pruned = True
+                        log.warning("【One-Tap 401 自愈】免密令牌已失效并自动剔除: %s", ot_auth_exc)
+                    except Exception as ot_exc:
+                        one_tap_error = str(ot_exc)
+                        log.warning("【One-Tap 401 自愈】免密重登未通过: %s", ot_exc)
+                    else:
+                        cur_cookies = ot_res["cookies"]
+                        cur_exp = ot_res["cookies_exp"]
+                        one_tap_renewed = True
+                        cookies_mutated = True
+                        log.info("【One-Tap 401 自愈】账号 hatch_sess 已过期，免密自动重登成功 (%s)",
+                                 ot_res.get("display_label") or "ok")
+                        _close_response(r)
+                        headers, r = _fetch_session()
+                        if proxy and r.status_code == 407:
+                            raise _attach_rotated(MuseProxyError("账号代理认证失败 (HTTP 407)，请检查代理用户名和密码"))
+
+                if r.status_code == 401:
+                    detail = (f"；One-Tap 自动续签失败: {one_tap_error[:160]}"
+                              if one_tap_error else "")
+                    raise _attach_rotated(MuseAuthError(
+                        "会话认证失败 (/api/session HTTP 401)，请在官网确认登录后重新导入 cookie" + detail
+                    ))
+                if r.status_code != 200:
+                    hint = ("访问被拒绝，请检查服务器出口/地区/访问限制；不能据此判定 Cookie 失效"
+                            if r.status_code == 403 else "上游请求未成功，请稍后重试并检查服务器网络")
+                    raise _attach_rotated(MuseGenerationError(f"/api/session HTTP {r.status_code}：{hint}"))
+                try:
+                    sj = r.json()
+                except ValueError:
+                    raise _attach_rotated(MuseGenerationError("/api/session HTTP 200 返回非 JSON；会话状态未确认")) from None
+                if not isinstance(sj, dict):
+                    raise _attach_rotated(MuseGenerationError("/api/session HTTP 200 未返回 assigned 会话；请在官网检查账号/工作区状态"))
+                # A genuine session answer may rotate credentials even when no workspace is
+                # assigned. Harvest Set-Cookie before evaluating the workspace status.
+                rotated = MuseEngine._harvest_response_cookies(
+                    r, cur_cookies, cur_exp, ignore_deletions=True) or one_tap_renewed or one_tap_pruned
+                cookies_mutated = cookies_mutated or rotated
+            finally:
+                _close_response(r)
             cur_cookies, cur_exp = clean_auth_cookies(cur_cookies, cur_exp)
             if sj.get("status") != "assigned":
                 status = sj.get("status")
@@ -1180,6 +1242,8 @@ class MuseEngine:
             wake_ok = False
             wake_requested = False
             if wake_vm and vm_id and vm_state != "DISABLED":
+                rw = None
+                verify = None
                 try:
                     headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cur_cookies.items() if v)
                     rw = requests.post("https://muse.ai/api/hatch/vm/wake", headers=headers, json={
@@ -1216,6 +1280,9 @@ class MuseEngine:
                             f"经账号代理唤醒或确认 VM 失败 ({type(exc).__name__})；未回退直连")) from None
                 except Exception:
                     pass
+                finally:
+                    _close_response(verify)
+                    _close_response(rw)
             cur_cookies, cur_exp = clean_auth_cookies(cur_cookies, cur_exp)
             return {
                 "ok": sj.get("status") == "assigned",
@@ -1313,8 +1380,8 @@ class MuseEngine:
 
     def _wait_ws_ready(self, page: CDP, timeout: float = 15.0) -> bool:
         """等待 muse.ai 页面完成 React hydration 且不再处于 Connecting... 状态。"""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             try:
                 st = page.js("""(function(){
                     if (document.readyState !== 'complete') return 'loading';
@@ -1329,6 +1396,8 @@ class MuseEngine:
                 })()""")
                 if st == "ready":
                     return True
+            except CDPConnectionClosed:
+                raise
             except Exception:
                 pass
             time.sleep(0.1)
@@ -1374,8 +1443,8 @@ class MuseEngine:
                 needs_nav = bool(self.page.js(_reset_js)) if for_chat else True
             if needs_nav:
                 self.page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
-                t_end = time.time() + 10.0
-                while time.time() < t_end:
+                t_end = time.monotonic() + 10.0
+                while time.monotonic() < t_end:
                     time.sleep(0.08)
                     try:
                         ready = self.page.js("""(function(){
@@ -1383,11 +1452,15 @@ class MuseEngine:
                                 && !!document.querySelector('textarea')
                                 && document.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]').length === 0;
                         })()""")
+                    except CDPConnectionClosed:
+                        raise
                     except Exception:
                         continue
                     if ready:
                         break
                 self._wait_ws_ready(self.page, timeout=12.0)
+        except CDPConnectionClosed:
+            raise
         except Exception:
             pass
 
@@ -1424,7 +1497,8 @@ class MuseEngine:
             last_map = {}
             self._last_http_renew = last_map
         now_ts = time.time()
-        if not account_id or (now_ts - last_map.get(account_id, 0) > 600):
+        last_ts = last_map.get(account_id, 0)
+        if not account_id or (now_ts - last_ts > 600) or (now_ts < last_ts):
             try:
                 renewed = self.renew_session_http(cookies, expires, wake_vm=True,
                                                   **({"proxy": proxy} if proxy else {}))
@@ -1483,6 +1557,8 @@ class MuseEngine:
                     return page
                 try:
                     early_body = (page.js("document.body ? document.body.innerText.slice(0,1200) : ''") or "").lower()
+                except CDPConnectionClosed:
+                    raise
                 except Exception:
                     early_body = ""
                 fast_fail = (
@@ -1495,6 +1571,8 @@ class MuseEngine:
                                 first_wait, rest_wait)
                     try:
                         page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
+                    except CDPConnectionClosed:
+                        raise
                     except Exception:
                         pass
                     if self._wait_ws_ready(page, timeout=rest_wait):
@@ -1838,8 +1916,8 @@ class MuseEngine:
 
         # 等待发送按钮就绪并点击
         clicked = "no-button"
-        t_deadline = time.time() + 3.0
-        while time.time() < t_deadline:
+        t_deadline = time.monotonic() + 3.0
+        while time.monotonic() < t_deadline:
             res = self._click_send()
             if res == "clicked":
                 clicked = "clicked"
@@ -1915,9 +1993,10 @@ class MuseEngine:
     def _wait_attachment(self, baseline_src: str, timeout: int, expect: str,
                          on_progress=None, base_agent_cnt: int = 0,
                          base_att_cnt: int = 0, stop_event=None, baseline_sources=None) -> dict | None:
+        _now = getattr(time, "monotonic", time.time)
         baseline_sources = set(baseline_sources or ()) | {baseline_src}
-        deadline = time.time() + timeout
-        t_start = time.time()
+        deadline = _now() + timeout
+        t_start = _now()
         stable_src, stable_n = "", 0
         last_txt, txt_stable = "", 0
         claim_txt, claim_since = "", 0.0
@@ -1932,7 +2011,7 @@ class MuseEngine:
         option_clicks = 0
         option_txt, option_stable = "", 0
         option_retry_at = 0.0
-        while time.time() < deadline:
+        while _now() < deadline:
             if stop_event is not None and stop_event.is_set():
                 raise MuseGenerationError("客户端已断开连接，终止生成任务")
             time.sleep(0.6)
@@ -2019,9 +2098,9 @@ class MuseEngine:
                         return att
                 elif (expect == "video" and not check_src and att.get("videoWrapper")
                       and src and src not in baseline_sources
-                      and time.time() >= viewer_retry_at):
+                      and _now() >= viewer_retry_at):
                     # 聊天里只有封面：点开查看器取真正的 <video> 源，绝不拿封面冒充成品。
-                    rem_viewer = max(0.0, deadline - time.time())
+                    rem_viewer = max(0.0, deadline - _now())
                     local = self._ensure_local() if hasattr(self, "_ensure_local") else None
                     if local is not None:
                         local._active_viewer_timeout = min(25.0, rem_viewer)
@@ -2032,7 +2111,7 @@ class MuseEngine:
                         if local is not None:
                             local._active_viewer_timeout = None
                             local._active_stop_event = None
-                    viewer_retry_at = time.time() + 20.0
+                    viewer_retry_at = _now() + 20.0
                     if resolved and resolved.get("src") and resolved["src"] not in baseline_sources:
                         found = dict(att)
                         found.update({"vSrc": resolved["src"], "w": resolved["w"],
@@ -2040,7 +2119,7 @@ class MuseEngine:
                         return found
                     elif resolved:
                         self._close_viewer()
-            elapsed = time.time() - t_start
+            elapsed = _now() - t_start
             cur_cnt = base_agent_cnt
             cur_txt = ""
             has_stop = False
@@ -2073,7 +2152,7 @@ class MuseEngine:
             seen_stop = seen_stop or has_stop
             state = (cur_cnt, cur_txt, len(atts), has_stop, path)
             if previous_state is None or state != previous_state:
-                last_activity = time.time()
+                last_activity = _now()
                 previous_state = state
 
             if on_progress:
@@ -2114,8 +2193,8 @@ class MuseEngine:
                     option_stable += 1
                 else:
                     option_txt, option_stable = cur_txt, 0
-                if option_stable >= 3 and time.time() >= option_retry_at:
-                    option_retry_at = time.time() + 3.0
+                if option_stable >= 3 and _now() >= option_retry_at:
+                    option_retry_at = _now() + 3.0
                     clicked = self._click_builtin_option()
                     if clicked:
                         option_clicks += 1
@@ -2172,13 +2251,13 @@ class MuseEngine:
                         and self._media_completion_claim(cur_txt)):
                     txt_stable = 0
                     if cur_txt == claim_txt:
-                        if claim_since and time.time() - claim_since >= self._COMPLETION_CLAIM_GRACE_SEC:
+                        if claim_since and _now() - claim_since >= self._COMPLETION_CLAIM_GRACE_SEC:
                             clean = self._clean_model_text(cur_txt)
                             raise MuseGenerationError(
                                 f"模型宣称成品已生成但超过 {int(self._COMPLETION_CLAIM_GRACE_SEC)} 秒未出现媒体附件，终止等待并重试: {clean}"
                             )
                     else:
-                        claim_txt, claim_since = cur_txt, time.time()
+                        claim_txt, claim_since = cur_txt, _now()
                 else:
                     claim_txt, claim_since = "", 0.0
                     is_media_report = self._media_status_pending(cur_txt) or (
@@ -2220,7 +2299,7 @@ class MuseEngine:
             if (expect == "video" and seen_stop and not has_stop
                     and path.rstrip("/").endswith("/thread/new")
                     and cur_cnt <= base_agent_cnt and media_att_cnt <= base_att_cnt
-                    and elapsed >= 180.0 and time.time() - last_activity >= 90.0):
+                    and elapsed >= 180.0 and _now() - last_activity >= 90.0):
                 raise MuseGenerationError(
                     "Muse 未建立视频任务线程，页面在提交结束后持续无响应（已提前停止等待）")
         return None
@@ -2272,22 +2351,27 @@ class MuseEngine:
                 timeout = min(timeout, vt)
         if timeout <= 0 or (stop_event is not None and stop_event.is_set()):
             return None
+        _now = getattr(time, "monotonic", time.time)
         # 上一个任务若残留了查看器，它里面的旧视频不算本次结果
         try:
             stale_raw = self.page.js(self._DIALOG_VIDEO_SRCS_JS)
             stale = json.loads(stale_raw) if stale_raw else []
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ == "CDPConnectionClosed":
+                raise
             stale = []
         try:
             opened = self.page.js(self._OPEN_VIDEO_VIEWER_JS % json.dumps(poster_src))
         except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ == "CDPConnectionClosed":
+                raise
             opened = "error: %s" % type(exc).__name__
         if opened != "clicked":
             log.warning("视频附件只有封面，没能打开查看器（%s）", opened)
             return None
         best, stable = None, 0
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = _now() + timeout
+        while _now() < deadline:
             if stop_event is not None and stop_event.is_set():
                 self._close_viewer()
                 return None
@@ -2295,7 +2379,9 @@ class MuseEngine:
             try:
                 raw = self.page.js(self._VIEWER_VIDEO_JS % json.dumps(stale))
                 cur = json.loads(raw) if raw else None
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                if type(exc).__name__ == "CDPConnectionClosed":
+                    raise
                 cur = None
             if not cur:
                 continue
@@ -2905,10 +2991,14 @@ class MuseEngine:
         try:
             stale_raw = self.page.js(self._PRE_VIEWER_IMGS_JS)
             stale = json.loads(stale_raw) if stale_raw else []
+        except CDPConnectionClosed:
+            raise
         except Exception:  # noqa: BLE001
             stale = []
         try:
             opened = self.page.js(self._OPEN_VIEWER_JS % json.dumps(src))
+        except CDPConnectionClosed:
+            raise
         except Exception as exc:  # noqa: BLE001
             opened = "error: %s" % type(exc).__name__
         if opened != "clicked":
@@ -2927,6 +3017,8 @@ class MuseEngine:
             try:
                 raw = self.page.js(self._VIEWER_IMG_JS % (json.dumps(src), w, json.dumps(stale)))
                 cur = json.loads(raw) if raw else None
+            except CDPConnectionClosed:
+                raise
             except Exception:  # noqa: BLE001
                 cur = None
             if not cur:
@@ -3014,7 +3106,7 @@ class MuseEngine:
             if(!b) return 'none';
             b.click();return 'ok';
         })(%s)""" % json.dumps(src))
-        if clicked == "none":
+        if clicked != "ok":
             return None
         dl_deadline = time.monotonic() + timeout
         while time.monotonic() < dl_deadline:
@@ -3022,7 +3114,7 @@ class MuseEngine:
                 return None
             time.sleep(1.5)
             new = [f for f in (set(os.listdir(directory)) - before)
-                   if not f.endswith((".crdownload", ".tmp"))]
+                   if not f.startswith(".") and not f.endswith((".crdownload", ".tmp"))]
             if new:
                 candidates = []
                 for f in new:
@@ -3491,16 +3583,25 @@ class MuseEngine:
                 if data:
                     sniffed = _sniff_mime(data)
                     effective_mime = sniffed or mime
+                    is_markup = data.lstrip()[:32].lower().startswith(
+                        (b"#extm3u", b"<!doctype", b"<html", b"<svg", b"<?xml"))
                     if expect == "video":
                         if sniffed and not sniffed.startswith("video/"):
                             raise MuseGenerationError(f"期望生成视频，但提取成品类型为非视频 ({sniffed})，拒绝交付")
                         if not sniffed and not (mime or "").lower().startswith("video/"):
                             ext_chk = self._pick_ext(mime, url, "video")
                             raise MuseGenerationError(f"期望生成视频，但提取成品未能识别为有效视频 ({effective_mime or ext_chk})，拒绝交付")
+                    elif expect == "image":
+                        if sniffed and not sniffed.startswith("image/"):
+                            raise MuseGenerationError(f"期望生成图片，但提取成品类型为非图片 ({sniffed})，拒绝交付")
+                        if not sniffed and (is_markup or (mime and not mime.lower().startswith(("image/", "application/octet-stream")))):
+                            raise MuseGenerationError(f"期望生成图片，但提取成品未能识别为有效图片 ({effective_mime or 'unknown'})，拒绝交付")
                     ext = self._pick_ext(effective_mime, url, expect)
                     kind = "video" if ext in self._VIDEO_EXTS else "image"
                     if expect == "video" and kind != "video":
                         raise MuseGenerationError(f"期望生成视频，但提取成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
+                    if expect == "image" and kind != "image":
+                        raise MuseGenerationError(f"期望生成图片，但提取成品类型为非图片 ({ext})，拒绝交付")
                     name = f"{uuid.uuid4().hex}{ext}"
                     dst = os.path.join(self.cfg.media_dir, name)
                     with open(dst, "wb") as f:
@@ -3525,6 +3626,8 @@ class MuseEngine:
                     continue
                 sniffed = _sniff_mime(raw)
                 raw_ext = os.path.splitext(path)[1].lower()
+                is_markup = raw.lstrip()[:32].lower().startswith(
+                    (b"#extm3u", b"<!doctype", b"<html", b"<svg", b"<?xml"))
                 if expect == "video":
                     if sniffed and not sniffed.startswith("video/"):
                         try:
@@ -3538,12 +3641,19 @@ class MuseEngine:
                         except OSError:
                             pass
                         raise MuseGenerationError(f"期望生成视频，但下载成品未能识别为有效视频 ({raw_ext or '.bin'})，拒绝交付")
-                elif expect == "image" and sniffed and not sniffed.startswith("image/"):
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
-                    raise MuseGenerationError(f"期望生成图片，但下载成品类型为非图片 ({sniffed})，拒绝交付")
+                elif expect == "image":
+                    if sniffed and not sniffed.startswith("image/"):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        raise MuseGenerationError(f"期望生成图片，但下载成品类型为非图片 ({sniffed})，拒绝交付")
+                    if not sniffed and (is_markup or raw_ext not in self._IMAGE_EXTS):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        raise MuseGenerationError(f"期望生成图片，但下载成品未能识别为有效图片 ({raw_ext or '.bin'})，拒绝交付")
                 ext = self._pick_ext(sniffed, path, expect) if sniffed else (raw_ext or ".bin")
                 kind = "video" if ext in self._VIDEO_EXTS else "image"
                 if expect == "video" and kind != "video":
@@ -3552,6 +3662,12 @@ class MuseEngine:
                     except OSError:
                         pass
                     raise MuseGenerationError(f"期望生成视频，但下载成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
+                if expect == "image" and kind != "image":
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    raise MuseGenerationError(f"期望生成图片，但下载成品类型为非图片 ({ext})，拒绝交付")
                 name = f"{uuid.uuid4().hex}{ext}"
                 dst = os.path.join(self.cfg.media_dir, name)
                 shutil.move(path, dst)
@@ -3567,6 +3683,7 @@ class MuseEngine:
         raise MuseGenerationError("页面只返回了本次上传的参考素材，未出现新的生成结果")
 
     _VIDEO_EXTS = (".mp4", ".webm", ".mov", ".avi", ".flv", ".3gp", ".ts")
+    _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".avif")
 
     @staticmethod
     def _pick_ext(mime: str, url: str, expect: str) -> str:

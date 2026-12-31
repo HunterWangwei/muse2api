@@ -325,8 +325,10 @@ class Round1AuditAndFeaturesTests(unittest.TestCase):
         dummy_loop = object()
         with app._EVENT_BUS_LOCK:
             app._TASK_EVENT_SUBSCRIBERS.clear()
-            for _ in range(40):
-                app._TASK_EVENT_SUBSCRIBERS.add((dummy_loop, object()))
+            app._TASK_EVENT_SUB_COUNT = 0
+            for i in range(40):
+                app._TASK_EVENT_SUBSCRIBERS.setdefault(f"t_cap_{i}", set()).add((dummy_loop, object(), f"owner_{i}"))
+            app._TASK_EVENT_SUB_COUNT = 40
         try:
             client = TestClient(app.app)
             r_task = client.get(f"/v1/videos/{t['id']}/events", headers=self._headers())
@@ -336,6 +338,7 @@ class Round1AuditAndFeaturesTests(unittest.TestCase):
         finally:
             with app._EVENT_BUS_LOCK:
                 app._TASK_EVENT_SUBSCRIBERS.clear()
+                app._TASK_EVENT_SUB_COUNT = 0
 
     def test_round2_batch_apikeys_default_callback_url(self):
         client = TestClient(app.app)

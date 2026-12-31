@@ -81,7 +81,16 @@ jobs:
           GH_OWNER: ${{ github.repository_owner }}
         run: |
           SCOPE="user"
-          OWNER_TYPE="$(python3 -c "import json,os,urllib.request; req=urllib.request.Request('https://api.github.com/repos/' + os.environ['GH_REPOSITORY'], headers={'Authorization':'Bearer ' + os.environ['GHCR_TOKEN'],'User-Agent':'ci'}); print(json.load(urllib.request.urlopen(req))['owner']['type'])")"
+          OWNER_TYPE="$(python3 - <<'PY'
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/" + os.environ["GH_REPOSITORY"],
+              headers={"Authorization": "Bearer " + os.environ["GHCR_TOKEN"], "User-Agent": "ci"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as r:
+              print(json.load(r)["owner"]["type"])
+          PY
+          )"
           if [ "$OWNER_TYPE" = "Organization" ]; then SCOPE="orgs"; fi
           PKG_LC="$(printf '%s' "${GH_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')"
           python3 tools/prune_ghcr_versions.py \

@@ -79,27 +79,33 @@ class WS:
         host_hdr = f"[{host}]" if ":" in host else host
 
         self.sock = socket.create_connection((host, port), timeout=timeout)
-        self.sock.settimeout(timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        req = (f"GET {path} HTTP/1.1\r\n"
-               f"Host: {host_hdr}:{port}\r\n"
-               "Upgrade: websocket\r\n"
-               "Connection: Upgrade\r\n"
-               f"Sec-WebSocket-Key: {key}\r\n"
-               "Sec-WebSocket-Version: 13\r\n\r\n")
-        self.sock.sendall(req.encode())
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("WebSocket 握手被断开")
-            buf += chunk
-        head_bytes, _, remainder = buf.partition(b"\r\n\r\n")
-        status = head_bytes.split(b"\r\n", 1)[0]
-        if b" 101" not in status:
-            raise ConnectionError(f"WebSocket 握手失败: {status!r}")
-        self._recv_buf = remainder
-        self._id = 0
+        try:
+            self.sock.settimeout(timeout)
+            key = base64.b64encode(os.urandom(16)).decode()
+            req = (f"GET {path} HTTP/1.1\r\n"
+                   f"Host: {host_hdr}:{port}\r\n"
+                   "Upgrade: websocket\r\n"
+                   "Connection: Upgrade\r\n"
+                   f"Sec-WebSocket-Key: {key}\r\n"
+                   "Sec-WebSocket-Version: 13\r\n\r\n")
+            self.sock.sendall(req.encode())
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("WebSocket 握手被断开")
+                buf += chunk
+                if len(buf) > 65536 and b"\r\n\r\n" not in buf:
+                    raise ConnectionError("WebSocket 握手响应头超过安全上限 (64 KiB)")
+            head_bytes, _, remainder = buf.partition(b"\r\n\r\n")
+            status = head_bytes.split(b"\r\n", 1)[0]
+            if b" 101" not in status:
+                raise ConnectionError(f"WebSocket 握手失败: {status!r}")
+            self._recv_buf = remainder
+            self._id = 0
+        except Exception:
+            self.close()
+            raise
 
     # --- 发送 ---
     def _frame(self, opcode: int, payload: bytes):
@@ -326,18 +332,39 @@ def wait_cdp(port: int, timeout: float = 30.0) -> str:
 
 # ---------------------------------------------------------------- 读 cookie
 def read_cookies(ws: WS) -> dict[str, dict]:
-    """用浏览器级 Storage.getCookies 拿全部 cookie，再筛 muse.ai。
+    """用浏览器级 Storage.getCookies 拿全部 cookie，再严格筛 muse.ai /api/session。
 
     这是关键：CDP 能读到 httpOnly 的 cookie，网页 JS 读不到。
     """
     res = ws.call("Storage.getCookies", {}, timeout=20)
-    out: dict[str, dict] = {}
-    for c in res.get("cookies", []):
+    now = time.time()
+    target_path = "/api/session"
+    matched: list[tuple[int, int, dict]] = []
+    for idx, c in enumerate(res.get("cookies", [])):
         domain = (c.get("domain") or "").lstrip(".").lower()
-        if domain != DOMAIN_HINT and not domain.endswith("." + DOMAIN_HINT):
+        if domain != DOMAIN_HINT:
             continue
         name = c.get("name")
         if not name:
+            continue
+        raw_path = str(c.get("path") or "/")
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+        norm_path = raw_path.rstrip("/") or "/"
+        if not (norm_path == "/" or target_path == norm_path or target_path.startswith(norm_path + "/")):
+            continue
+        try:
+            exp = int(float(c.get("expires", -1)))
+        except (TypeError, ValueError):
+            exp = -1
+        if exp > 0 and exp <= now:
+            continue
+        matched.append((-len(raw_path), idx, c))
+    matched.sort(key=lambda item: (item[0], item[1]))
+    out: dict[str, dict] = {}
+    for _, _, c in matched:
+        name = c["name"]
+        if name in out:
             continue
         try:
             exp = int(float(c.get("expires", -1)))
@@ -349,8 +376,13 @@ def read_cookies(ws: WS) -> dict[str, dict]:
 
 
 # ---------------------------------------------------------------- 上传
+def _normalize_base(base: str) -> str:
+    clean = str(base or "").strip().split("?", 1)[0].split("#", 1)[0]
+    return re.sub(r"/(?:v1|admin)/?$", "", clean.rstrip("/"), flags=re.IGNORECASE)
+
+
 def upload(base: str, key: str, label: str, cookies: dict[str, dict]) -> dict:
-    clean_base = re.sub(r"/(?:v1|admin)/?$", "", base.rstrip("/"), flags=re.IGNORECASE)
+    clean_base = _normalize_base(base)
     payload = {
         "label": label,
         "cookies": {k: v["value"] for k, v in cookies.items()},
@@ -366,7 +398,10 @@ def upload(base: str, key: str, label: str, cookies: dict[str, dict]) -> dict:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300]
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        finally:
+            e.close()
         raise RuntimeError(f"上传失败 HTTP {e.code}: {detail}") from None
     except urllib.error.URLError as e:
         raise RuntimeError(f"连不上 {base}：{e.reason}") from None
@@ -434,11 +469,11 @@ def main() -> int:
         "--new-window", SITE,
     ]
     say("正在打开一个独立的浏览器窗口（不会动你日常用的浏览器）…")
-    proc = subprocess.Popen(args_cmd, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-
+    proc = None
     ws = None
     try:
+        proc = subprocess.Popen(args_cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
         try:
             ws_url = wait_cdp(args.port, 30)
         except RuntimeError as exc:
@@ -512,15 +547,16 @@ def main() -> int:
             say("  " + "; ".join(f"{k}={v['value']}" for k, v in got.items()))
             return 6
 
+        added_item = (r.get("added") or [{}])[0] if isinstance(r, dict) else {}
         say()
         say("=" * 66)
-        say(f"✓ 导入成功！账号标签：{r['added'][0]['label']}")
-        say(f"  账号 ID：{r['added'][0]['id']}")
-        say(f"  共 {r['added'][0]['cookie_count']} 条 cookie")
+        say(f"✓ 导入成功！账号标签：{added_item.get('label', args.label)}")
+        say(f"  账号 ID：{added_item.get('id', '?')}")
+        say(f"  共 {added_item.get('cookie_count', len(got))} 条 cookie")
         if r.get("warning"):
             say(f"  ⚠ {r['warning']}")
         say()
-        clean_show_base = re.sub(r"/(?:v1|admin)/?$", "", args.base.rstrip("/"), flags=re.IGNORECASE)
+        clean_show_base = _normalize_base(args.base)
         say(f"  打开 {clean_show_base}/ 就能在账号池里看到它。")
         say("=" * 66)
         return 0
@@ -534,15 +570,16 @@ def main() -> int:
         if ws:
             ws.close()
         if not args.keep_open:
-            try:
-                proc.terminate()
-                proc.wait(timeout=10)
-            except Exception:                           # noqa: BLE001
+            if proc is not None:
                 try:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                except Exception:                       # noqa: BLE001
-                    pass
+                    proc.terminate()
+                    proc.wait(timeout=10)
+                except Exception:                           # noqa: BLE001
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    except Exception:                       # noqa: BLE001
+                        pass
             shutil.rmtree(profile, ignore_errors=True)
 
 

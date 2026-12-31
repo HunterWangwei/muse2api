@@ -58,7 +58,7 @@ def video_thumbnail(media_dir: str, cache_dir: str, name: str) -> Path:
         temporary = None
         try:
             with _workers:
-                with tempfile.NamedTemporaryFile(dir=cache, suffix=".jpg", delete=False) as f:
+                with tempfile.NamedTemporaryFile(dir=cache, prefix=".tmp-", suffix=".jpg", delete=False) as f:
                     temporary = Path(f.name)
                 subprocess.run([
                     "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
@@ -123,7 +123,7 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
     temporary = None
     try:
         with _workers:
-            with tempfile.NamedTemporaryFile(dir=media_root, suffix=".png", delete=False) as f:
+            with tempfile.NamedTemporaryFile(dir=media_root, prefix=".tmp-", suffix=".png", delete=False) as f:
                 temporary = Path(f.name)
             if mode_norm == "first":
                 cmd_opts = ["-f", fmt, "-i", str(source), "-map", "0:v:0", "-frames:v", "1"]
@@ -178,45 +178,72 @@ def probe_video(media_dir: str, name: str) -> dict:
                 "-show_format", "-show_streams",
                 "-f", fmt,
                 str(source),
-            ], capture_output=True, text=True, timeout=15)
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         if proc.returncode != 0:
             raise ThumbnailUnavailable("Video probe failed")
         data = json.loads(proc.stdout or "{}")
+        if not isinstance(data, dict):
+            raise ThumbnailUnavailable("Video probe returned invalid JSON")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise ThumbnailUnavailable("Video probe unavailable") from exc
-    streams = data.get("streams") or []
-    fmt_info = data.get("format") or {}
+    streams = data.get("streams") if isinstance(data.get("streams"), list) else []
+    fmt_info = data.get("format") if isinstance(data.get("format"), dict) else {}
     v_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"), {})
     a_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "audio"), None)
     fps = 0.0
-    raw_fps = str(v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "").strip()
-    if "/" in raw_fps:
+    for cand_fps in (v_stream.get("avg_frame_rate"), v_stream.get("r_frame_rate")):
+        raw_fps = str(cand_fps or "").strip()
+        if not raw_fps or raw_fps.upper() == "N/A":
+            continue
         try:
-            num, den = raw_fps.split("/", 1)
-            f_num, f_den = float(num), float(den)
-            if math.isfinite(f_num) and math.isfinite(f_den) and f_den > 0:
-                val = f_num / f_den
-                fps = round(val, 2) if math.isfinite(val) else 0.0
+            if "/" in raw_fps:
+                num, den = raw_fps.split("/", 1)
+                f_num, f_den = float(num), float(den)
+                if math.isfinite(f_num) and math.isfinite(f_den) and f_den > 0 and f_num > 0:
+                    val = f_num / f_den
+                    if math.isfinite(val) and val > 0:
+                        fps = round(val, 2)
+                        break
+            else:
+                val = float(raw_fps)
+                if math.isfinite(val) and val > 0:
+                    fps = round(val, 2)
+                    break
         except (TypeError, ValueError):
-            fps = 0.0
-    try:
-        raw_dur = float(fmt_info.get("duration") or v_stream.get("duration") or 0.0)
-        duration = round(raw_dur, 2) if math.isfinite(raw_dur) and raw_dur >= 0 else 0.0
-    except (TypeError, ValueError):
-        duration = 0.0
-    try:
-        bitrate = int(fmt_info.get("bit_rate") or 0)
-    except (TypeError, ValueError):
-        bitrate = 0
+            continue
+    duration = 0.0
+    for cand_dur in (fmt_info.get("duration"), v_stream.get("duration")):
+        raw_str = str(cand_dur or "").strip()
+        if not raw_str or raw_str.upper() == "N/A":
+            continue
+        try:
+            raw_dur = float(raw_str)
+            if math.isfinite(raw_dur) and raw_dur >= 0:
+                duration = round(raw_dur, 2)
+                break
+        except (TypeError, ValueError):
+            continue
+
+    def _safe_nonneg_int(val) -> int:
+        if isinstance(val, bool) or val is None:
+            return 0
+        try:
+            fv = float(val)
+            if not math.isfinite(fv) or fv < 0:
+                return 0
+            return int(fv)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
     return {
         "name": name,
-        "width": int(v_stream.get("width") or 0),
-        "height": int(v_stream.get("height") or 0),
+        "width": _safe_nonneg_int(v_stream.get("width")),
+        "height": _safe_nonneg_int(v_stream.get("height")),
         "codec": str(v_stream.get("codec_name") or ""),
         "audio_codec": str(a_stream.get("codec_name") or "") if isinstance(a_stream, dict) else "",
         "fps": fps,
         "duration": duration,
-        "bitrate": bitrate,
+        "bitrate": _safe_nonneg_int(fmt_info.get("bit_rate")),
         "size_bytes": source.stat().st_size,
     }
 
@@ -255,7 +282,7 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
         vf = f"thumbnail,scale=w=320:h=-2:force_original_aspect_ratio=decrease,tile={c}x{r}:padding=4:margin=4"
     try:
         with _workers:
-            with tempfile.NamedTemporaryFile(dir=media_root, suffix=".png", delete=False) as f:
+            with tempfile.NamedTemporaryFile(dir=media_root, prefix=".tmp-", suffix=".png", delete=False) as f:
                 temporary = Path(f.name)
             if duration > 180.0:
                 safe_dur = max(1.0, duration - 1.0)

@@ -23,13 +23,13 @@ OpenAI 兼容:
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 import asyncio
 import copy
 import math
 from collections import OrderedDict, deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import contextvars
 import base64
 import collections
@@ -49,7 +49,7 @@ import time
 import uuid
 import zipfile
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                PlainTextResponse, RedirectResponse, Response,
@@ -189,9 +189,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.20.0")
+            return str(json.load(handle).get("version") or "1.20.1")
     except Exception:
-        return "1.20.0"
+        return "1.20.1"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -294,6 +294,19 @@ def _is_canvas_spa_path(path: str) -> bool:
     )
 
 
+def _close_response(resp) -> None:
+    fn = getattr(resp, "close", None)
+    if callable(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+def _const_eq(a: str, b: str) -> bool:
+    return secrets.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
+
+
 def _client_ip_from_scope(scope) -> str:
     import ipaddress
     client_tup = scope.get("client")
@@ -303,6 +316,7 @@ def _client_ip_from_scope(scope) -> str:
         return peer
     xff = _scope_header(scope, b"x-forwarded-for").strip()
     if xff:
+        parsed_xff = []
         for cand in reversed([p.strip() for p in xff.split(",") if p.strip()]):
             try:
                 ip_str = str(ipaddress.ip_address(cand))
@@ -310,6 +324,9 @@ def _client_ip_from_scope(scope) -> str:
                 continue
             if not _ip_in_networks(ip_str, trusted):
                 return ip_str
+            parsed_xff.append(ip_str)
+        if parsed_xff:
+            return parsed_xff[-1]
     for hdr_name in (b"x-real-ip", b"cf-connecting-ip"):
         val = _scope_header(scope, hdr_name).strip()
         if val:
@@ -1107,7 +1124,7 @@ def _chat_cache_key(kind: str, model: str, prompt: str, principal: Any = None) -
     scope = "master"
     if isinstance(principal, dict) and not principal.get("is_master") and principal.get("id"):
         scope = str(principal.get("id"))
-    raw = f"{scope}\n{kind}\n{model}\n{prompt}".encode("utf-8", errors="replace")
+    raw = json.dumps([scope, kind, model, prompt], ensure_ascii=False, separators=(",", ":")).encode("utf-8", errors="replace")
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -1274,29 +1291,49 @@ _AUDIT_LOCK = threading.Lock()
 _AUDIT_LOG: deque[dict[str, Any]] = deque(maxlen=200)
 _EVENT_BUS_LOCK = threading.Lock()
 _EVENT_SUBSCRIBERS: set[tuple[Any, Any]] = set()
-_TASK_EVENT_SUBSCRIBERS: set[tuple[Any, Any]] = set()
+_TASK_EVENT_SUBSCRIBERS: dict[str, set[tuple[Any, Any, str]]] = {}
+_TASK_EVENT_SUB_COUNT = 0
 
 
 def _publish_admin_event(event_type: str, payload: dict) -> None:
     et = str(event_type)[:40]
     msg = {"type": et, "ts": int(time.time()), "data": payload}
+    tid = str(payload.get("task_id") or "") if (et == "task_updated" and isinstance(payload, dict)) else ""
     with _EVENT_BUS_LOCK:
         admin_subs = list(_EVENT_SUBSCRIBERS)
-        task_subs = list(_TASK_EVENT_SUBSCRIBERS) if et == "task_updated" else []
-    for target_set, subs in ((_EVENT_SUBSCRIBERS, admin_subs), (_TASK_EVENT_SUBSCRIBERS, task_subs)):
-        for loop, q in subs:
-            try:
-                def _push(target_q=q, item=msg):
-                    if target_q.full():
-                        try:
-                            target_q.get_nowait()
-                        except Exception:
-                            pass
-                    target_q.put_nowait(item)
-                loop.call_soon_threadsafe(_push)
-            except Exception:
-                with _EVENT_BUS_LOCK:
-                    target_set.discard((loop, q))
+        task_subs = list(_TASK_EVENT_SUBSCRIBERS.get(tid) or ()) if tid else []
+    for loop, q in admin_subs:
+        try:
+            def _push(target_q=q, item=msg):
+                if target_q.full():
+                    try:
+                        target_q.get_nowait()
+                    except Exception:
+                        pass
+                target_q.put_nowait(item)
+            loop.call_soon_threadsafe(_push)
+        except Exception:
+            with _EVENT_BUS_LOCK:
+                _EVENT_SUBSCRIBERS.discard((loop, q))
+    for loop, q, owner_key in task_subs:
+        try:
+            def _push_t(target_q=q, item=msg):
+                if target_q.full():
+                    try:
+                        target_q.get_nowait()
+                    except Exception:
+                        pass
+                target_q.put_nowait(item)
+            loop.call_soon_threadsafe(_push_t)
+        except Exception:
+            global _TASK_EVENT_SUB_COUNT
+            with _EVENT_BUS_LOCK:
+                bucket = _TASK_EVENT_SUBSCRIBERS.get(tid)
+                if bucket and (loop, q, owner_key) in bucket:
+                    bucket.discard((loop, q, owner_key))
+                    _TASK_EVENT_SUB_COUNT = max(0, _TASK_EVENT_SUB_COUNT - 1)
+                    if not bucket:
+                        _TASK_EVENT_SUBSCRIBERS.pop(tid, None)
 
 
 def _record_audit(event: str, detail: str = "", target: str = "", actor: str = "admin") -> None:
@@ -1334,6 +1371,7 @@ def _client_ip(request: Request | None) -> str:
         return peer
     xff = str(hdrs.get("x-forwarded-for") or "").strip()
     if xff:
+        parsed_xff = []
         parts = [p.strip() for p in xff.split(",") if p.strip()]
         for cand in reversed(parts):
             try:
@@ -1342,6 +1380,9 @@ def _client_ip(request: Request | None) -> str:
                 continue
             if not _ip_in_networks(ip_str, trusted):
                 return ip_str
+            parsed_xff.append(ip_str)
+        if parsed_xff:
+            return parsed_xff[-1]
     for hdr_name in ("x-real-ip", "cf-connecting-ip"):
         val = str(hdrs.get(hdr_name) or "").strip()
         if val:
@@ -1397,7 +1438,7 @@ def _record_auth_fail(client_ip: str) -> None:
 
 def _is_viewer_token(token: str | None) -> bool:
     vk = str(getattr(CFG, "viewer_key", "") or "").strip()
-    return bool(vk and token and secrets.compare_digest(token, vk))
+    return bool(vk and token and _const_eq(token, vk))
 
 
 def auth(request: Request = None,
@@ -1410,7 +1451,7 @@ def auth(request: Request = None,
     if not CFG.api_key:
         return True
     token = _extract_token(authorization, x_api_key)
-    if token and secrets.compare_digest(token, CFG.api_key):
+    if token and _const_eq(token, CFG.api_key):
         return True
     if _is_viewer_token(token):
         raise HTTPException(403, "只读观察者密钥无权执行修改或查看密钥")
@@ -1430,7 +1471,7 @@ def auth_readonly(request: Request = None,
     if not CFG.api_key:
         return "admin"
     token = _extract_token(authorization, x_api_key)
-    if token and secrets.compare_digest(token, CFG.api_key):
+    if token and _const_eq(token, CFG.api_key):
         return "admin"
     if _is_viewer_token(token):
         return "viewer"
@@ -1482,7 +1523,7 @@ def _authenticate_v1(authorization: str | None, x_api_key: str | None, *,
     token = _extract_token(authorization, x_api_key)
     if not CFG.api_key and not token:
         return _master_principal()
-    if CFG.api_key and token and secrets.compare_digest(token, CFG.api_key):
+    if CFG.api_key and token and _const_eq(token, CFG.api_key):
         return _master_principal()
     if token:
         sub = store.find_api_key_by_secret(token)
@@ -1817,13 +1858,80 @@ def _renew_and_persist(acc_id: str, wake_vm: bool = True, force: bool = False) -
     return store.get_account(acc_id)
 
 
+_CHAT_STREAM_STOP_VAR: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("_chat_stream_stop", default=None)
+
+
+async def _async_iter_chat_stream(gen_factory, request=None):
+    cancel_ev = threading.Event()
+    aq: asyncio.Queue = asyncio.Queue(maxsize=64)
+    loop = asyncio.get_running_loop()
+
+    async def _put_async(item):
+        await aq.put(item)
+
+    def _put_sync(item):
+        while not cancel_ev.is_set():
+            fut = asyncio.run_coroutine_threadsafe(_put_async(item), loop)
+            try:
+                fut.result(timeout=1.0)
+                return
+            except Exception:
+                if loop.is_closed():
+                    return
+
+    def _pump():
+        tok = _CHAT_STREAM_STOP_VAR.set(cancel_ev)
+        gen = None
+        try:
+            gen = gen_factory()
+            for chunk in gen:
+                if cancel_ev.is_set():
+                    return
+                _put_sync(("data", chunk))
+        except BaseException as exc:  # noqa: BLE001
+            if not cancel_ev.is_set():
+                _put_sync(("error", exc))
+        finally:
+            try:
+                close_fn = getattr(gen, "close", None)
+                if callable(close_fn):
+                    close_fn()
+            except Exception:
+                pass
+            _CHAT_STREAM_STOP_VAR.reset(tok)
+            try:
+                loop.call_soon_threadsafe(aq.put_nowait, ("done", None))
+            except Exception:
+                pass
+
+    threading.Thread(target=_pump, daemon=True).start()
+    try:
+        while True:
+            is_disc = getattr(request, "is_disconnected", None) if request is not None else None
+            if callable(is_disc) and await is_disc():
+                cancel_ev.set()
+                break
+            try:
+                kind, val = await asyncio.wait_for(aq.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            if kind == "data":
+                yield val
+            elif kind == "error":
+                raise val
+            else:
+                break
+    finally:
+        cancel_ev.set()
+
+
 def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                      timeout: int, account_id: str | None,
                      reference_images: list[str] | None = None,
                      allowed_accounts: set[str] | None = None):
     """Acquire a generation slot before the account lease; release both after cleanup."""
     q = queue.Queue(maxsize=100)
-    stop_event = threading.Event()
+    stop_event = _CHAT_STREAM_STOP_VAR.get() or threading.Event()
     deadline = time.monotonic() + max(1.0, float(timeout or CFG.chat_timeout))
     tried_ids: set[str] = set()
 
@@ -1861,6 +1969,14 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     return
                 if attempt > 0:
                     if leased_id:
+                        try:
+                            engine.close_current_page()
+                        except Exception:
+                            pass
+                        try:
+                            _clear_account_proxy()
+                        except Exception:
+                            pass
                         ACCOUNT_POOL.release(leased_id)
                         leased_id = None
                     if cur_id:
@@ -1885,8 +2001,13 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                 yielded = False
                 try:
                     if attempt == 0 and cur_id:
-                        ACCOUNT_POOL.acquire(account_id=cur_id, timeout=remaining_budget(),
-                                             allowed_ids=allowed_accounts)
+                        acquired = ACCOUNT_POOL.acquire(
+                            preferred_id=cur_id, rotate=True, timeout=remaining_budget(),
+                            allowed_ids=allowed_accounts)
+                        if isinstance(acquired, dict) and acquired.get("id"):
+                            cur_id = acquired["id"]
+                            cur_cookies = acquired.get("cookies", cur_cookies)
+                            cur_exp = acquired.get("cookies_exp", cur_exp)
                         leased_id = cur_id
                     if cur_id:
                         _bind_account_proxy(store.get_account(cur_id) or {})
@@ -1932,8 +2053,6 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
             emit(("error", exc))
         finally:
             try:
-                if leased_id:
-                    ACCOUNT_POOL.release(leased_id)
                 engine.close_current_page()
             except Exception as exc:
                 log.warning("对话清理失败: %s", type(exc).__name__)
@@ -1941,6 +2060,8 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                 try:
                     _clear_account_proxy()
                 finally:
+                    if leased_id:
+                        ACCOUNT_POOL.release(leased_id)
                     if slot_acquired:
                         GEN_LOCK.release()
                     while True:
@@ -1957,8 +2078,11 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
     threading.Thread(target=worker, daemon=True).start()
 
     try:
-        while True:
-            kind, val = q.get()
+        while not stop_event.is_set():
+            try:
+                kind, val = q.get(timeout=0.5)
+            except queue.Empty:
+                continue
             if kind == "data":
                 yield val
             elif kind == "error":
@@ -1972,7 +2096,7 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
 class ImageRequest(BaseModel):
     prompt: str
     model: str = "muse-image"
-    n: int = 1
+    n: int = Field(default=1, ge=1, le=4)
     size: str | None = None
     aspect_ratio: str | None = None
     response_format: str = "url"      # url | b64_json
@@ -1987,6 +2111,13 @@ class ImageRequest(BaseModel):
     enhance_prompt: bool = False
     callback_url: str | None = None
     async_: bool = Field(False, alias="async")
+
+    @field_validator("n", mode="before")
+    @classmethod
+    def _reject_bool_n(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("n must be an integer between 1 and 4")
+        return value
 
 
 class VideoRequest(BaseModel):
@@ -2021,14 +2152,25 @@ class VideoRequest(BaseModel):
         if value is None or isinstance(value, bool):
             return None
         if isinstance(value, (int, float)):
-            return int(value)
+            if not math.isfinite(float(value)):
+                raise ValueError(f"Invalid duration value: {value}")
+            iv = int(value)
+            if iv < 1 or iv > 60:
+                raise ValueError("duration must be between 1 and 60")
+            return iv
         s = str(value).strip().lower()
         if not s:
             return None
         s = re.sub(r"(?:sec(?:onds?)?|秒|s)$", "", s).strip()
         try:
-            return int(float(s))
-        except ValueError:
+            fv = float(s)
+            if not math.isfinite(fv):
+                raise ValueError
+            iv = int(fv)
+            if iv < 1 or iv > 60:
+                raise ValueError("duration must be between 1 and 60")
+            return iv
+        except (ValueError, OverflowError):
             raise ValueError(f"Invalid duration value: {value}") from None
 
 
@@ -3259,7 +3401,14 @@ def readyz(detail: int = 0):
 
 @app.get("/v1/models")
 def models(principal: dict = Depends(api_auth_readonly)):
-    return {"object": "list", "data": [_model_with_cost(m) for m in MODELS if _model_allowed(principal, m["id"])]}
+    allowed_ep = set(principal.get("allowed_endpoints") or []) if (isinstance(principal, dict) and not principal.get("is_master")) else set()
+    return {
+        "object": "list",
+        "data": [
+            _model_with_cost(m) for m in MODELS
+            if _model_allowed(principal, m["id"]) and (not allowed_ep or m.get("type") in allowed_ep)
+        ],
+    }
 
 
 @app.get("/v1/models/{model_id}")
@@ -3273,6 +3422,10 @@ def get_model(model_id: str, principal: dict = Depends(api_auth_readonly)):
         raise HTTPException(404, f"模型不存在: {model_id}")
     if not _model_allowed(principal, item["id"]) and not _model_allowed(principal, mid):
         raise HTTPException(403, f"当前 API Key 无权访问模型 {model_id}")
+    if isinstance(principal, dict) and not principal.get("is_master"):
+        allowed_ep = {str(e).strip().lower() for e in (principal.get("allowed_endpoints") or []) if str(e).strip()}
+        if allowed_ep and item.get("type") not in allowed_ep:
+            raise HTTPException(403, f"当前 API Key 无权访问模型 {model_id}")
     return _model_with_cost(item)
 
 
@@ -3317,7 +3470,14 @@ class EstimateRequest(BaseModel):
 def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_readonly)):
     resolved = resolve_model(req.model, default="muse-spark")
     m_item = _MODEL_MAP.get(resolved) or _MODEL_MAP.get(str(req.model or "").lower()) or {}
-    raw_kind = str(req.kind or m_item.get("type") or "").strip().lower()
+    model_kind = str(m_item.get("type") or "").strip().lower()
+    req_kind = str(req.kind or "").strip().lower()
+    if model_kind in ("chat", "image", "video"):
+        if req_kind and req_kind != model_kind:
+            raise HTTPException(400, f"kind ({req_kind}) 与模型类型 ({model_kind}) 不匹配")
+        raw_kind = model_kind
+    else:
+        raw_kind = req_kind
     if raw_kind not in ("chat", "image", "video"):
         raw_kind = "video" if "video" in resolved else ("image" if "image" in resolved else "chat")
     unit_cost = _credit_weights().get(raw_kind, 1)
@@ -3390,8 +3550,10 @@ def estimate_request(req: EstimateRequest, principal: dict = Depends(api_auth_re
             quota_ok = False
             reason = reason or "总调用配额已用尽"
         lim = int(rec.get("credit_limit") or 0)
+        with _CREDITS_RESERVE_LOCK:
+            cr_reserved = int(_CREDITS_RESERVED.get(str(principal.get("id") or ""), 0))
         if lim > 0:
-            credits_remaining = max(0, lim - int(rec.get("credits_used") or 0))
+            credits_remaining = max(0, lim - int(rec.get("credits_used") or 0) - cr_reserved)
             credits_ok = credits_remaining >= total_credits
             if not credits_ok and not reason:
                 reason = f"积分不足（需 {total_credits}，剩余 {credits_remaining}）"
@@ -3456,6 +3618,8 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
     c_lim = int(rec.get("max_concurrency") or 0)
     with _API_KEY_CONC_LOCK:
         in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
+    with _CREDITS_RESERVE_LOCK:
+        credits_reserved = int(_CREDITS_RESERVED.get(kid, 0))
     in_flight += _active_tasks_for_key(kid)
     return {
         "object": "usage",
@@ -3482,22 +3646,23 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
             "monthly": monthly_used,
             "total": total_used,
             "credits": credits_used,
+            "credits_reserved": credits_reserved,
             "in_flight": in_flight,
         },
         "remaining": {
             "daily": max(0, d_lim - daily_used) if d_lim > 0 else None,
             "monthly": max(0, m_lim - monthly_used) if m_lim > 0 else None,
             "total": max(0, t_lim - total_used) if t_lim > 0 else None,
-            "credits": max(0, cr_lim - credits_used) if cr_lim > 0 else None,
+            "credits": max(0, cr_lim - credits_used - credits_reserved) if cr_lim > 0 else None,
         },
         "expires_at": rec.get("expires_at"),
     }
 
 
 @app.get("/v1/usage/history")
-def get_v1_usage_history(days: int = 7, principal: dict = Depends(api_auth_readonly)):
+def get_v1_usage_history(days: Annotated[int, Query(ge=1, le=30)] = 7, principal: dict = Depends(api_auth_readonly)):
     """Caller-scoped daily usage breakdown, recent tasks, and current quota summary."""
-    safe_days = max(1, min(int(days or 7), 30))
+    safe_days = max(1, min(int(days), 30))
     is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
     kid = "" if is_master else str(principal.get("id") or "")
     scope_id = "master" if is_master else kid
@@ -3514,7 +3679,12 @@ def get_v1_usage_history(days: int = 7, principal: dict = Depends(api_auth_reado
         for dk in day_keys
     }
     recent_tasks: list[dict[str, Any]] = []
-    for t in store.list_tasks(500):
+    all_tasks = sorted(
+        (store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())),
+        key=lambda t: t.get("created_at") or 0,
+        reverse=True,
+    )
+    for t in all_tasks:
         if not is_master and str(t.get("api_key_id") or "") != kid:
             continue
         tkind = str(t.get("kind") or "").lower()
@@ -3554,7 +3724,11 @@ def get_v1_usage_history(days: int = 7, principal: dict = Depends(api_auth_reado
     for dk in day_keys:
         b = buckets[dk]
         a_row = analytics_by_day.get(dk) or {"calls": 0, "ok": 0, "fail": 0}
-        chat_est = max(b["chat"], max(0, int(a_row["calls"]) - (b["image"] + b["video"])))
+        by_kind = a_row.get("by_kind") if isinstance(a_row.get("by_kind"), dict) else {}
+        if by_kind:
+            chat_est = max(b["chat"], int(by_kind.get("chat") or 0))
+        else:
+            chat_est = max(b["chat"], max(0, int(a_row["calls"]) - (b["image"] + b["video"])))
         days_out.append({
             "date": dk,
             "total": b["total"],
@@ -3613,17 +3787,20 @@ def _send_task_callback_sync(url: str, payload: dict) -> bool:
     last_err = ""
     for attempt in range(2):
         try:
-            with requests.post(safe_url, data=raw_bytes, timeout=10, allow_redirects=False, headers=hdrs) as resp:
+            resp = requests.post(safe_url, data=raw_bytes, timeout=10, allow_redirects=False, headers=hdrs)
+            try:
                 last_status = int(resp.status_code)
                 if 200 <= last_status < 300:
                     lat = int((time.monotonic() - t0) * 1000)
-                    _record_webhook_delivery("task_callback", "callback", target_host, last_status, True, lat, "", payload_data=payload)
+                    _record_webhook_delivery("task_callback", "callback", target_host, last_status, True, lat, "", payload_data=payload, callback_url=safe_url)
                     return True
                 last_err = f"HTTP {last_status}"
                 if attempt == 0 and (last_status == 429 or last_status >= 500):
                     time.sleep(1.0)
                     continue
                 break
+            finally:
+                _close_response(resp)
         except requests.RequestException as exc:
             last_status = 0
             last_err = type(exc).__name__
@@ -3632,7 +3809,7 @@ def _send_task_callback_sync(url: str, payload: dict) -> bool:
                 continue
             break
     lat = int((time.monotonic() - t0) * 1000)
-    _record_webhook_delivery("task_callback", "callback", target_host, last_status, False, lat, last_err, payload_data=payload)
+    _record_webhook_delivery("task_callback", "callback", target_host, last_status, False, lat, last_err, payload_data=payload, callback_url=safe_url)
     log.warning("任务回调发送失败: %s", last_err or last_status)
     return False
 
@@ -3694,6 +3871,7 @@ class PromptEnhanceRequest(BaseModel):
 @app.post("/v1/prompts/enhance")
 async def enhance_prompt_endpoint(req: PromptEnhanceRequest, principal: dict = Depends(api_auth)):
     _enforce_endpoint_access(principal, "chat")
+    _enforce_model_access(principal, "muse-spark", "muse-spark")
     orig = (req.prompt or "").strip()
     if not orig:
         raise HTTPException(400, "prompt 不能为空")
@@ -3718,11 +3896,25 @@ def _s3_validate_fields(cfg_like: dict) -> None:
     region = str(cfg_like.get("region") or "").strip()
     if region and not _S3_REGION_RE.match(region):
         raise HTTPException(400, "S3 Region 名称无效")
-    pub_base = str(cfg_like.get("public_url_base") or "").strip()
+    pub_base = str(cfg_like.get("public_url_base") or "")
     if pub_base:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in pub_base):
+            raise HTTPException(400, "公开 CDN URL 前缀包含非法控制字符")
+        pub_base = pub_base.strip()
+    if pub_base:
+        if any(ch.isspace() for ch in pub_base):
+            raise HTTPException(400, "公开 CDN URL 前缀包含非法空白字符")
         parsed_pub = urlsplit(pub_base)
         if parsed_pub.scheme not in ("http", "https") or not parsed_pub.hostname:
             raise HTTPException(400, "公开 CDN URL 前缀仅支持 http:// 或 https://")
+        if parsed_pub.username is not None or parsed_pub.password is not None:
+            raise HTTPException(400, "公开 CDN URL 前缀不允许内嵌账号密码")
+        try:
+            pub_port = parsed_pub.port
+        except ValueError:
+            raise HTTPException(400, "公开 CDN URL 端口无效") from None
+        if pub_port is not None and not (1 <= pub_port <= 65535):
+            raise HTTPException(400, "公开 CDN URL 端口无效")
 
 
 def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
@@ -3740,13 +3932,18 @@ def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "S3 Endpoint 仅支持 http:// 或 https://")
+    if parsed.query or parsed.fragment:
+        raise HTTPException(400, "S3 Endpoint 不允许包含查询参数或片段")
     if parsed.username is not None or parsed.password is not None:
         raise HTTPException(400, "S3 Endpoint 不允许内嵌账号密码")
     try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        raw_port = parsed.port
     except ValueError:
         raise HTTPException(400, "URL 端口无效") from None
-    host_low = parsed.hostname.lower()
+    if raw_port is not None and not (1 <= raw_port <= 65535):
+        raise HTTPException(400, "URL 端口无效")
+    port = raw_port if raw_port is not None else (443 if parsed.scheme == "https" else 80)
+    host_low = parsed.hostname.lower().rstrip(".")
     if host_low in ("169.254.169.254", "100.100.100.200", "fd00:ec2::254", "metadata.google.internal"):
         raise HTTPException(400, "禁止访问云元数据地址")
     _nat64_wk = ipaddress.IPv6Network("64:ff9b::/96")
@@ -3767,12 +3964,17 @@ def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
             raise HTTPException(400, "S3 Endpoint 地址无效")
     except ValueError:
         try:
-            for info in socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM):
-                if _bad_s3_ip(ipaddress.ip_address(info[4][0])):
-                    raise HTTPException(400, "禁止访问链路本地/元数据/组播地址")
+            infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
         except OSError:
             if fail_on_dns:
                 raise HTTPException(400, f"无法解析目标域名: {parsed.hostname}") from None
+            infos = []
+        else:
+            if fail_on_dns and not infos:
+                raise HTTPException(400, f"无法解析目标域名: {parsed.hostname}")
+        for info in infos:
+            if _bad_s3_ip(ipaddress.ip_address(info[4][0])):
+                raise HTTPException(400, "禁止访问链路本地/元数据/组播地址")
     return url
 
 
@@ -3780,21 +3982,26 @@ def _s3_sigv4_put(cfg: dict, object_key: str, data: bytes, content_type: str) ->
     import datetime as _dt
     import hmac
     import requests
-    from urllib.parse import quote, urlsplit
+    from urllib.parse import quote, unquote, urlsplit
 
     bucket = str(cfg.get("bucket") or "").strip()
     region = str(cfg.get("region") or "auto").strip() or "auto"
     access_key = str(cfg.get("access_key") or "").strip()
     secret_key = str(cfg.get("secret_key") or "").strip()
+    object_key = str(object_key or "").lstrip("/")
     _s3_validate_fields({"bucket": bucket, "region": region, "public_url_base": cfg.get("public_url_base") or ""})
     endpoint = _s3_validate_endpoint(str(cfg.get("endpoint_url") or ""), fail_on_dns=True)
     if not (bucket and access_key and secret_key):
         raise ValueError("S3 配置不完整（需 bucket / access_key / secret_key）")
     if not endpoint:
         endpoint = _s3_validate_endpoint(f"https://{bucket}.s3.{region}.amazonaws.com", fail_on_dns=True)
-        put_url = f"{endpoint}/{quote(object_key, safe='/')}"
+        parsed_ep = urlsplit(endpoint)
+        ep_path = quote(unquote(parsed_ep.path), safe="/").rstrip("/")
+        put_url = f"{parsed_ep.scheme}://{parsed_ep.netloc}{ep_path}/{quote(object_key, safe='/')}"
     else:
-        put_url = f"{endpoint}/{quote(bucket, safe='')}/{quote(object_key, safe='/')}"
+        parsed_ep = urlsplit(endpoint)
+        ep_path = quote(unquote(parsed_ep.path), safe="/").rstrip("/")
+        put_url = f"{parsed_ep.scheme}://{parsed_ep.netloc}{ep_path}/{quote(bucket, safe='')}/{quote(object_key, safe='/')}"
     parsed = urlsplit(put_url)
     raw_hostname = (parsed.hostname or "").lower()
     if ":" in raw_hostname and not raw_hostname.startswith("["):
@@ -3863,7 +4070,8 @@ def _maybe_sync_media_to_s3(filename: str, full_path: str, *,
         s3_cfg = store.get_s3()
         if not s3_cfg.get("enabled") or not s3_cfg.get("bucket"):
             return None
-        prefix = str(s3_cfg.get("prefix") or "muse2api/").strip().strip("/")
+        raw_prefix = s3_cfg.get("prefix")
+        prefix = ("muse2api/" if raw_prefix is None else str(raw_prefix)).strip().strip("/")
         object_key = f"{prefix}/{filename}" if prefix else filename
         import mimetypes
         mime, _ = mimetypes.guess_type(filename)
@@ -3875,6 +4083,7 @@ def _maybe_sync_media_to_s3(filename: str, full_path: str, *,
         if allow_delete_local and s3_cfg.get("delete_local"):
             try:
                 os.remove(full_path)
+                _clear_media_thumbnail(filename)
             except OSError:
                 pass
         return ext_url
@@ -3911,10 +4120,12 @@ def _forward_to_peer_sync(endpoint: str, payload: dict, timeout: int = 120) -> d
         return None
     nodes.sort(key=lambda n: (0 if (n.get("status") or {}).get("ok") else 1, -int(n.get("weight") or 1)))
     deadline = time.monotonic() + max(1.0, float(timeout or 120))
-    for meta in nodes:
+    for idx, meta in enumerate(nodes):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
+        left_cnt = max(1, len(nodes) - idx)
+        per_peer_timeout = max(1.0, min(remaining, max(30.0, remaining / left_cnt))) if left_cnt > 1 else max(1.0, remaining)
         raw_node = store.get_node(meta["id"])
         if not raw_node or not raw_node.get("api_key"):
             continue
@@ -3925,9 +4136,10 @@ def _forward_to_peer_sync(endpoint: str, payload: dict, timeout: int = 120) -> d
             log.warning("联邦节点地址校验失败，跳过 (%s)", raw_node.get("name"))
             continue
         url = raw_base + endpoint
+        resp = None
         try:
             resp = requests.post(
-                url, json=payload, timeout=max(1.0, remaining), allow_redirects=False,
+                url, json=payload, timeout=per_peer_timeout, allow_redirects=False,
                 headers={
                     "Authorization": f"Bearer {raw_node['api_key']}",
                     "Content-Type": "application/json",
@@ -3940,6 +4152,8 @@ def _forward_to_peer_sync(endpoint: str, payload: dict, timeout: int = 120) -> d
                     return data
         except Exception as exc:  # noqa: BLE001
             log.warning("联邦节点转发失败 (%s): %s", raw_node.get("name"), type(exc).__name__)
+        finally:
+            _close_response(resp)
     return None
 
 
@@ -4012,10 +4226,16 @@ def _prepare_reference_images(images: list[str]) -> list[str]:
     for index, image in enumerate(images):
         try:
             b64, mime = engine._normalize_image(image)
-            data = base64.b64decode(b64, validate=True)
+            b64_clean = b64.strip()
+            if len(b64_clean) > ((MAX_REFERENCE_IMAGE_BYTES + 2) // 3) * 4 + 4:
+                raise MuseGenerationError("参考素材超过大小限制")
+            pad = 2 if b64_clean.endswith("==") else (1 if b64_clean.endswith("=") else 0)
+            decoded_len = (len(b64_clean) * 3) // 4 - pad
+            if decoded_len <= 0:
+                raise ValueError("empty base64 payload")
         except (RefImageSafetyError, MuseGenerationError, binascii.Error, ValueError) as exc:
             raise HTTPException(400, f"images[{index}]: {exc}") from exc
-        total_bytes += len(data)
+        total_bytes += decoded_len
         if total_bytes > MAX_REFERENCE_TOTAL_BYTES:
             raise HTTPException(
                 400, f"参考素材总大小超过 {MAX_REFERENCE_TOTAL_BYTES // (1024 * 1024)} MiB 限制")
@@ -4044,8 +4264,11 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
     with IMAGE_TASK_LOCK:
         tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
         if key_hash:
+            now_idem = int(time.time())
             for existing in tasks:
                 if existing.get("image_request_key") == key_hash and existing.get("status") not in ("failed", "cancelled"):
+                    if (now_idem - int(existing.get("created_at") or 0)) > int(_IDEMPOTENCY_TTL_SEC):
+                        continue
                     if existing.get("image_request_hash") != request_hash:
                         raise HTTPException(409, "Idempotency-Key reused with different request")
                     return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
@@ -4060,9 +4283,16 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
             if sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing")
                    for t in tasks) >= 8:
                 raise HTTPException(429, "Image queue is full; retry later")
-            if charge_image_credit:
+            charged_img_cost = 0
+            if charge_image_credit and isinstance(principal, dict) and not principal.get("is_master"):
                 _charge_credits(principal, "image", count=1)
-            task = store.create_task("image", req.prompt)
+                charged_img_cost = _credit_weights().get("image", 1)
+            try:
+                task = store.create_task("image", req.prompt)
+            except Exception:
+                if charged_img_cost > 0 and isinstance(principal, dict) and principal.get("id"):
+                    store.refund_api_key_credits(principal["id"], charged_img_cost)
+                raise
             tid = task["id"]
             stop_ev = threading.Event()
             with _TASK_STOP_LOCK:
@@ -4074,7 +4304,9 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                               callback_url=callback_url,
                               response_format=req.response_format, progress=0, queue_elapsed=0.0,
                               image_request_key=key_hash, image_request_hash=request_hash,
-                              api_key_id=api_key_id)
+                              api_key_id=api_key_id,
+                              credits_charged=charged_img_cost,
+                              credits_refunded=False)
             if idem_key:
                 _idempotency_set(key_scope, "image", idem_key, tid)
 
@@ -4084,10 +4316,18 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
         resolved_model = resolve_model(req.model, default="muse-image")
         def _on_acquired():
             timing.acquired()
-            store.update_task(tid, progress=5)
+            if hasattr(store, "update_task_if_active"):
+                if store.update_task_if_active(tid, progress=5) is None:
+                    return
+            else:
+                store.update_task(tid, progress=5)
             _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "processing", "progress": 5})
         def _on_progress(p):
-            store.update_task(tid, progress=p)
+            if hasattr(store, "update_task_if_active"):
+                if store.update_task_if_active(tid, progress=p) is None:
+                    return
+            else:
+                store.update_task(tid, progress=p)
             _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "processing", "progress": p})
         try:
             if stop_ev.is_set():
@@ -4110,16 +4350,27 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 res["filename"], fpath,
                 allow_delete_local=(req.response_format != "b64_json"),
             )
+            if stop_ev.is_set():
+                raise MuseCancelledError("任务已手动取消")
             img_url = ext_url or media_url(res["filename"])
             fin = timing.finish()
             res_payload = {**{k: res[k] for k in ("filename", "size", "kind")},
                            "bytes": res["size"], "url": img_url}
             if ext_url:
                 res_payload["external_url"] = ext_url
-            store.update_task(tid, status="completed", progress=100, account=acc_id,
-                              model=resolved_model, **fin,
-                              url=img_url,
-                              result=res_payload)
+            updated_done = (
+                store.update_task_if_active(
+                    tid, status="completed", progress=100, account=acc_id,
+                    model=resolved_model, **fin, url=img_url, result=res_payload,
+                )
+                if hasattr(store, "update_task_if_active")
+                else store.update_task(
+                    tid, status="completed", progress=100, account=acc_id,
+                    model=resolved_model, **fin, url=img_url, result=res_payload,
+                )
+            )
+            if updated_done is None:
+                raise MuseCancelledError("任务已手动取消")
             if hasattr(store, "set_media_info"):
                 _disp_model = (req.model or "").strip() if (req.model or "").strip().lower() in _MODEL_MAP else resolved_model
                 store.set_media_info(res["filename"], prompt=req.prompt, model=_disp_model,
@@ -4132,15 +4383,29 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "image", "status": "completed",
                                                "url": img_url, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
-            store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
+            if hasattr(store, "update_task_if_active"):
+                store.update_task_if_active(tid, status="cancelled", error=str(exc), **timing.finish())
+            else:
+                store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
+            if hasattr(store, "mark_task_credits_refunded"):
+                store.mark_task_credits_refunded(tid)
             _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "cancelled", "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             if stop_ev.is_set():
-                store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                if hasattr(store, "update_task_if_active"):
+                    store.update_task_if_active(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                else:
+                    store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                if hasattr(store, "mark_task_credits_refunded"):
+                    store.mark_task_credits_refunded(tid)
                 _publish_admin_event("task_updated", {"task_id": tid, "kind": "image", "status": "cancelled", "error": "任务已手动取消"})
                 return
-            store.update_task(tid, status="failed", error=str(exc),
-                              **timing.finish())
+            if hasattr(store, "update_task_if_active"):
+                store.update_task_if_active(tid, status="failed", error=str(exc), **timing.finish())
+            else:
+                store.update_task(tid, status="failed", error=str(exc), **timing.finish())
+            if hasattr(store, "mark_task_credits_refunded"):
+                store.mark_task_credits_refunded(tid)
             _record_usage("image", resolved_model,
                           {"is_master": not api_key_id, "id": api_key_id}, None, False, t0,
                           error_category=_classify_error_category(exc))
@@ -4189,8 +4454,11 @@ def create_image_task(req: ImageRequest,
         key_hash = hashlib.sha256(f"{key_scope}:{idem_key}".encode()).hexdigest()
         with IMAGE_TASK_LOCK:
             tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+            now_idem = int(time.time())
             for existing in tasks:
                 if existing.get("image_request_key") == key_hash and existing.get("status") not in ("failed", "cancelled"):
+                    if (now_idem - int(existing.get("created_at") or 0)) > int(_IDEMPOTENCY_TTL_SEC):
+                        continue
                     if existing.get("image_request_hash") != raw_req_hash:
                         raise HTTPException(409, "Idempotency-Key reused with different request")
                     _idempotency_set(key_scope, "image", idem_key, existing["id"])
@@ -4223,7 +4491,12 @@ def _filter_tasks_for_principal(kind: str, principal: dict, limit: int = 20, sta
     is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
     kid = "" if is_master else str(principal.get("id") or "")
     out: list[dict] = []
-    for t in store.list_tasks(500):
+    all_tasks = sorted(
+        (store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())),
+        key=lambda t: t.get("created_at") or 0,
+        reverse=True,
+    )
+    for t in all_tasks:
         tkind = t.get("kind") or ""
         if tkind != kind:
             continue
@@ -4248,7 +4521,7 @@ def _filter_tasks_for_principal(kind: str, principal: dict, limit: int = 20, sta
 
 
 @app.get("/v1/images/tasks")
-def list_image_tasks(limit: int = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
+def list_image_tasks(limit: Annotated[int, Query(ge=1, le=100)] = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
     return {"object": "list", "data": _filter_tasks_for_principal("image", principal, limit=limit, status=status)}
 
 
@@ -4314,9 +4587,14 @@ async def images_generations(req: ImageRequest, principal: dict = Depends(api_au
     if allowed_ids is None and not any(a.get("enabled", True) and a.get("cookies") for a in _accs_snap) and any(n.get("enabled", True) for n in store.list_nodes()):
         img_cnt = max(1, min(int(req.n or 1), 4))
         with _apikey_slot(principal), _reserve_credits(principal, "image", count=img_cnt) as _cr_res:
-            peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/images/generations", req.model_dump(by_alias=True, exclude_none=True), timeout)
-            if isinstance(peer_res, dict) and isinstance(peer_res.get("data"), list):
-                _commit_reserved_credits(principal, _cr_res, "image", count=img_cnt)
+            fwd_payload = req.model_dump(by_alias=True, exclude_none=True)
+            if req.enhance_prompt:
+                fwd_payload["enhance_prompt"] = False
+            peer_res = await asyncio.to_thread(_forward_to_peer_sync, "/images/generations", fwd_payload, timeout)
+            if isinstance(peer_res, dict) and isinstance(peer_res.get("data"), list) and len(peer_res["data"]) > 0:
+                charged_n = min(img_cnt, len(peer_res["data"]))
+                _commit_reserved_credits(principal, _cr_res, "image", count=charged_n)
+                _record_usage("image", resolved_model, principal, None, True)
                 return peer_res
     t0 = time.monotonic()
     if isinstance(principal, dict) and not principal.get("is_master"):
@@ -4421,7 +4699,9 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
             try:
                 n_count = int(n_val)
             except (TypeError, ValueError):
-                n_count = 1
+                raise HTTPException(400, f"n 不是有效整数: {str(n_val)[:50]}") from None
+            if n_count < 1 or n_count > 4:
+                raise HTTPException(400, "n 必须在 1 到 4 之间")
         # image 可重复提交；video / audio / file 同样可重复，按字段顺序排在 image 之后
         img_fields = [(name, value) for name in ("image", "image[]", "video", "audio", "file")
                       for value in form.getlist(name)]
@@ -4510,12 +4790,18 @@ async def images_edits(request: Request, principal: dict = Depends(api_auth)):
     if allowed_ids is None and not any(a.get("enabled", True) and a.get("cookies") for a in _accs_snap) and any(n.get("enabled", True) for n in store.list_nodes()):
         img_cnt = max(1, min(int(req_obj.n or 1), 4))
         with _apikey_slot(principal), _reserve_credits(principal, "image", count=img_cnt) as _cr_res:
+            fwd_payload = req_obj.model_dump(by_alias=True, exclude_none=True)
+            fwd_payload["images"] = ref_image_data
+            if req_obj.enhance_prompt:
+                fwd_payload["enhance_prompt"] = False
             peer_res = await asyncio.to_thread(
                 _forward_to_peer_sync, "/images/edits",
-                req_obj.model_dump(by_alias=True, exclude_none=True), gen_timeout,
+                fwd_payload, gen_timeout,
             )
-            if isinstance(peer_res, dict) and isinstance(peer_res.get("data"), list):
-                _commit_reserved_credits(principal, _cr_res, "image", count=img_cnt)
+            if isinstance(peer_res, dict) and isinstance(peer_res.get("data"), list) and len(peer_res["data"]) > 0:
+                charged_n = min(img_cnt, len(peer_res["data"]))
+                _commit_reserved_credits(principal, _cr_res, "image", count=charged_n)
+                _record_usage("image", resolved_model, principal, None, True)
                 return peer_res
     t0 = time.monotonic()
     if isinstance(principal, dict) and not principal.get("is_master"):
@@ -4714,6 +5000,12 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
         "size": req.size or req.aspect_ratio or req.ratio,
         "duration": req.duration if req.duration is not None else req.seconds,
         "video_mode": req.video_mode,
+        "resolution": req.resolution,
+        "resolution_name": req.resolution_name,
+        "extra": req.extra,
+        "enhance_prompt": bool(req.enhance_prompt),
+        "callback_url": req.callback_url,
+        "timeout": req.timeout,
         "references": _video_references(req),
     }, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idem_key else None
 
@@ -4726,9 +5018,12 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
             if ex and ex.get("kind") == "video" and ex.get("status") not in ("failed", "cancelled"):
                 if str(ex.get("api_key_id") or "master") == idem_scope:
                     return ex
+        now_idem = int(time.time())
         tasks_snap = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
         for ex in tasks_snap:
             if ex.get("video_request_key") == vid_key_hash and ex.get("status") not in ("failed", "cancelled"):
+                if (now_idem - int(ex.get("created_at") or 0)) > int(_IDEMPOTENCY_TTL_SEC):
+                    continue
                 if str(ex.get("api_key_id") or "master") == idem_scope:
                     return ex
         return None
@@ -4781,14 +5076,23 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                 return _video_replay_response(hit)
         with _API_KEY_CONC_LOCK:
             _check_apikey_queue_concurrency_locked(principal)
+            all_v_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
             active_videos = sum(
                 t.get("kind") == "video" and t.get("status") in ("queued", "processing")
-                for t in store.list_tasks(500)
+                for t in all_v_tasks
             )
             if active_videos >= MAX_VIDEO_QUEUE:
                 raise HTTPException(429, "Video queue is full; retry later")
-            _charge_credits(principal, "video")
-            task = store.create_task("video", req.prompt)
+            charged_vid_cost = 0
+            if isinstance(principal, dict) and not principal.get("is_master"):
+                _charge_credits(principal, "video")
+                charged_vid_cost = _credit_weights().get("video", 1)
+            try:
+                task = store.create_task("video", req.prompt)
+            except Exception:
+                if charged_vid_cost > 0 and isinstance(principal, dict) and principal.get("id"):
+                    store.refund_api_key_credits(principal["id"], charged_vid_cost)
+                raise
             tid = task["id"]
             stop_ev = threading.Event()
             with _TASK_STOP_LOCK:
@@ -4802,7 +5106,9 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                               callback_url=callback_url,
                               video_request_key=vid_key_hash,
                               video_request_hash=raw_req_hash,
-                              queue_elapsed=0.0, progress=10, api_key_id=api_key_id)
+                              queue_elapsed=0.0, progress=10, api_key_id=api_key_id,
+                              credits_charged=charged_vid_cost,
+                              credits_refunded=False)
             if idem_key:
                 _idempotency_set(idem_scope, "video", idem_key, tid)
 
@@ -4811,13 +5117,21 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
         t0 = time.monotonic()
         def _on_acquired():
             timing.acquired()
-            store.update_task(tid, progress=15)
+            if hasattr(store, "update_task_if_active"):
+                if store.update_task_if_active(tid, progress=15) is None:
+                    return
+            else:
+                store.update_task(tid, progress=15)
             _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "processing", "progress": 15})
         try:
             if stop_ev.is_set():
                 raise MuseCancelledError("任务已手动取消")
             def prog_cb(p):
-                store.update_task(tid, progress=p)
+                if hasattr(store, "update_task_if_active"):
+                    if store.update_task_if_active(tid, progress=p) is None:
+                        return
+                else:
+                    store.update_task(tid, progress=p)
                 _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "processing", "progress": p})
             gen_kw = {}
             if allowed_ids is not None:
@@ -4829,14 +5143,22 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                 raise MuseCancelledError("任务已手动取消")
             fpath = res.get("path") or os.path.join(CFG.media_dir, res["filename"])
             vurl = _maybe_sync_media_to_s3(res["filename"], fpath) or media_url(res["filename"])
+            if stop_ev.is_set():
+                raise MuseCancelledError("任务已手动取消")
             fin = timing.finish()
-            store.update_task(tid, status="completed", progress=100, account=acc_id,
-                              **fin,
-                              video_completed_at=res.get("video_completed_at"), url=vurl,
-                              video={"url": vurl},
-                              result={"url": vurl,
-                                      "filename": res["filename"],
-                                      "bytes": res["size"], "kind": res["kind"]})
+            done_kw = dict(
+                status="completed", progress=100, account=acc_id, **fin,
+                video_completed_at=res.get("video_completed_at"), url=vurl,
+                video={"url": vurl},
+                result={"url": vurl, "filename": res["filename"], "bytes": res["size"], "kind": res["kind"]},
+            )
+            updated_done = (
+                store.update_task_if_active(tid, **done_kw)
+                if hasattr(store, "update_task_if_active")
+                else store.update_task(tid, **done_kw)
+            )
+            if updated_done is None:
+                raise MuseCancelledError("任务已手动取消")
             if hasattr(store, "set_media_info"):
                 _disp_model = (req.model or "").strip() if (req.model or "").strip().lower() in _MODEL_MAP else resolved_model
                 store.set_media_info(res["filename"], prompt=req.prompt, model=_disp_model,
@@ -4848,15 +5170,29 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
             _fire_task_callback(callback_url, {"task_id": tid, "kind": "video", "status": "completed",
                                                "url": vurl, "prompt": req.prompt[:160]})
         except MuseCancelledError as exc:
-            store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
+            if hasattr(store, "update_task_if_active"):
+                store.update_task_if_active(tid, status="cancelled", error=str(exc), **timing.finish())
+            else:
+                store.update_task(tid, status="cancelled", error=str(exc), **timing.finish())
+            if hasattr(store, "mark_task_credits_refunded"):
+                store.mark_task_credits_refunded(tid)
             _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "cancelled", "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             if stop_ev.is_set():
-                store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                if hasattr(store, "update_task_if_active"):
+                    store.update_task_if_active(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                else:
+                    store.update_task(tid, status="cancelled", error="任务已手动取消", **timing.finish())
+                if hasattr(store, "mark_task_credits_refunded"):
+                    store.mark_task_credits_refunded(tid)
                 _publish_admin_event("task_updated", {"task_id": tid, "kind": "video", "status": "cancelled", "error": "任务已手动取消"})
                 return
-            store.update_task(tid, status="failed",
-                              **timing.finish(), error=str(exc))
+            if hasattr(store, "update_task_if_active"):
+                store.update_task_if_active(tid, status="failed", **timing.finish(), error=str(exc))
+            else:
+                store.update_task(tid, status="failed", **timing.finish(), error=str(exc))
+            if hasattr(store, "mark_task_credits_refunded"):
+                store.mark_task_credits_refunded(tid)
             _record_usage("video", resolved_model, {"is_master": not api_key_id, "id": api_key_id}, None, False, t0,
                           error_category=_classify_error_category(exc))
             _emit_webhook("task_failed", {"task_id": tid, "kind": "video",
@@ -4880,11 +5216,19 @@ def _cancel_task(tid: str) -> dict:
         raise HTTPException(404, "任务不存在")
     if task.get("status") not in ("queued", "processing", "pending", "running"):
         raise HTTPException(409, f"当前状态 ({task.get('status')}) 不允许取消")
+    if hasattr(store, "update_task_if_active"):
+        updated = store.update_task_if_active(tid, status="cancelled", error="任务已手动取消")
+        if updated is None:
+            cur = store.get_task(tid) or task
+            raise HTTPException(409, f"当前状态 ({cur.get('status')}) 不允许取消")
+    else:
+        updated = store.update_task(tid, status="cancelled", error="任务已手动取消")
     with _TASK_STOP_LOCK:
         ev = _TASK_STOP_EVENTS.get(tid)
         if ev is not None:
             ev.set()
-    updated = store.update_task(tid, status="cancelled", error="任务已手动取消")
+    if hasattr(store, "mark_task_credits_refunded"):
+        store.mark_task_credits_refunded(tid)
     _publish_admin_event("task_updated", {"task_id": tid, "kind": task.get("kind") or "", "status": "cancelled"})
     return updated or task
 
@@ -4912,6 +5256,9 @@ class BatchTaskRequest(BaseModel):
 
 
 _BATCH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+_BATCH_CREATE_LOCK = threading.Lock()
+_BATCH_INFLIGHT_IDEM: set[tuple[str, str]] = set()
+_BATCH_INFLIGHT_IDS: set[str] = set()
 _BATCH_IDEM_LOCK = threading.Lock()
 _BATCH_IDEMPOTENCY_CACHE: OrderedDict[tuple[str, str], tuple[float, str, str]] = OrderedDict()
 _BATCH_IDEM_MAX_ENTRIES = 500
@@ -5028,137 +5375,170 @@ async def create_batch_tasks(req: BatchTaskRequest,
     batch_req_hash = hashlib.sha256(json.dumps(
         req.model_dump(exclude_none=True), sort_keys=True, ensure_ascii=False,
     ).encode()).hexdigest() if idem_key else ""
-    if idem_key:
-        hit = _batch_idem_get(idem_scope, idem_key)
-        if hit is not None:
-            cached_bid, cached_hash = hit
-            if cached_hash != batch_req_hash:
-                raise HTTPException(409, "Idempotency-Key reused with different batch request")
-            try:
-                ex_tasks = _batch_tasks_for_principal(cached_bid, principal)
-            except HTTPException:
-                ex_tasks = []
-            if ex_tasks and any(str(t.get("status") or "").lower() not in ("failed", "cancelled") for t in ex_tasks):
-                return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
-                    "ok": True,
-                    "batch_id": cached_bid,
-                    "total": len(ex_tasks),
-                    "tasks": ex_tasks,
-                })
+    raw_bid_in = str(req.batch_id or "").strip()
+    if raw_bid_in and not _BATCH_ID_RE.match(raw_bid_in):
+        raise HTTPException(400, "batch_id 格式无效（仅支持 1-48 位字母、数字、下划线或连字符）")
+    batch_id = raw_bid_in or f"batch_{secrets.token_hex(5)}"
+    idem_inflight_key = (idem_scope, idem_key) if idem_key else None
+    replay_payload = None
+    with _BATCH_CREATE_LOCK:
+        if idem_key:
+            if idem_inflight_key in _BATCH_INFLIGHT_IDEM:
+                raise HTTPException(409, "相同 Idempotency-Key 的批量请求正在处理中")
+            hit = _batch_idem_get(idem_scope, idem_key)
+            if hit is not None:
+                cached_bid, cached_hash = hit
+                try:
+                    ex_tasks = _batch_tasks_for_principal(cached_bid, principal)
+                except HTTPException:
+                    ex_tasks = []
+                has_live_or_done = bool(ex_tasks) and any(
+                    str(t.get("status") or "").lower() not in ("failed", "cancelled")
+                    for t in ex_tasks
+                )
+                if has_live_or_done:
+                    if cached_hash != batch_req_hash:
+                        raise HTTPException(409, "Idempotency-Key reused with different batch request")
+                    replay_payload = (cached_bid, ex_tasks)
+        if replay_payload is None:
+            if raw_bid_in:
+                snap_all_b = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+                if raw_bid_in in _BATCH_INFLIGHT_IDS or any(str(t.get("batch_id") or "") == raw_bid_in for t in snap_all_b):
+                    raise HTTPException(409, "batch_id 已存在")
+            if idem_inflight_key is not None:
+                _BATCH_INFLIGHT_IDEM.add(idem_inflight_key)
+            _BATCH_INFLIGHT_IDS.add(batch_id)
 
-    raw_bid = str(req.batch_id or "").strip()
-    if raw_bid:
-        if not _BATCH_ID_RE.match(raw_bid):
-            raise HTTPException(400, "batch_id 格式无效（仅支持 1-48 位字母、数字、下划线或连字符）")
-        batch_id = raw_bid
-    else:
-        batch_id = f"batch_{secrets.token_hex(5)}"
+    if replay_payload is not None:
+        cached_bid, ex_tasks = replay_payload
+        return JSONResponse(status_code=202, headers={"X-Idempotency-Replayed": "true"}, content={
+            "ok": True,
+            "batch_id": cached_bid,
+            "total": len(ex_tasks),
+            "tasks": ex_tasks,
+        })
 
-    allowed_ids = _principal_allowed_accounts(principal)
-    weights = _credit_weights()
-    total_cost = 0
-    img_count = 0
-    vid_count = 0
-    prepared: list[tuple[str, Any]] = []
+    try:
+        allowed_ids = _principal_allowed_accounts(principal)
+        weights = _credit_weights()
+        total_cost = 0
+        img_count = 0
+        vid_count = 0
+        prepared: list[tuple[str, Any]] = []
 
-    for idx, item in enumerate(req.items):
-        kind = str(item.kind or "").strip().lower()
-        if kind not in ("image", "video"):
-            raise HTTPException(400, f"items[{idx}].kind 仅支持 image 或 video")
-        prompt = str(item.prompt or "").strip()
-        if not prompt:
-            raise HTTPException(400, f"items[{idx}].prompt 不能为空")
-        _enforce_endpoint_access(principal, kind)
-        cb_url = str(item.callback_url or "").strip() or None
-        if cb_url:
-            cb_url = _validate_webhook_url(cb_url)
-        if kind == "image":
-            resolved_m = resolve_model(item.model, default="muse-image")
-            _enforce_model_access(principal, item.model, resolved_m)
-            img_req = ImageRequest(
-                prompt=prompt,
-                model=item.model or "muse-image",
-                size=item.size,
-                n=item.n,
-                callback_url=cb_url,
-            )
-            prepared.append(("image", img_req))
-            img_count += 1
-            total_cost += weights.get("image", 1)
-        else:
-            resolved_m = resolve_model(item.model, default="muse-video")
-            _enforce_model_access(principal, item.model, resolved_m)
-            vid_req = VideoRequest(
-                prompt=prompt,
-                model=item.model or "muse-video",
-                size=item.size,
-                duration=item.duration,
-                callback_url=cb_url,
-            )
-            prepared.append(("video", vid_req))
-            vid_count += 1
-            total_cost += weights.get("video", 1)
+        for idx, item in enumerate(req.items):
+            kind = str(item.kind or "").strip().lower()
+            if kind not in ("image", "video"):
+                raise HTTPException(400, f"items[{idx}].kind 仅支持 image 或 video")
+            prompt = str(item.prompt or "").strip()
+            if not prompt:
+                raise HTTPException(400, f"items[{idx}].prompt 不能为空")
+            _enforce_endpoint_access(principal, kind)
+            cb_url = str(item.callback_url or "").strip() or None
+            if cb_url:
+                cb_url = _validate_webhook_url(cb_url)
+            if kind == "image":
+                resolved_m = resolve_model(item.model, default="muse-image")
+                _enforce_model_access(principal, item.model, resolved_m)
+                img_req = ImageRequest(
+                    prompt=prompt,
+                    model=item.model or "muse-image",
+                    size=item.size,
+                    n=item.n,
+                    callback_url=cb_url,
+                )
+                prepared.append(("image", img_req))
+                img_count += 1
+                total_cost += weights.get("image", 1)
+            else:
+                resolved_m = resolve_model(item.model, default="muse-video")
+                _enforce_model_access(principal, item.model, resolved_m)
+                vid_req = VideoRequest(
+                    prompt=prompt,
+                    model=item.model or "muse-video",
+                    size=item.size,
+                    duration=item.duration,
+                    callback_url=cb_url,
+                )
+                prepared.append(("video", vid_req))
+                vid_count += 1
+                total_cost += weights.get("video", 1)
 
-    if vid_count > 0:
-        earliest = store.earliest_video_cooldown(allowed_ids=allowed_ids)
-        if earliest is not None and earliest > 0:
-            now_s = int(time.time())
-            if earliest > now_s:
-                wake = store.format_cooldown_wake(earliest, now_s)
-                raise HTTPException(503, detail=f"无可用渠道：当前可用账号的视频额度均在冷却中，最早于 {wake} 自动恢复")
-            raise HTTPException(503, detail="无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号")
+        if vid_count > 0:
+            earliest = store.earliest_video_cooldown(allowed_ids=allowed_ids)
+            if earliest is not None and earliest > 0:
+                now_s = int(time.time())
+                if earliest > now_s:
+                    wake = store.format_cooldown_wake(earliest, now_s)
+                    raise HTTPException(503, detail=f"无可用渠道：当前可用账号的视频额度均在冷却中，最早于 {wake} 自动恢复")
+                raise HTTPException(503, detail="无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号")
 
-    # Upfront capacity, concurrency and credit check (strict lock order: conc -> credits)
-    all_tasks = store.list_tasks(500)
-    active_images = sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing") for t in all_tasks)
-    active_videos = sum(t.get("kind") == "video" and t.get("status") in ("queued", "processing") for t in all_tasks)
-    if img_count > 0 and active_images + img_count > 8:
-        raise HTTPException(429, "Image queue capacity insufficient for batch; retry later")
-    if vid_count > 0 and active_videos + vid_count > MAX_VIDEO_QUEUE:
-        raise HTTPException(429, "Video queue capacity insufficient for batch; retry later")
+        # Upfront capacity, concurrency and credit check (strict lock order: conc -> credits)
+        all_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+        active_images = sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing") for t in all_tasks)
+        active_videos = sum(t.get("kind") == "video" and t.get("status") in ("queued", "processing") for t in all_tasks)
+        if img_count > 0 and active_images + img_count > 8:
+            raise HTTPException(429, "Image queue capacity insufficient for batch; retry later")
+        if vid_count > 0 and active_videos + vid_count > MAX_VIDEO_QUEUE:
+            raise HTTPException(429, "Video queue capacity insufficient for batch; retry later")
 
-    if isinstance(principal, dict) and not principal.get("is_master"):
-        kid = str(principal.get("id") or "")
-        max_c = int(principal.get("max_concurrency") or 0)
-        with _API_KEY_CONC_LOCK:
-            if kid and max_c > 0:
-                in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
-                if in_flight + _active_tasks_for_key(kid) + len(prepared) > max_c:
-                    raise HTTPException(429, f"当前 API Key 并发余量不足以提交 {len(prepared)} 条批量任务（上限 {max_c}）")
-            with _CREDITS_RESERVE_LOCK:
-                rec = store.get_api_key(kid)
-                if not rec:
-                    raise HTTPException(429, "API Key 不存在或已被删除")
-                lim = int(rec.get("credit_limit") or 0)
-                used = int(rec.get("credits_used") or 0)
-                reserved = _CREDITS_RESERVED.get(kid, 0)
-                if lim > 0 and used + reserved + total_cost > lim:
-                    raise HTTPException(429, f"当前 API Key 积分不足以提交整批任务（已用 {used}/{lim}，预占 {reserved}，整批需 {total_cost} 积分）")
+        if isinstance(principal, dict) and not principal.get("is_master"):
+            kid = str(principal.get("id") or "")
+            max_c = int(principal.get("max_concurrency") or 0)
+            with _API_KEY_CONC_LOCK:
+                if kid and max_c > 0:
+                    in_flight = int(_API_KEY_IN_FLIGHT.get(kid) or 0)
+                    if in_flight + _active_tasks_for_key(kid) + len(prepared) > max_c:
+                        raise HTTPException(429, f"当前 API Key 并发余量不足以提交 {len(prepared)} 条批量任务（上限 {max_c}）")
+                with _CREDITS_RESERVE_LOCK:
+                    rec = store.get_api_key(kid)
+                    if not rec:
+                        raise HTTPException(429, "API Key 不存在或已被删除")
+                    lim = int(rec.get("credit_limit") or 0)
+                    used = int(rec.get("credits_used") or 0)
+                    reserved = _CREDITS_RESERVED.get(kid, 0)
+                    if lim > 0 and used + reserved + total_cost > lim:
+                        raise HTTPException(429, f"当前 API Key 积分不足以提交整批任务（已用 {used}/{lim}，预占 {reserved}，整批需 {total_cost} 积分）")
 
-    created: list[dict[str, Any]] = []
-    for kind, req_obj in prepared:
-        if kind == "image":
-            resp = _queue_image(
-                req_obj,
-                build_image_prompt(req_obj, []),
-                [],
-                allowed_ids=allowed_ids,
-                api_key_id=api_key_id,
-                principal=principal,
-                charge_image_credit=True,
-            )
-        else:
-            resp = await create_video(req_obj, principal=principal)
-        item_data = _extract_task_payload(resp)
-        tid = str(item_data.get("id") or item_data.get("task_id") or "")
-        if tid:
-            store.update_task(tid, batch_id=batch_id)
-            item_data["batch_id"] = batch_id
-        item_data["kind"] = kind
-        created.append(item_data)
+        created: list[dict[str, Any]] = []
+        created_ids: list[str] = []
+        try:
+            for kind, req_obj in prepared:
+                if kind == "image":
+                    resp = _queue_image(
+                        req_obj,
+                        build_image_prompt(req_obj, []),
+                        [],
+                        allowed_ids=allowed_ids,
+                        api_key_id=api_key_id,
+                        principal=principal,
+                        charge_image_credit=True,
+                    )
+                else:
+                    resp = await create_video(req_obj, principal=principal)
+                item_data = _extract_task_payload(resp)
+                tid = str(item_data.get("id") or item_data.get("task_id") or "")
+                if tid:
+                    created_ids.append(tid)
+                    store.update_task(tid, batch_id=batch_id)
+                    item_data["batch_id"] = batch_id
+                item_data["kind"] = kind
+                created.append(item_data)
+        except Exception:
+            for rollback_tid in created_ids:
+                try:
+                    _cancel_task(rollback_tid)
+                except Exception:
+                    pass
+            raise
 
-    if idem_key:
-        _batch_idem_set(idem_scope, idem_key, batch_id, batch_req_hash)
+        if idem_key:
+            _batch_idem_set(idem_scope, idem_key, batch_id, batch_req_hash)
+    finally:
+        with _BATCH_CREATE_LOCK:
+            if idem_inflight_key is not None:
+                _BATCH_INFLIGHT_IDEM.discard(idem_inflight_key)
+            _BATCH_INFLIGHT_IDS.discard(batch_id)
     return JSONResponse(status_code=202, content={
         "ok": True,
         "batch_id": batch_id,
@@ -5168,19 +5548,21 @@ async def create_batch_tasks(req: BatchTaskRequest,
 
 
 @app.get("/v1/batch/tasks")
-def list_batch_tasks(limit: int = 20, principal: dict = Depends(api_auth_readonly)):
+def list_batch_tasks(limit: Annotated[int, Query(ge=1, le=100)] = 20, principal: dict = Depends(api_auth_readonly)):
     is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
     kid = "" if is_master else str(principal.get("id") or "")
+    snap_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
     tasks = [
-        t for t in store.list_tasks(500)
+        t for t in snap_tasks
         if t.get("batch_id") and (is_master or str(t.get("api_key_id") or "") == kid)
     ]
     return {"object": "list", "data": _summarize_batches(tasks, limit=limit)}
 
 
 @app.get("/admin/batches")
-def admin_list_batches(limit: int = 30, _=Depends(auth_readonly)):
-    tasks = [t for t in store.list_tasks(500) if t.get("batch_id")]
+def admin_list_batches(limit: Annotated[int, Query(ge=1, le=100)] = 30, _=Depends(auth_readonly)):
+    snap_tasks = store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())
+    tasks = [t for t in snap_tasks if t.get("batch_id")]
     batches = _summarize_batches(tasks, limit=limit, include_owner=True)
     return {"batches": batches, "total": len(batches)}
 
@@ -5191,8 +5573,13 @@ def _batch_tasks_for_principal(batch_id: str, principal: dict) -> list[dict]:
         raise HTTPException(400, "batch_id 不能为空")
     is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
     kid = "" if is_master else str(principal.get("id") or "")
+    snap_tasks = sorted(
+        (store.snapshot_tasks() if hasattr(store, "snapshot_tasks") else list(store.tasks.values())),
+        key=lambda t: t.get("created_at") or 0,
+        reverse=True,
+    )
     matched = []
-    for t in store.list_tasks(500):
+    for t in snap_tasks:
         if str(t.get("batch_id") or "") != bid:
             continue
         if not is_master and str(t.get("api_key_id") or "") != kid:
@@ -5244,8 +5631,13 @@ def cancel_batch_tasks(batch_id: str, principal: dict = Depends(api_auth_readonl
         if str(row.get("status") or "").lower() in ("queued", "processing", "pending", "running"):
             tid = str(row.get("id") or "")
             if tid:
-                _cancel_task(tid)
-                cancelled_ids.append(tid)
+                try:
+                    _cancel_task(tid)
+                    cancelled_ids.append(tid)
+                except HTTPException as exc:
+                    if exc.status_code == 409:
+                        continue
+                    raise
     return {
         "ok": True,
         "batch_id": batch_id,
@@ -5280,7 +5672,7 @@ def delete_video_task(task_id: str, principal: dict = Depends(api_auth_readonly)
 
 
 @app.get("/v1/videos")
-def list_video_tasks(limit: int = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
+def list_video_tasks(limit: Annotated[int, Query(ge=1, le=100)] = 20, status: str = "", principal: dict = Depends(api_auth_readonly)):
     return {"object": "list", "data": _filter_tasks_for_principal("video", principal, limit=limit, status=status)}
 
 
@@ -5311,6 +5703,7 @@ def get_video(task_id: str, principal: dict = Depends(api_auth_readonly)):
 
 
 async def _task_events_sse(request: Request, task_id: str, kind: str, principal: dict):
+    global _TASK_EVENT_SUB_COUNT
     t = store.get_task(task_id)
     if not t or (t.get("kind") != "image" if kind == "image" else (t.get("kind") and t.get("kind") != kind)):
         raise HTTPException(404, "task 不存在")
@@ -5318,8 +5711,13 @@ async def _task_events_sse(request: Request, task_id: str, kind: str, principal:
     terminal = {"completed", "failed", "cancelled", "succeeded", "success", "done", "error"}
     loop = asyncio.get_running_loop()
     q: asyncio.Queue = asyncio.Queue(maxsize=50)
+    owner_key = "master" if ((not isinstance(principal, dict)) or principal.get("is_master")) else str(principal.get("id") or "")
     with _EVENT_BUS_LOCK:
-        if len(_TASK_EVENT_SUBSCRIBERS) >= 40:
+        owner_cnt = sum(
+            1 for bucket in _TASK_EVENT_SUBSCRIBERS.values()
+            for _l, _q, ok_k in bucket if ok_k == owner_key
+        )
+        if _TASK_EVENT_SUB_COUNT >= 40 or owner_cnt >= 10:
             raise HTTPException(503, "事件订阅连接数已达上限")
 
     def _snapshot(task_obj: dict) -> dict:
@@ -5342,11 +5740,18 @@ async def _task_events_sse(request: Request, task_id: str, kind: str, principal:
         return out
 
     async def gen():
+        global _TASK_EVENT_SUB_COUNT
+        sub_tup = (loop, q, owner_key)
         with _EVENT_BUS_LOCK:
-            if len(_TASK_EVENT_SUBSCRIBERS) >= 40:
+            owner_cnt = sum(
+                1 for bucket in _TASK_EVENT_SUBSCRIBERS.values()
+                for _l, _q, ok_k in bucket if ok_k == owner_key
+            )
+            if _TASK_EVENT_SUB_COUNT >= 40 or owner_cnt >= 10:
                 yield f"event: error\ndata: {json.dumps({'error': '事件订阅连接数已达上限'}, ensure_ascii=False)}\n\n"
                 return
-            _TASK_EVENT_SUBSCRIBERS.add((loop, q))
+            _TASK_EVENT_SUBSCRIBERS.setdefault(task_id, set()).add(sub_tup)
+            _TASK_EVENT_SUB_COUNT += 1
         try:
             # Re-read after subscribing so a transition between lookup and subscribe never hangs.
             fresh_t = store.get_task(task_id)
@@ -5357,23 +5762,28 @@ async def _task_events_sse(request: Request, task_id: str, kind: str, principal:
             yield f"event: {ev_name}\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
             if snap["status"] in terminal:
                 return
+            next_ping = time.monotonic() + 15.0
             while True:
                 if await request.is_disconnected():
                     break
+                wait_sec = max(0.5, min(15.0, next_ping - time.monotonic()))
                 try:
-                    ev = await asyncio.wait_for(q.get(), timeout=15.0)
+                    ev = await asyncio.wait_for(q.get(), timeout=wait_sec)
                     d = ev.get("data") if isinstance(ev, dict) else None
-                    if not isinstance(d, dict) or d.get("task_id") != task_id:
+                    if isinstance(d, dict) and d.get("task_id") == task_id:
+                        cur_t = store.get_task(task_id)
+                        if not cur_t:
+                            break
+                        cur_snap = _snapshot(cur_t)
+                        ev_name = cur_snap["status"] if cur_snap["status"] in ("completed", "failed", "cancelled") else "progress"
+                        yield f"event: {ev_name}\ndata: {json.dumps(cur_snap, ensure_ascii=False)}\n\n"
+                        if cur_snap["status"] in terminal:
+                            return
+                        next_ping = time.monotonic() + 15.0
                         continue
-                    cur_t = store.get_task(task_id)
-                    if not cur_t:
-                        break
-                    cur_snap = _snapshot(cur_t)
-                    ev_name = cur_snap["status"] if cur_snap["status"] in ("completed", "failed", "cancelled") else "progress"
-                    yield f"event: {ev_name}\ndata: {json.dumps(cur_snap, ensure_ascii=False)}\n\n"
-                    if cur_snap["status"] in terminal:
-                        return
                 except asyncio.TimeoutError:
+                    pass
+                if time.monotonic() >= next_ping:
                     cur_t = store.get_task(task_id)
                     if not cur_t:
                         return
@@ -5382,9 +5792,15 @@ async def _task_events_sse(request: Request, task_id: str, kind: str, principal:
                         yield f"event: {cur_snap['status']}\ndata: {json.dumps(cur_snap, ensure_ascii=False)}\n\n"
                         return
                     yield ": keepalive\n\n"
+                    next_ping = time.monotonic() + 15.0
         finally:
             with _EVENT_BUS_LOCK:
-                _TASK_EVENT_SUBSCRIBERS.discard((loop, q))
+                bucket = _TASK_EVENT_SUBSCRIBERS.get(task_id)
+                if bucket and sub_tup in bucket:
+                    bucket.discard(sub_tup)
+                    _TASK_EVENT_SUB_COUNT = max(0, _TASK_EVENT_SUB_COUNT - 1)
+                    if not bucket:
+                        _TASK_EVENT_SUBSCRIBERS.pop(task_id, None)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
@@ -5562,7 +5978,7 @@ _SSE_HEADERS = {
 
 
 @app.post("/v1/chat/completions")
-async def chat_completions(req: ChatRequest, response: Response = None, principal: dict = Depends(api_auth)):
+async def chat_completions(req: ChatRequest, response: Response = None, request: Request = None, principal: dict = Depends(api_auth)):
     """OpenAI 兼容的对话接口 —— 各类智能体客户端都能接。
 
     说明：muse.ai 网页是**自动路由**的 agent，界面上没有模型选择器，所有请求
@@ -5622,8 +6038,9 @@ async def chat_completions(req: ChatRequest, response: Response = None, principa
                     _forward_to_peer_sync, "/chat/completions",
                     req.model_dump(exclude_none=True), timeout,
                 )
-                if isinstance(peer_res, dict) and isinstance(peer_res.get("choices"), list):
+                if isinstance(peer_res, dict) and isinstance(peer_res.get("choices"), list) and len(peer_res["choices"]) > 0:
                     _commit_reserved_credits(principal, _cr_res, "chat")
+                    _record_usage("chat", model, principal, None, True)
                     return peer_res
         raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
 
@@ -5641,97 +6058,110 @@ async def chat_completions(req: ChatRequest, response: Response = None, principa
         return [head, body]
 
     if req.stream:
-        with _API_KEY_CONC_LOCK:
-            _check_apikey_queue_concurrency_locked(principal)
-        _check_credits_available(principal, "chat")
+        stream_stack = ExitStack()
+        try:
+            stream_stack.enter_context(_apikey_slot(principal))
+            _cr_res = stream_stack.enter_context(_reserve_credits(principal, "chat"))
+        except BaseException:
+            stream_stack.close()
+            raise
 
-        def sync_stream():
+        async def async_stream():
             t0 = time.monotonic()
             charged = False
             try:
-                with _apikey_slot(principal), _reserve_credits(principal, "chat") as _cr_res:
-                    def _charge_once():
-                        nonlocal charged
-                        if not charged:
-                            _commit_reserved_credits(principal, _cr_res, "chat")
-                            charged = True
-                    # 握手建立瞬间立即发送 role: assistant 首包，让下游客户端秒级捕获光标
-                    yield _sse(_chat_chunk(cid, created, model, {"role": "assistant"}))
+                def _charge_once():
+                    nonlocal charged
+                    if not charged:
+                        _commit_reserved_credits(principal, _cr_res, "chat")
+                        charged = True
+                # 握手建立瞬间立即发送 role: assistant 首包，让下游客户端秒级捕获光标
+                yield _sse(_chat_chunk(cid, created, model, {"role": "assistant"}))
 
-                    raw_out: list[str] = []
-
-                    def _tee(gen):
-                        for piece in gen:
-                            if piece:
-                                _charge_once()
-                            raw_out.append(piece)
-                            yield piece
-
-                    chat_kw = {"account_id": acc_id, "reference_images": images}
-                    if allowed_ids is not None:
-                        chat_kw["allowed_accounts"] = allowed_ids
-                    stream_gen = _tee(safe_chat_stream(
-                        cookies, prompt, expires, timeout, **chat_kw))
-                    if not tool_note:
-                        for chunk in stream_gen:
+                raw_out: list[str] = []
+                chat_kw = {"account_id": acc_id, "reference_images": images}
+                if allowed_ids is not None:
+                    chat_kw["allowed_accounts"] = allowed_ids
+                async_gen = _async_iter_chat_stream(
+                    lambda: safe_chat_stream(cookies, prompt, expires, timeout, **chat_kw),
+                    request=request,
+                )
+                if not tool_note:
+                    async for chunk in async_gen:
+                        if chunk:
+                            _charge_once()
+                        raw_out.append(chunk)
+                        for piece in _pace_text(chunk):
+                            yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
+                    yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
+                else:
+                    buf, mode = "", None
+                    async for chunk in async_gen:
+                        if chunk:
+                            _charge_once()
+                        raw_out.append(chunk)
+                        if mode == "text":
                             for piece in _pace_text(chunk):
                                 yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
-                        yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
-                    else:
-                        buf, mode = "", None
-                        for chunk in stream_gen:
-                            if mode == "text":
-                                for piece in _pace_text(chunk):
-                                    yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
-                                continue
-                            buf += chunk
-                            if mode is None:
-                                head = buf.lstrip()
-                                if len(head) >= 3 or (len(head) >= 2 and not head.startswith("`")):
-                                    if head[0] in "{[" or head.startswith("```"):
-                                        mode = "maybe_tool"
-                                    else:
-                                        mode = "text"
-                                        for piece in _pace_text(buf):
-                                            yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
-                                        buf = ""
-                        if mode == "text":
-                            yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
-                        else:
-                            calls, rest = parse_tool_calls(buf)
-                            if calls:
-                                if rest:
-                                    for piece in _pace_text(rest):
-                                        yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
-                                for piece in tool_call_deltas(calls):
-                                    yield _sse(_chat_chunk(cid, created, model, {"tool_calls": piece}))
-                                yield _sse(_chat_chunk(cid, created, model, {}, finish="tool_calls"))
-                            else:
-                                if buf:
+                            continue
+                        buf += chunk
+                        if mode is None:
+                            head = buf.lstrip()
+                            if len(head) >= 3 or (len(head) >= 2 and not head.startswith("`")):
+                                if head[0] in "{[" or head.startswith("```"):
+                                    mode = "maybe_tool"
+                                else:
+                                    mode = "text"
                                     for piece in _pace_text(buf):
                                         yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
-                                yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
-                    if _want_usage(req.stream_options):
-                        yield _sse({"id": cid, "object": "chat.completion.chunk",
-                                    "created": created, "model": model,
-                                    "choices": [],
-                                    "usage": _chat_usage(prompt, "".join(raw_out))})
-                    _record_usage("chat", model, principal, acc_id, True, t0)
-                    yield "data: [DONE]\n\n"
+                                    buf = ""
+                    if mode == "text":
+                        yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
+                    else:
+                        calls, rest = parse_tool_calls(buf)
+                        if calls:
+                            if rest:
+                                for piece in _pace_text(rest):
+                                    yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
+                            for piece in tool_call_deltas(calls):
+                                yield _sse(_chat_chunk(cid, created, model, {"tool_calls": piece}))
+                            yield _sse(_chat_chunk(cid, created, model, {}, finish="tool_calls"))
+                        else:
+                            if buf:
+                                for piece in _pace_text(buf):
+                                    yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
+                            yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
+                if _want_usage(req.stream_options):
+                    yield _sse({"id": cid, "object": "chat.completion.chunk",
+                                "created": created, "model": model,
+                                "choices": [],
+                                "usage": _chat_usage(prompt, "".join(raw_out))})
+                _record_usage("chat", model, principal, acc_id, True, t0)
+                yield "data: [DONE]\n\n"
             except HTTPException as exc:
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
                 yield _sse({"error": {"message": str(exc.detail), "type": _err_type(exc.status_code), "code": exc.status_code}})
+                yield "data: [DONE]\n\n"
             except MuseAuthError as exc:
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
                 yield _sse({"error": {"message": str(exc), "type": "auth_error", "code": 401}})
+                yield "data: [DONE]\n\n"
             except MuseGenerationError as exc:
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
                 yield _sse({"error": {"message": str(exc), "type": "server_error", "code": 502}})
+                yield "data: [DONE]\n\n"
             except Exception as exc:
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
-                yield _sse({"error": {"message": f"内部错误: {exc}", "type": "server_error", "code": 500}})
-        return StreamingResponse(sync_stream(), media_type="text/event-stream",
-                                 headers=_usage_headers(_SSE_HEADERS))
+                yield _sse({"error": {"message": f"内部错误: {_redact_log_text(str(exc))}", "type": "server_error", "code": 500}})
+                yield "data: [DONE]\n\n"
+            finally:
+                stream_stack.close()
+        try:
+            return StreamingResponse(async_stream(), media_type="text/event-stream",
+                                     headers=_usage_headers(_SSE_HEADERS))
+        except BaseException:
+            stream_stack.close()
+            raise
 
     def run() -> str:
         chat_kw = {"account_id": acc_id, "reference_images": images}
@@ -5817,7 +6247,7 @@ def _sse_event(event: str, data: dict) -> str:
 
 
 @app.post("/v1/responses")
-async def responses_api(req: ResponsesRequest, response: Response = None, principal: dict = Depends(api_auth)):
+async def responses_api(req: ResponsesRequest, response: Response = None, request: Request = None, principal: dict = Depends(api_auth)):
     """OpenAI Responses API —— 新版 Codex 默认走这个端点。
 
     只实现 Codex 实际用到的子集：文本进 → 文本出（含流式事件）。
@@ -5876,66 +6306,71 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
                     _forward_to_peer_sync, "/responses",
                     req.model_dump(exclude_none=True), timeout,
                 )
-                if isinstance(peer_res, dict) and ("output" in peer_res or "output_text" in peer_res):
+                if isinstance(peer_res, dict) and not peer_res.get("error") and (isinstance(peer_res.get("output"), list) or bool(peer_res.get("output_text"))):
                     _commit_reserved_credits(principal, _cr_res, "chat")
+                    _record_usage("chat", model, principal, None, True)
                     return peer_res
         raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
 
     acc_id, cookies, expires = acc["id"], acc["cookies"], acc.get("cookies_exp")
 
     if req.stream:
-        with _API_KEY_CONC_LOCK:
-            _check_apikey_queue_concurrency_locked(principal)
-        _check_credits_available(principal, "chat")
+        stream_stack = ExitStack()
+        try:
+            stream_stack.enter_context(_apikey_slot(principal))
+            _cr_res = stream_stack.enter_context(_reserve_credits(principal, "chat"))
+        except BaseException:
+            stream_stack.close()
+            raise
 
-        def sync_stream():
+        async def async_stream():
             t0 = time.monotonic()
             charged = False
             try:
-                with _apikey_slot(principal), _reserve_credits(principal, "chat") as _cr_res:
-                    yield _sse_event("response.created", {
-                        "type": "response.created",
-                        "response": envelope("in_progress")})
-                    yield _sse_event("response.output_item.added", {
-                        "type": "response.output_item.added", "output_index": 0,
-                        "item": {"id": mid, "type": "message", "role": "assistant",
-                                 "status": "in_progress", "content": []}})
-                    yield _sse_event("response.content_part.added", {
-                        "type": "response.content_part.added", "item_id": mid,
-                        "output_index": 0, "content_index": 0,
-                        "part": {"type": "output_text", "text": "",
-                                 "annotations": []}})
-                    full = ""
-                    resp_kw = {"account_id": acc_id, "reference_images": images}
-                    if allowed_ids is not None:
-                        resp_kw["allowed_accounts"] = allowed_ids
-                    for chunk in safe_chat_stream(
-                            cookies, prompt, expires, timeout, **resp_kw):
-                        if chunk and not charged:
-                            _commit_reserved_credits(principal, _cr_res, "chat")
-                            charged = True
-                        full += chunk
-                        yield _sse_event("response.output_text.delta", {
-                            "type": "response.output_text.delta", "item_id": mid,
-                            "output_index": 0, "content_index": 0, "delta": chunk})
-                    yield _sse_event("response.output_text.done", {
-                        "type": "response.output_text.done", "item_id": mid,
-                        "output_index": 0, "content_index": 0, "text": full})
-                    yield _sse_event("response.output_item.done", {
-                        "type": "response.output_item.done", "output_index": 0,
-                        "item": {"id": mid, "type": "message", "role": "assistant",
-                                 "status": "completed",
-                                 "content": [{"type": "output_text", "text": full,
-                                              "annotations": []}]}})
-                    _record_usage("chat", model, principal, acc_id, True, t0)
-                    yield _sse_event("response.completed", {
-                        "type": "response.completed",
-                        "response": envelope("completed", full)})
+                yield _sse_event("response.created", {
+                    "type": "response.created",
+                    "response": envelope("in_progress")})
+                yield _sse_event("response.output_item.added", {
+                    "type": "response.output_item.added", "output_index": 0,
+                    "item": {"id": mid, "type": "message", "role": "assistant",
+                             "status": "in_progress", "content": []}})
+                yield _sse_event("response.content_part.added", {
+                    "type": "response.content_part.added", "item_id": mid,
+                    "output_index": 0, "content_index": 0,
+                    "part": {"type": "output_text", "text": "",
+                             "annotations": []}})
+                full = ""
+                resp_kw = {"account_id": acc_id, "reference_images": images}
+                if allowed_ids is not None:
+                    resp_kw["allowed_accounts"] = allowed_ids
+                async for chunk in _async_iter_chat_stream(
+                        lambda: safe_chat_stream(cookies, prompt, expires, timeout, **resp_kw),
+                        request=request):
+                    if chunk and not charged:
+                        _commit_reserved_credits(principal, _cr_res, "chat")
+                        charged = True
+                    full += chunk
+                    yield _sse_event("response.output_text.delta", {
+                        "type": "response.output_text.delta", "item_id": mid,
+                        "output_index": 0, "content_index": 0, "delta": chunk})
+                yield _sse_event("response.output_text.done", {
+                    "type": "response.output_text.done", "item_id": mid,
+                    "output_index": 0, "content_index": 0, "text": full})
+                yield _sse_event("response.output_item.done", {
+                    "type": "response.output_item.done", "output_index": 0,
+                    "item": {"id": mid, "type": "message", "role": "assistant",
+                             "status": "completed",
+                             "content": [{"type": "output_text", "text": full,
+                                          "annotations": []}]}})
+                _record_usage("chat", model, principal, acc_id, True, t0)
+                yield _sse_event("response.completed", {
+                    "type": "response.completed",
+                    "response": envelope("completed", full)})
             except Exception as exc:  # noqa: BLE001
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
-                log.warning("responses 流式失败: %s", exc)
+                log.warning("responses 流式失败: %s", type(exc).__name__)
                 code = exc.status_code if isinstance(exc, HTTPException) else (401 if isinstance(exc, MuseAuthError) else 502)
-                msg = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+                msg = str(exc.detail) if isinstance(exc, HTTPException) else _redact_log_text(str(exc))
                 failed_env = envelope("failed")
                 failed_env["error"] = {"code": _err_type(code), "message": msg}
                 if failed_env.get("output"):
@@ -5943,8 +6378,14 @@ async def responses_api(req: ResponsesRequest, response: Response = None, princi
                 yield _sse_event("response.failed", {
                     "type": "response.failed",
                     "response": failed_env})
-        return StreamingResponse(sync_stream(), media_type="text/event-stream",
-                                 headers=_usage_headers(_SSE_HEADERS))
+            finally:
+                stream_stack.close()
+        try:
+            return StreamingResponse(async_stream(), media_type="text/event-stream",
+                                     headers=_usage_headers(_SSE_HEADERS))
+        except BaseException:
+            stream_stack.close()
+            raise
 
     def run() -> str:
         resp_kw = {"account_id": acc_id, "reference_images": images}
@@ -5988,9 +6429,17 @@ class AnthropicMessagesRequest(BaseModel):
     tools: list[dict] | None = None
 
 
+_MEDIA_TYPE_RE = re.compile(r"^[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+$")
+
+
 def _extract_anthropic_images(messages: list[dict]) -> list[str]:
     refs: list[str] = []
     for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "user").strip().lower()
+        if role != "user":
+            continue
         content = m.get("content")
         if not isinstance(content, list):
             continue
@@ -6003,6 +6452,8 @@ def _extract_anthropic_images(messages: list[dict]) -> list[str]:
             stype = str(src.get("type") or "").strip().lower()
             if stype == "base64":
                 media_type = str(src.get("media_type") or "image/png").strip()
+                if not _MEDIA_TYPE_RE.match(media_type):
+                    raise HTTPException(400, f"无效的 image media_type: {media_type[:40]}")
                 data = str(src.get("data") or "").strip()
                 if data:
                     refs.append(f"data:{media_type};base64,{data}")
@@ -6010,11 +6461,13 @@ def _extract_anthropic_images(messages: list[dict]) -> list[str]:
                 url = str(src.get("url") or "").strip()
                 if url:
                     refs.append(url)
+            if len(refs) > MAX_REFERENCE_IMAGES:
+                raise HTTPException(400, f"参考图片数量超过上限 ({MAX_REFERENCE_IMAGES})")
     return refs
 
 
 @app.post("/v1/messages")
-async def anthropic_messages(req: AnthropicMessagesRequest, response: Response = None, principal: dict = Depends(api_auth)):
+async def anthropic_messages(req: AnthropicMessagesRequest, response: Response = None, request: Request = None, principal: dict = Depends(api_auth)):
     """Anthropic Messages API 兼容端点 —— 支持文本与图片多模态对话（含流式事件）。
 
     历史 tool_use / tool_result 块扁平化为纯文本上下文，不处理 req.tools，
@@ -6115,8 +6568,9 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
                     _forward_to_peer_sync, "/messages",
                     req.model_dump(exclude_none=True), timeout,
                 )
-                if isinstance(peer_res, dict) and isinstance(peer_res.get("content"), list):
+                if isinstance(peer_res, dict) and isinstance(peer_res.get("content"), list) and len(peer_res["content"]) > 0:
                     _commit_reserved_credits(principal, _cr_res, "chat")
+                    _record_usage("chat", model, principal, None, True)
                     return peer_res
         raise HTTPException(400, "当前 API Key 绑定的可用账号为空" if allowed_ids is not None else "没有可用账号，请先在管理页面导入 cookie")
 
@@ -6128,58 +6582,63 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
         stream_kw["allowed_accounts"] = allowed_ids
 
     if req.stream:
-        with _API_KEY_CONC_LOCK:
-            _check_apikey_queue_concurrency_locked(principal)
-        _check_credits_available(principal, "chat")
+        stream_stack = ExitStack()
+        try:
+            stream_stack.enter_context(_apikey_slot(principal))
+            _cr_res = stream_stack.enter_context(_reserve_credits(principal, "chat"))
+        except BaseException:
+            stream_stack.close()
+            raise
 
-        def sync_stream():
+        async def async_stream():
             t0 = time.monotonic()
             charged = False
             try:
-                with _apikey_slot(principal), _reserve_credits(principal, "chat") as _cr_res:
-                    start_usage = _chat_usage(prompt, "")
-                    yield _sse_event("message_start", {
-                        "type": "message_start",
-                        "message": {
-                            "id": msg_id,
-                            "type": "message",
-                            "role": "assistant",
-                            "content": [],
-                            "model": model,
-                            "stop_reason": None,
-                            "stop_sequence": None,
-                            "usage": {
-                                "input_tokens": start_usage["prompt_tokens"],
-                                "output_tokens": 0,
-                            },
+                start_usage = _chat_usage(prompt, "")
+                yield _sse_event("message_start", {
+                    "type": "message_start",
+                    "message": {
+                        "id": msg_id,
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [],
+                        "model": model,
+                        "stop_reason": None,
+                        "stop_sequence": None,
+                        "usage": {
+                            "input_tokens": start_usage["prompt_tokens"],
+                            "output_tokens": 0,
                         },
-                    })
-                    yield _sse_event("content_block_start", {
-                        "type": "content_block_start",
-                        "index": 0,
-                        "content_block": {"type": "text", "text": ""},
-                    })
-                    raw_out: list[str] = []
-                    for chunk in safe_chat_stream(cookies, prompt, expires, timeout, **stream_kw):
-                        if chunk and not charged:
-                            _commit_reserved_credits(principal, _cr_res, "chat")
-                            charged = True
-                        raw_out.append(chunk)
-                        for piece in _pace_text(chunk):
-                            yield _sse_event("content_block_delta", {
-                                "type": "content_block_delta",
-                                "index": 0,
-                                "delta": {"type": "text_delta", "text": piece},
-                            })
-                    yield _sse_event("content_block_stop", {"type": "content_block_stop", "index": 0})
-                    final_usage = _chat_usage(prompt, "".join(raw_out))
-                    _record_usage("chat", model, principal, acc_id, True, t0)
-                    yield _sse_event("message_delta", {
-                        "type": "message_delta",
-                        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                        "usage": {"output_tokens": final_usage["completion_tokens"]},
-                    })
-                    yield _sse_event("message_stop", {"type": "message_stop"})
+                    },
+                })
+                yield _sse_event("content_block_start", {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": ""},
+                })
+                raw_out: list[str] = []
+                async for chunk in _async_iter_chat_stream(
+                        lambda: safe_chat_stream(cookies, prompt, expires, timeout, **stream_kw),
+                        request=request):
+                    if chunk and not charged:
+                        _commit_reserved_credits(principal, _cr_res, "chat")
+                        charged = True
+                    raw_out.append(chunk)
+                    for piece in _pace_text(chunk):
+                        yield _sse_event("content_block_delta", {
+                            "type": "content_block_delta",
+                            "index": 0,
+                            "delta": {"type": "text_delta", "text": piece},
+                        })
+                yield _sse_event("content_block_stop", {"type": "content_block_stop", "index": 0})
+                final_usage = _chat_usage(prompt, "".join(raw_out))
+                _record_usage("chat", model, principal, acc_id, True, t0)
+                yield _sse_event("message_delta", {
+                    "type": "message_delta",
+                    "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                    "usage": {"output_tokens": final_usage["completion_tokens"]},
+                })
+                yield _sse_event("message_stop", {"type": "message_stop"})
             except HTTPException as exc:
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
                 yield _sse_event("error", {"type": "error", "error": {"type": _anthropic_err_type(exc.status_code), "message": str(exc.detail)}})
@@ -6191,14 +6650,20 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
                 yield _sse_event("error", {"type": "error", "error": {"type": "api_error", "message": str(exc)}})
             except Exception as exc:  # noqa: BLE001
                 _record_usage("chat", model, principal, acc_id, False, t0, error_category=_classify_error_category(exc))
-                log.warning("anthropic messages 流式失败: %s", exc)
-                yield _sse_event("error", {"type": "error", "error": {"type": "api_error", "message": str(exc)}})
+                log.warning("anthropic messages 流式失败: %s", type(exc).__name__)
+                yield _sse_event("error", {"type": "error", "error": {"type": "api_error", "message": _redact_log_text(str(exc))}})
+            finally:
+                stream_stack.close()
 
-        return StreamingResponse(
-            sync_stream(),
-            media_type="text/event-stream; charset=utf-8",
-            headers=_usage_headers(_SSE_HEADERS),
-        )
+        try:
+            return StreamingResponse(
+                async_stream(),
+                media_type="text/event-stream; charset=utf-8",
+                headers=_usage_headers(_SSE_HEADERS),
+            )
+        except BaseException:
+            stream_stack.close()
+            raise
 
     def run() -> str:
         return "".join(safe_chat_stream(cookies, prompt, expires, timeout, **stream_kw))
@@ -6281,9 +6746,17 @@ def _safe_external_media_url(name: str, fallback_url: str = "") -> str | None:
     return cand
 
 
+_SAFE_INLINE_MEDIA_EXTS = frozenset({
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif",
+    ".mp4", ".webm", ".mov", ".m4v",
+    ".mp3", ".wav", ".ogg", ".m4a",
+})
+
+
 @app.get("/v1/media/{name}")
 @app.head("/v1/media/{name}")
-def get_media(name: str):
+def get_media(name: str, request: Request = None):
+    _enforce_ip_access(_client_ip(request))
     p = _safe_media_path(name)
     if not os.path.isfile(p) or os.path.islink(p):
         ext_url = _safe_external_media_url(name)
@@ -6295,7 +6768,7 @@ def get_media(name: str):
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
     }
-    if os.path.splitext(name)[1].lower() in (".svg", ".html", ".htm", ".xml", ".xhtml"):
+    if os.path.splitext(name)[1].lower() not in _SAFE_INLINE_MEDIA_EXTS:
         return FileResponse(p, media_type="application/octet-stream", filename=name, headers=sec_headers)
     return FileResponse(p, headers={**sec_headers, "Cache-Control": "public, max-age=604800"})
 
@@ -6311,7 +6784,8 @@ def save_generation_queue(req: QueueSettings, _=Depends(auth)):
 
 @app.get("/v1/media/{name}/thumbnail")
 @app.head("/v1/media/{name}/thumbnail")
-def get_media_thumbnail(name: str):
+def get_media_thumbnail(name: str, request: Request = None):
+    _enforce_ip_access(_client_ip(request))
     try:
         _safe_media_path(name)
         path = video_thumbnail(CFG.media_dir, os.path.join(CFG.data_dir, "thumbnails"), name)
@@ -6429,24 +6903,32 @@ def _validate_webhook_url(raw_url: str) -> str:
     import ipaddress
     import socket
     from urllib.parse import urlsplit
-    url = str(raw_url or "").strip()
+    raw_in = str(raw_url or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_in):
+        raise HTTPException(400, "Webhook URL 包含非法字符")
+    url = raw_in.strip()
     if not url:
         raise HTTPException(400, "请填写 Webhook URL")
+    if any(ch.isspace() for ch in url):
+        raise HTTPException(400, "Webhook URL 包含非法字符")
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "Webhook URL 仅支持 http:// 或 https://")
     try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        raw_port = parsed.port
     except ValueError:
         raise HTTPException(400, "URL 端口无效") from None
-    if any(ch.isspace() or ord(ch) < 32 for ch in url):
-        raise HTTPException(400, "Webhook URL 包含非法字符")
+    if raw_port is not None and not (1 <= raw_port <= 65535):
+        raise HTTPException(400, "URL 端口无效")
+    port = raw_port if raw_port is not None else (443 if parsed.scheme == "https" else 80)
     if not getattr(CFG, "webhook_allow_private", False):
         host = parsed.hostname
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except OSError:
             raise HTTPException(400, f"无法解析 Webhook 域名: {host}") from None
+        if not infos:
+            raise HTTPException(400, f"无法解析 Webhook 域名: {host}")
         _nat64_wk = ipaddress.IPv6Network("64:ff9b::/96")
         _nat64_loc = ipaddress.IPv6Network("64:ff9b:1::/48")
         for info in infos:
@@ -6593,7 +7075,9 @@ def get_pool_advisor(_=Depends(auth_readonly)):
             circuit_cnt += 1
         if a.get("ok") is False:
             error_cnt += 1
-        elif not is_exp:
+        elif (not is_exp
+              and (a.get("circuit_open_left") or 0) <= 0
+              and (a.get("cookie_count") or 0) > 0):
             healthy_accs.append(a)
         px = a.get("proxy")
         if isinstance(px, dict) and px.get("server"):
@@ -6689,7 +7173,11 @@ def get_pool_advisor(_=Depends(auth_readonly)):
 @app.post("/admin/pool/advisor/auto-fix")
 def pool_advisor_autofix(payload: Any = Body(default=None), _=Depends(auth)):
     """Preview or apply safe automated remediations identified by the Pool Health Advisor."""
+    if payload is not None and not isinstance(payload, dict):
+        raise HTTPException(400, "请求体必须是对象")
     body = payload if isinstance(payload, dict) else {}
+    if "dry_run" in body and not isinstance(body["dry_run"], bool):
+        raise HTTPException(400, "dry_run 必须是布尔值")
     dry_run = bool(body.get("dry_run", True))
     allowed_actions = ("disable_expired", "clear_circuits", "recover_errors", "clear_cooldowns")
     raw_actions = body.get("actions")
@@ -6707,66 +7195,89 @@ def pool_advisor_autofix(payload: Any = Body(default=None), _=Depends(auth)):
         raise HTTPException(400, "actions 必须是数组")
 
     now = int(time.time())
-    accs = store.list_accounts() if hasattr(store, "list_accounts") else []
     details: dict[str, dict[str, Any]] = {}
     total_affected = 0
+    total_skipped_busy = 0
+    disabled_ids: set[str] = set()
 
-    for act in actions:
-        targets: list[str] = []
-        for a in accs:
-            if not a.get("enabled", True):
-                continue
-            aid = str(a.get("id") or "")
-            if not aid:
-                continue
-            exp = a.get("expires_at")
-            is_exp = False
-            if exp and not isinstance(exp, bool):
-                try:
-                    is_exp = int(exp) <= now
-                except (TypeError, ValueError):
-                    is_exp = False
-            if act == "disable_expired" and is_exp:
-                targets.append(aid)
-            elif act == "clear_circuits" and (a.get("circuit_open_left") or 0) > 0:
-                targets.append(aid)
-            elif act == "recover_errors" and a.get("ok") is False and (a.get("cookie_count") or 0) > 0 and not is_exp:
-                targets.append(aid)
-            elif act == "clear_cooldowns" and (a.get("video_cooldown_left") or 0) > 0:
+    with ACCOUNT_POOL.cond:
+        busy_set = set(ACCOUNT_POOL.busy_accounts)
+        accs = store.list_accounts() if hasattr(store, "list_accounts") else []
+        for act in actions:
+            targets: list[str] = []
+            skipped_busy = 0
+            for a in accs:
+                if not a.get("enabled", True):
+                    continue
+                aid = str(a.get("id") or "")
+                if not aid or aid in disabled_ids:
+                    continue
+                exp = a.get("expires_at")
+                is_exp = False
+                if exp and not isinstance(exp, bool):
+                    try:
+                        is_exp = int(exp) <= now
+                    except (TypeError, ValueError):
+                        is_exp = False
+                matched = False
+                if act == "disable_expired" and is_exp:
+                    matched = True
+                elif act == "clear_circuits" and (a.get("circuit_open_left") or 0) > 0:
+                    matched = True
+                elif act == "recover_errors" and a.get("ok") is False and (a.get("cookie_count") or 0) > 0 and not is_exp:
+                    matched = True
+                elif act == "clear_cooldowns" and (a.get("video_cooldown_left") or 0) > 0:
+                    matched = True
+                if not matched:
+                    continue
+                if aid in busy_set:
+                    skipped_busy += 1
+                    continue
                 targets.append(aid)
 
-        applied = 0
-        if not dry_run:
+            applied = 0
             for aid in targets:
                 if act == "disable_expired":
-                    if store.update_account(aid, enabled=False):
+                    if dry_run:
+                        disabled_ids.add(aid)
+                    elif store.update_account(aid, enabled=False):
                         applied += 1
-                elif act == "clear_circuits":
-                    if hasattr(store, "clear_circuit_breaker") and store.clear_circuit_breaker(aid):
-                        applied += 1
-                    elif store.update_account(aid, circuit_open_until=0, consecutive_failures=0):
-                        applied += 1
-                elif act == "recover_errors":
-                    if store.update_account(aid, ok=None, note="已通过智能巡检重置异常状态"):
-                        applied += 1
-                elif act == "clear_cooldowns":
-                    if hasattr(store, "clear_video_cooldown") and store.clear_video_cooldown(aid):
-                        applied += 1
-                    elif store.update_account(aid, video_cooldown_until=0):
-                        applied += 1
-        cnt = len(targets) if dry_run else applied
-        total_affected += cnt
-        details[act] = {"count": cnt, "account_ids": targets[:50], "applied": not dry_run}
+                        disabled_ids.add(aid)
+                elif not dry_run:
+                    if act == "clear_circuits":
+                        if hasattr(store, "clear_circuit_breaker") and store.clear_circuit_breaker(aid):
+                            applied += 1
+                        elif store.update_account(aid, circuit_open_until=0, consecutive_failures=0):
+                            applied += 1
+                    elif act == "recover_errors":
+                        if store.update_account(aid, ok=None, note="已通过智能巡检重置异常状态"):
+                            applied += 1
+                    elif act == "clear_cooldowns":
+                        if hasattr(store, "clear_video_cooldown") and store.clear_video_cooldown(aid):
+                            applied += 1
+                        elif store.update_account(aid, video_cooldown_until=0):
+                            applied += 1
+            cnt = len(targets) if dry_run else applied
+            total_affected += cnt
+            total_skipped_busy += skipped_busy
+            details[act] = {
+                "count": cnt,
+                "skipped_busy": skipped_busy,
+                "account_ids": targets[:50],
+                "applied": not dry_run,
+            }
 
     if not dry_run and total_affected > 0:
         summary = ",".join(f"{k}={v['count']}" for k, v in details.items() if v["count"] > 0)
         _record_audit("pool_advisor_autofix", summary)
+        _publish_admin_event("account_updated", {"action": "advisor_autofix", "affected": total_affected})
 
     advisor = get_pool_advisor(_="admin")
     return {
         "ok": True,
         "dry_run": dry_run,
         "total_affected": total_affected,
+        "skipped_busy": total_skipped_busy,
         "actions": details,
         "advisor": advisor,
     }
@@ -6795,22 +7306,26 @@ def _sanitize_webhook_replay_data(payload_data: dict | None) -> dict[str, Any] |
 
 def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code: int | None,
                              ok: bool, latency_ms: int, error: str = "",
-                             payload_data: dict | None = None) -> None:
+                             payload_data: dict | None = None,
+                             callback_url: str | None = None) -> None:
     safe_data = _sanitize_webhook_replay_data(payload_data)
+    entry = {
+        "id": f"wh_{secrets.token_hex(5)}",
+        "ts": int(time.time()),
+        "event": str(event)[:40],
+        "format": str(fmt)[:20],
+        "target_host": str(target_host)[:120],
+        "status_code": int(status_code) if status_code is not None else 0,
+        "ok": bool(ok),
+        "latency_ms": max(0, int(latency_ms)),
+        "error": str(error)[:160],
+        "replayable": safe_data is not None,
+        "_data": safe_data,
+    }
+    if callback_url:
+        entry["_callback_url"] = str(callback_url)
     with _WEBHOOK_DELIVERIES_LOCK:
-        _WEBHOOK_DELIVERIES.append({
-            "id": f"wh_{secrets.token_hex(5)}",
-            "ts": int(time.time()),
-            "event": str(event)[:40],
-            "format": str(fmt)[:20],
-            "target_host": str(target_host)[:120],
-            "status_code": int(status_code) if status_code is not None else 0,
-            "ok": bool(ok),
-            "latency_ms": max(0, int(latency_ms)),
-            "error": str(error)[:160],
-            "replayable": safe_data is not None,
-            "_data": safe_data,
-        })
+        _WEBHOOK_DELIVERIES.append(entry)
 
 
 @app.get("/admin/webhook/deliveries")
@@ -6843,7 +7358,18 @@ async def replay_webhook_delivery(delivery_id: str, _=Depends(auth)):
         if not entry.get("replayable") or not isinstance(entry.get("_data"), dict):
             raise HTTPException(400, "该投递记录不包含可重放负载")
         ev_name = str(entry["event"])
+        ev_fmt = str(entry.get("format") or "")
+        ev_cb_url = str(entry.get("_callback_url") or "")
         ev_data = dict(entry["_data"])
+    if ev_fmt == "callback":
+        if not ev_cb_url:
+            raise HTTPException(400, "该回调记录缺少原始回调地址，无法重放")
+        safe_cb = _validate_webhook_url(ev_cb_url)
+        ok = await asyncio.to_thread(_send_task_callback_sync, safe_cb, ev_data)
+        if not ok:
+            raise HTTPException(502, "任务回调重放失败")
+        _record_audit("webhook_replayed", f"replayed={did},event={ev_name},format=callback,status=200", target=did)
+        return {"ok": True, "replayed_id": did, "format": "callback", "status_code": 200}
     cfg_obj = store.get_webhook()
     if not cfg_obj.get("url"):
         raise HTTPException(400, "请先配置 Webhook URL")
@@ -6877,12 +7403,16 @@ def _send_webhook_sync(cfg_obj: dict, event: str, data: dict) -> dict:
         lat = int((time.monotonic() - t0) * 1000)
         _record_webhook_delivery(event, fmt, target_host, 0, False, lat, type(exc).__name__, payload_data=data)
         raise HTTPException(502, f"Webhook 推送失败: {type(exc).__name__}") from None
-    lat = int((time.monotonic() - t0) * 1000)
-    if not (200 <= resp.status_code < 300):
-        _record_webhook_delivery(event, fmt, target_host, resp.status_code, False, lat, f"HTTP {resp.status_code}", payload_data=data)
-        raise HTTPException(502, f"Webhook 目标返回 HTTP {resp.status_code}")
-    _record_webhook_delivery(event, fmt, target_host, resp.status_code, True, lat, "", payload_data=data)
-    return {"ok": True, "status_code": resp.status_code}
+    try:
+        lat = int((time.monotonic() - t0) * 1000)
+        status_code = resp.status_code
+    finally:
+        _close_response(resp)
+    if not (200 <= status_code < 300):
+        _record_webhook_delivery(event, fmt, target_host, status_code, False, lat, f"HTTP {status_code}", payload_data=data)
+        raise HTTPException(502, f"Webhook 目标返回 HTTP {status_code}")
+    _record_webhook_delivery(event, fmt, target_host, status_code, True, lat, "", payload_data=data)
+    return {"ok": True, "status_code": status_code}
 
 
 def _emit_webhook(event: str, data: dict) -> None:
@@ -7294,6 +7824,7 @@ def clear_chat_cache(_=Depends(auth)):
 def prometheus_metrics(request: Request = None,
                        authorization: str | None = Header(default=None),
                        x_api_key: str | None = Header(default=None, alias="x-api-key")):
+    _enforce_ip_access(_client_ip(request))
     if not getattr(CFG, "metrics_public", False):
         auth_readonly(request, authorization, x_api_key)
     now = int(time.time())
@@ -7386,6 +7917,18 @@ def prometheus_metrics(request: Request = None,
     for st, cnt in key_counts.items():
         lines.append(f'muse2api_api_keys_total{{status="{st}"}} {cnt}')
     cache_info = _chat_cache_info()
+    agg_reasons: dict[str, int] = {}
+    for rk, rv in an_reasons.items():
+        safe_rk = re.sub(r"[^a-z0-9_]", "_", str(rk).lower())
+        agg_reasons[safe_rk] = agg_reasons.get(safe_rk, 0) + int(rv or 0)
+    with _IDEMPOTENCY_LOCK:
+        idem_cnt = len(_IDEMPOTENCY_CACHE)
+    with _BATCH_IDEM_LOCK:
+        batch_idem_cnt = len(_BATCH_IDEMPOTENCY_CACHE)
+    with _WEBHOOK_DELIVERIES_LOCK:
+        wh_snap = list(_WEBHOOK_DELIVERIES)
+    wh_total = len(wh_snap)
+    wh_failed = sum(1 for d in wh_snap if not d.get("ok"))
     lines.extend([
         "# HELP muse2api_requests_today_total Requests recorded today by outcome.",
         "# TYPE muse2api_requests_today_total gauge",
@@ -7393,8 +7936,8 @@ def prometheus_metrics(request: Request = None,
         f'muse2api_requests_today_total{{outcome="fail"}} {int(an_24h.get("fail") or 0)}',
         "# HELP muse2api_failures_by_reason_total Failures recorded today by error category.",
         "# TYPE muse2api_failures_by_reason_total gauge",
-        *[f'muse2api_failures_by_reason_total{{reason="{re.sub(r"[^a-z0-9_]", "_", str(rk).lower())}"}} {int(rv or 0)}'
-          for rk, rv in an_reasons.items()],
+        *[f'muse2api_failures_by_reason_total{{reason="{safe_rk}"}} {cnt}'
+          for safe_rk, cnt in agg_reasons.items()],
         "# HELP muse2api_cache_entries Current cached chat/enhance entries.",
         "# TYPE muse2api_cache_entries gauge",
         f'muse2api_cache_entries {cache_info["entries"]}',
@@ -7415,13 +7958,13 @@ def prometheus_metrics(request: Request = None,
         f'muse2api_pool_advisor_score {int(get_pool_advisor(_="viewer").get("score") or 0)}',
         "# HELP muse2api_idempotency_cache_entries Active async and batch idempotency cache entries.",
         "# TYPE muse2api_idempotency_cache_entries gauge",
-        f'muse2api_idempotency_cache_entries {len(_IDEMPOTENCY_CACHE) + len(_BATCH_IDEMPOTENCY_CACHE)}',
+        f'muse2api_idempotency_cache_entries {idem_cnt + batch_idem_cnt}',
         "# HELP muse2api_webhook_deliveries_total Retained webhook/callback delivery entries.",
         "# TYPE muse2api_webhook_deliveries_total gauge",
-        f'muse2api_webhook_deliveries_total {len(_WEBHOOK_DELIVERIES)}',
+        f'muse2api_webhook_deliveries_total {wh_total}',
         "# HELP muse2api_webhook_deliveries_failed Retained failed webhook/callback delivery entries.",
         "# TYPE muse2api_webhook_deliveries_failed gauge",
-        f'muse2api_webhook_deliveries_failed {sum(1 for d in list(_WEBHOOK_DELIVERIES) if not d.get("ok"))}',
+        f'muse2api_webhook_deliveries_failed {wh_failed}',
         "",
     ])
     return PlainTextResponse("\n".join(lines), media_type="text/plain; version=0.0.4; charset=utf-8")
@@ -7440,6 +7983,7 @@ def create_proxy_entry(payload: dict = Body(...), _=Depends(auth)):
     added = []
     batch = str(payload.get("batch") or "").strip()
     if batch:
+        pending: list[tuple[str, dict]] = []
         for raw_line in batch.splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
@@ -7453,7 +7997,9 @@ def create_proxy_entry(payload: dict = Body(...), _=Depends(auth)):
                 px_obj = AccountProxy.model_validate({"server": url})
             except ValidationError as exc:
                 raise HTTPException(400, f"代理格式无效 ({url[:40]}): {exc.errors()[0].get('msg')}") from None
-            added.append(store.add_proxy(name or url.split("://")[-1].split("@")[-1][:24], px_obj.configuration(), tags=payload.get("tags")))
+            pending.append((name or url.split("://")[-1].split("@")[-1][:24], px_obj.configuration()))
+        for pname, pcfg in pending:
+            added.append(store.add_proxy(pname, pcfg, tags=payload.get("tags")))
     else:
         raw_px = {
             "server": payload.get("server") or "",
@@ -7651,7 +8197,10 @@ def assign_proxy_pool(payload: dict = Body(...), _=Depends(auth)):
         raise HTTPException(400, "请求体必须是对象")
     mode = str(payload.get("mode") or "single").strip().lower()
     if mode == "round_robin":
-        px_ids = payload.get("proxy_ids") or [p["id"] for p in store.list_proxies() if p.get("enabled", True)]
+        raw_px_ids = payload.get("proxy_ids")
+        if raw_px_ids is not None and not isinstance(raw_px_ids, list):
+            raise HTTPException(400, "proxy_ids 必须是数组")
+        px_ids = raw_px_ids if raw_px_ids else [p["id"] for p in store.list_proxies() if p.get("enabled", True)]
         pool = [store.get_proxy(pid) for pid in px_ids]
         pool = [p for p in pool if p and p.get("proxy")]
         if not pool:
@@ -7734,9 +8283,13 @@ def import_config_backup(payload: dict = Body(...), _=Depends(auth)):
                 if p_item["proxy"].get("password"):
                     px_raw["password"] = p_item["proxy"]["password"]
                 try:
-                    AccountProxy.model_validate(px_raw)
+                    px_obj = AccountProxy.model_validate(px_raw)
                 except ValidationError as exc:
                     raise HTTPException(400, f"备份中的代理配置无效: {exc.errors()[0].get('msg')}") from None
+                norm_px = {"server": px_obj.server, "username": px_obj.username}
+                if px_obj.password is not None:
+                    norm_px["password"] = px_obj.password.get_secret_value()
+                p_item["proxy"] = norm_px
     acc_list = bundle.get("accounts")
     if isinstance(acc_list, list):
         for a_item in acc_list:
@@ -7745,18 +8298,22 @@ def import_config_backup(payload: dict = Body(...), _=Depends(auth)):
                 if a_item["proxy"].get("password"):
                     px_raw["password"] = a_item["proxy"]["password"]
                 try:
-                    AccountProxy.model_validate(px_raw)
+                    px_obj = AccountProxy.model_validate(px_raw)
                 except ValidationError as exc:
                     raise HTTPException(400, f"备份中的账号代理配置无效: {exc.errors()[0].get('msg')}") from None
+                norm_px = {"server": px_obj.server, "username": px_obj.username}
+                if px_obj.password is not None:
+                    norm_px["password"] = px_obj.password.get_secret_value()
+                a_item["proxy"] = norm_px
     ak_list = bundle.get("api_keys")
     if isinstance(ak_list, list):
         for k_item in ak_list:
             if not isinstance(k_item, dict):
                 continue
             if "allowed_ips" in k_item and k_item["allowed_ips"]:
-                _validate_allowed_ips(k_item["allowed_ips"])
+                k_item["allowed_ips"] = _validate_allowed_ips(k_item["allowed_ips"])
             if "allowed_endpoints" in k_item and k_item["allowed_endpoints"]:
-                _validate_allowed_endpoints(k_item["allowed_endpoints"])
+                k_item["allowed_endpoints"] = _validate_allowed_endpoints(k_item["allowed_endpoints"])
             if "allowed_models" in k_item and k_item["allowed_models"]:
                 k_item["allowed_models"] = _validate_allowed_models(k_item["allowed_models"])
             for nf in ("rpm_limit", "daily_limit", "monthly_limit", "total_limit", "credit_limit", "max_concurrency", "credits_used", "use_count", "daily_count", "monthly_count"):
@@ -7776,6 +8333,10 @@ def import_config_backup(payload: dict = Body(...), _=Depends(auth)):
         for n_item in nd_list:
             if isinstance(n_item, dict) and n_item.get("base_url"):
                 _s3_validate_endpoint(str(n_item["base_url"]))
+    if mode == "replace" and "accounts" in bundle:
+        with ACCOUNT_POOL.cond:
+            if ACCOUNT_POOL.busy_accounts:
+                raise HTTPException(409, "仍有账号正在执行任务，请等待完成后再替换账号池")
     try:
         counts = store.import_backup(bundle, mode=mode)
     except ValueError as exc:
@@ -7804,10 +8365,10 @@ def _build_daily_digest() -> dict:
     return {"message": msg, "accounts": st, "cooling": cooling, "circuit_open": circuit, "today_usage": an}
 
 
-def _run_daily_digest_sync() -> dict:
+def _run_daily_digest_sync(*, force: bool = False) -> dict:
     digest = _build_daily_digest()
     cfg_obj = store.get_webhook()
-    if cfg_obj.get("enabled") and cfg_obj.get("url"):
+    if cfg_obj.get("url") and (force or cfg_obj.get("enabled")):
         _send_webhook_sync(cfg_obj, "daily_digest", digest)
     today = time.strftime("%Y-%m-%d", time.localtime())
     store.save_maintenance({"last_digest_date": today})
@@ -7833,7 +8394,7 @@ async def send_digest_now(_=Depends(auth)):
     cfg_obj = store.get_webhook()
     if not cfg_obj.get("url"):
         raise HTTPException(400, "请先在 Webhook 通知中配置并保存 URL")
-    return await asyncio.to_thread(_run_daily_digest_sync)
+    return await asyncio.to_thread(_run_daily_digest_sync, force=True)
 
 
 # ------------------------- 管理：账号池 -------------------------
@@ -8088,15 +8649,23 @@ def clear_account_circuit(aid: str, _=Depends(auth)):
 @app.post("/admin/accounts/disable-error")
 def disable_error_accounts(_=Depends(auth)):
     disabled = 0
+    skipped_busy = 0
     with ACCOUNT_POOL.cond:
         busy = set(ACCOUNT_POOL.busy_accounts)
-    for a in store.list_accounts():
-        if a.get("enabled", True) and a.get("ok") is False and a["id"] not in busy:
-            store.update_account(a["id"], enabled=False)
-            disabled += 1
-    _record_audit("account_disable_error", f"已禁用 {disabled} 个异常账号")
+        for a in store.list_accounts():
+            if not (a.get("enabled", True) and a.get("ok") is False):
+                continue
+            if a["id"] in busy:
+                skipped_busy += 1
+                continue
+            if store.update_account(a["id"], enabled=False):
+                disabled += 1
+    _record_audit("account_disable_error", f"已禁用 {disabled} 个异常账号（跳过忙碌 {skipped_busy} 个）")
     _publish_admin_event("account_updated", {"action": "disable_error", "disabled": disabled})
-    return {"ok": True, "disabled": disabled}
+    res = {"ok": True, "disabled": disabled}
+    if skipped_busy:
+        res["skipped_busy"] = skipped_busy
+    return res
 
 
 @app.post("/admin/accounts/recover-errors")
@@ -8578,6 +9147,9 @@ def list_apikeys(_=Depends(auth)):
 @app.get("/admin/apikeys/export")
 def export_apikeys_report(format: str = "csv", _=Depends(auth_readonly)):
     now = int(time.time())
+    lt = time.localtime(now)
+    today = time.strftime("%Y-%m-%d", lt)
+    ym = today[:7]
     fmt = str(format or "csv").strip().lower()
     rows = []
     for k in store.list_api_keys():
@@ -8588,9 +9160,9 @@ def export_apikeys_report(format: str = "csv", _=Depends(auth_readonly)):
             "allowed_models": ",".join(k.get("allowed_models") or []),
             "allowed_endpoints": ",".join(k.get("allowed_endpoints") or []),
             "rpm_limit": int(k.get("rpm_limit") or 0),
-            "daily_count": int(k.get("daily_count") or 0),
+            "daily_count": int(k.get("daily_count") or 0) if k.get("daily_date") == today else 0,
             "daily_limit": int(k.get("daily_limit") or 0),
-            "monthly_count": int(k.get("monthly_count") or 0),
+            "monthly_count": int(k.get("monthly_count") or 0) if k.get("monthly_ym") == ym else 0,
             "monthly_limit": int(k.get("monthly_limit") or 0),
             "use_count": int(k.get("use_count") or 0),
             "total_limit": int(k.get("total_limit") or 0),
@@ -8627,8 +9199,10 @@ def create_apikey(payload: dict = Body(...), _=Depends(auth)):
         raise HTTPException(400, "请填写密钥名称")
     raw_key = str(payload.get("key") or "").strip()
     key_val = _validate_custom_apikey(raw_key) if raw_key else ("m2a_" + secrets.token_hex(20))
-    if CFG.api_key and secrets.compare_digest(key_val, CFG.api_key):
+    if CFG.api_key and _const_eq(key_val, CFG.api_key):
         raise HTTPException(409, "该密钥不能与管理员主密钥相同")
+    if _is_viewer_token(key_val):
+        raise HTTPException(409, "该密钥不能与只读观察者密钥相同")
     if store.find_api_key_by_secret(key_val) is not None:
         raise HTTPException(409, "该 API Key 已存在，请换一个")
     allowed_accounts = payload.get("allowed_accounts") or []
@@ -8743,8 +9317,10 @@ def patch_apikey(kid: str, payload: dict = Body(...), _=Depends(auth)):
         updates["name"] = name
     if "key" in payload and payload.get("key") is not None and str(payload.get("key")).strip():
         new_key = _validate_custom_apikey(str(payload["key"]))
-        if CFG.api_key and secrets.compare_digest(new_key, CFG.api_key):
+        if CFG.api_key and _const_eq(new_key, CFG.api_key):
             raise HTTPException(409, "该密钥不能与管理员主密钥相同")
+        if _is_viewer_token(new_key):
+            raise HTTPException(409, "该密钥不能与只读观察者密钥相同")
         dup = store.find_api_key_by_secret(new_key)
         if dup is not None and dup.get("id") != kid:
             raise HTTPException(409, "该 API Key 已被占用")
@@ -8905,7 +9481,9 @@ def rotate_sub_apikey(kid: str, _=Depends(auth)):
     new_key = ""
     for _ in range(10):
         cand = "m2a_" + secrets.token_hex(20)
-        if CFG.api_key and secrets.compare_digest(cand, CFG.api_key):
+        if CFG.api_key and _const_eq(cand, CFG.api_key):
+            continue
+        if _is_viewer_token(cand):
             continue
         if store.find_api_key_by_secret(cand) is not None:
             continue
@@ -9346,7 +9924,20 @@ def media_duplicates_clean(payload: Any = Body(default=None), _=Depends(auth)):
                 files.sort(key=lambda x: (-int(x["favorite"]), x["mtime"], x["name"]))
             else:
                 files.sort(key=lambda x: (-int(x["favorite"]), -x["mtime"], x["name"]))
-            kept.append(files[0]["name"])
+            keeper = files[0]
+            try:
+                keeper_path = _safe_media_path(keeper["name"])
+                st_keep = os.lstat(keeper_path)
+                if (not stat.S_ISREG(st_keep.st_mode)
+                        or (getattr(st_keep, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+                        or int(st_keep.st_size) != int(keeper.get("size") or 0)
+                        or (expected_digest and _file_sha256(keeper_path) != expected_digest)):
+                    kept.extend(f["name"] for f in files)
+                    continue
+            except (OSError, HTTPException):
+                kept.extend(f["name"] for f in files)
+                continue
+            kept.append(keeper["name"])
             for item in files[1:]:
                 if item.get("favorite"):
                     kept.append(item["name"])
@@ -9360,14 +9951,16 @@ def media_duplicates_clean(payload: Any = Body(default=None), _=Depends(auth)):
                 try:
                     path = _safe_media_path(name)
                     st_now = os.lstat(path)
-                    if not stat.S_ISREG(st_now.st_mode) or int(st_now.st_size) != int(item.get("size") or 0):
+                    if (not stat.S_ISREG(st_now.st_mode)
+                            or (getattr(st_now, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+                            or int(st_now.st_size) != int(item.get("size") or 0)):
                         kept.append(name)
                         continue
                     if expected_digest and _file_sha256(path) != expected_digest:
                         kept.append(name)
                         continue
                     os.remove(path)
-                except OSError:
+                except (OSError, HTTPException):
                     continue
                 removed.append(name)
                 freed_bytes += int(st_now.st_size)
@@ -9416,12 +10009,30 @@ def _share_secret() -> bytes:
         return raw
 
 
+def _share_stream_xor(secret: bytes, nonce: bytes, data: bytes) -> bytes:
+    import hmac
+    out = bytearray(len(data))
+    counter = 0
+    pos = 0
+    while pos < len(data):
+        block = hmac.new(secret, b"m2a-share-v2|" + nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest()
+        take = min(len(block), len(data) - pos)
+        for i in range(take):
+            out[pos + i] = data[pos + i] ^ block[i]
+        pos += take
+        counter += 1
+    return bytes(out)
+
+
 def _sign_share_token(name: str, ttl_sec: int, download: bool = False) -> tuple[str, int]:
     import hmac
+    secret = _share_secret()
     exp = int(time.time()) + max(60, min(int(ttl_sec or 86400), 604800))
     payload = json.dumps({"f": name, "exp": exp, "dl": bool(download)}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    b64 = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
-    sig = hmac.new(_share_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    nonce = secrets.token_bytes(12)
+    envelope = b"\x02" + nonce + _share_stream_xor(secret, nonce, payload)
+    b64 = base64.urlsafe_b64encode(envelope).rstrip(b"=").decode("ascii")
+    sig = hmac.new(secret, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
     return f"{b64}.{sig}", exp
 
 
@@ -9432,12 +10043,18 @@ def _verify_share_token(token: str) -> dict:
     b64, sig = token.rsplit(".", 1)
     if not b64.isascii() or not sig.isascii():
         raise HTTPException(403, "分享链接签名无效")
-    expected = hmac.new(_share_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    secret = _share_secret()
+    expected = hmac.new(secret, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
     if not hmac.compare_digest(sig.encode("ascii"), expected.encode("ascii")):
         raise HTTPException(403, "分享链接签名无效")
     pad = "=" * ((4 - len(b64) % 4) % 4)
     try:
-        data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
+        raw_bytes = base64.urlsafe_b64decode(b64 + pad)
+        if raw_bytes.startswith(b"\x02") and len(raw_bytes) > 13:
+            plain = _share_stream_xor(secret, raw_bytes[1:13], raw_bytes[13:])
+        else:
+            plain = raw_bytes
+        data = json.loads(plain.decode("utf-8"))
     except Exception:
         raise HTTPException(403, "分享链接格式无效") from None
     if not isinstance(data, dict) or not data.get("f"):
@@ -9471,7 +10088,9 @@ def create_media_share_link(name: str, payload: Any = Body(default=None), _=Depe
 
 
 @app.get("/v1/media/share/{token}")
-def serve_media_share_link(token: str):
+@app.head("/v1/media/share/{token}")
+def serve_media_share_link(token: str, request: Request = None):
+    _enforce_ip_access(_client_ip(request))
     data = _verify_share_token(token)
     name = str(data["f"])
     download = bool(data.get("dl"))
@@ -9487,7 +10106,7 @@ def serve_media_share_link(token: str):
             return RedirectResponse(ext_url, status_code=302, headers=headers)
         raise HTTPException(404, "媒体文件不存在")
     ext = os.path.splitext(name)[1].lower()
-    if download or ext in (".svg", ".html", ".htm", ".xml", ".xhtml"):
+    if download or ext not in _SAFE_INLINE_MEDIA_EXTS:
         return FileResponse(fpath, media_type="application/octet-stream", filename=name, headers=headers)
     return FileResponse(fpath, headers=headers)
 
@@ -9545,7 +10164,8 @@ async def test_s3_config(_=Depends(auth)):
     cfg_obj = store.get_s3()
     if not cfg_obj.get("bucket"):
         raise HTTPException(400, "请先保存 S3/R2 配置")
-    prefix = str(cfg_obj.get("prefix") or "muse2api/").strip().strip("/")
+    raw_prefix = cfg_obj.get("prefix")
+    prefix = ("muse2api/" if raw_prefix is None else str(raw_prefix)).strip().strip("/")
     key = f"{prefix}/.muse2api-probe.txt" if prefix else ".muse2api-probe.txt"
     try:
         url = await asyncio.to_thread(_s3_sigv4_put, cfg_obj, key, b"muse2api s3 ok", "text/plain")
@@ -9555,7 +10175,7 @@ async def test_s3_config(_=Depends(auth)):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, f"S3 写入测试失败: {exc}") from None
+        raise HTTPException(502, f"S3 写入测试失败: {type(exc).__name__}") from None
 
 
 @app.post("/admin/storage/s3/sync-all")
@@ -9563,6 +10183,8 @@ async def sync_all_media_to_s3(payload: Any = Body(default=None), _=Depends(auth
     cfg_obj = store.get_s3()
     if not cfg_obj.get("enabled") or not cfg_obj.get("bucket"):
         raise HTTPException(400, "请先启用并保存 S3/R2 配置")
+    if not (str(cfg_obj.get("access_key") or "").strip() and str(cfg_obj.get("secret_key") or "").strip()):
+        raise HTTPException(400, "请先配置 S3 Access Key 和 Secret Key")
     body = payload if isinstance(payload, dict) else {}
     limit = _parse_strict_int(body.get("limit"), "limit", 50, min_val=1, max_val=200)
     force = bool(body.get("force", False))
@@ -9766,6 +10388,8 @@ def create_federation_node(payload: dict = Body(...), _=Depends(auth)):
     api_key = str(payload.get("api_key") or "").strip()
     if not api_key:
         raise HTTPException(400, "请填写节点 API Key")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or not ch.isascii() for ch in api_key):
+        raise HTTPException(400, "节点 API Key 不能包含空白、控制字符或非 ASCII 字符")
     name = str(payload.get("name") or base_url).strip()
     weight = _parse_strict_int(payload.get("weight"), "weight", 1, min_val=1, max_val=100)
     node = store.add_node(name, base_url, api_key, weight=weight, enabled=bool(payload.get("enabled", True)))
@@ -9782,6 +10406,11 @@ def patch_federation_node(nid: str, payload: dict = Body(...), _=Depends(auth)):
         if not val:
             raise HTTPException(400, "节点 Base URL 不能为空")
         allowed["base_url"] = val
+    if "api_key" in allowed and allowed["api_key"] is not None:
+        ak_val = str(allowed["api_key"]).strip()
+        if ak_val and any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or not ch.isascii() for ch in ak_val):
+            raise HTTPException(400, "节点 API Key 不能包含空白、控制字符或非 ASCII 字符")
+        allowed["api_key"] = ak_val
     if "weight" in allowed and allowed["weight"] is not None:
         allowed["weight"] = _parse_strict_int(allowed["weight"], "weight", 1, min_val=1, max_val=100)
     updated = store.update_node(nid, **allowed)
@@ -9809,20 +10438,23 @@ def _test_node_sync(nid: str) -> dict:
         _s3_validate_endpoint(base, fail_on_dns=True)
         r = requests.get(f"{base}/models", timeout=10, allow_redirects=False,
                          headers={"Authorization": f"Bearer {node['api_key']}"})
-        st["latency_ms"] = int((time.monotonic() - t0) * 1000)
-        if r.status_code == 200:
-            try:
-                data = r.json()
-            except ValueError:
-                data = None
-            if not isinstance(data, dict):
-                st["message"] = "响应非有效 JSON"
+        try:
+            st["latency_ms"] = int((time.monotonic() - t0) * 1000)
+            if r.status_code == 200:
+                try:
+                    data = r.json()
+                except ValueError:
+                    data = None
+                if not isinstance(data, dict):
+                    st["message"] = "响应非有效 JSON"
+                else:
+                    st["models_count"] = len(data.get("data") or [])
+                    st["ok"] = True
+                    st["message"] = f"在线（{st['models_count']} 个模型）"
             else:
-                st["models_count"] = len(data.get("data") or [])
-                st["ok"] = True
-                st["message"] = f"在线（{st['models_count']} 个模型）"
-        else:
-            st["message"] = f"HTTP {r.status_code}"
+                st["message"] = f"HTTP {r.status_code}"
+        finally:
+            _close_response(r)
     except HTTPException as exc:
         st["latency_ms"] = int((time.monotonic() - t0) * 1000)
         st["message"] = f"地址被拒绝: {exc.detail}"
@@ -10069,7 +10701,12 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
         p = _safe_media_path(name)
         if name in seen_names:
             continue
-        if os.path.islink(p) or not os.path.isfile(p):
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            st = None
+        is_reparse = bool(st and (getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)))
+        if st is None or is_reparse or not stat.S_ISREG(st.st_mode):
             meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
             ext_u = str((meta or {}).get("external_url") or "").strip()
             if ext_u.lower().startswith(("http://", "https://")):
@@ -10077,7 +10714,7 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
                 s3_links.append((name, ext_u))
                 continue
             raise HTTPException(404, f"文件不存在: {name}")
-        size = os.stat(p).st_size
+        size = st.st_size
         total_bytes += size
         if total_bytes > max_total_bytes:
             raise HTTPException(413, "所选文件总大小超过 512 MiB 上限")
@@ -10094,6 +10731,12 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
             if s3_links:
                 lines = [f"{nm}\t{url}" for nm, url in s3_links]
                 zf.writestr("s3_links.txt", "\n".join(lines).encode("utf-8"))
+    except FileNotFoundError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise HTTPException(404, "部分所选文件已被删除，请刷新重试") from None
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -10129,48 +10772,66 @@ def delete_media(payload: Any = Body(default=None), _=Depends(auth)):
         raise HTTPException(400, "names 必须是文件名数组")
     removed = 0
     errors = []
-    for name in names:
-        try:
-            p = _safe_media_path(name)
-        except HTTPException:
-            errors.append(f"非法文件名: {str(name)[:120]}")
-            continue
-        if os.path.islink(p):
-            errors.append(f"非法符号链接: {name}")
-            continue
-        if os.path.isfile(p):
+    with _STORAGE_CLEANUP_LOCK:
+        for name in names:
             try:
-                os.remove(p)
+                p = _safe_media_path(name)
+            except HTTPException:
+                errors.append(f"非法文件名: {str(name)[:120]}")
+                continue
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                st = None
+            except OSError as e:
+                errors.append(f"{name}: {type(e).__name__}")
+                continue
+            if st is not None:
+                if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                    errors.append(f"非法符号链接: {name}")
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    try:
+                        os.remove(p)
+                        _clear_media_thumbnail(name)
+                        store.remove_media_meta(name)
+                        removed += 1
+                    except OSError as e:
+                        errors.append(f"{name}: {type(e).__name__}")
+                    continue
+            if hasattr(store, "get_media_meta") and store.get_media_meta(name):
                 _clear_media_thumbnail(name)
                 store.remove_media_meta(name)
                 removed += 1
-            except OSError as e:
-                errors.append(f"{name}: {str(e)}")
-        elif hasattr(store, "get_media_meta") and store.get_media_meta(name):
-            _clear_media_thumbnail(name)
-            store.remove_media_meta(name)
-            removed += 1
     return {"removed": removed, "errors": errors}
 
 
 @app.delete("/admin/media/{name}")
 def delete_single_media(name: str, _=Depends(auth)):
     p = _safe_media_path(name)
-    if os.path.islink(p):
-        raise HTTPException(400, "不支持删除符号链接")
-    if not os.path.isfile(p):
+    with _STORAGE_CLEANUP_LOCK:
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            st = None
+        except OSError as e:
+            raise HTTPException(500, f"删除失败: {type(e).__name__}") from None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                raise HTTPException(400, "不支持删除符号链接")
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    os.remove(p)
+                    _clear_media_thumbnail(name)
+                    store.remove_media_meta(name)
+                    return {"status": "ok", "deleted": name}
+                except OSError as e:
+                    raise HTTPException(500, f"删除失败: {type(e).__name__}") from None
         if hasattr(store, "get_media_meta") and store.get_media_meta(name):
             _clear_media_thumbnail(name)
             store.remove_media_meta(name)
             return {"status": "ok", "deleted": name, "storage": "s3"}
         raise HTTPException(404, "文件不存在")
-    try:
-        os.remove(p)
-        _clear_media_thumbnail(name)
-        store.remove_media_meta(name)
-        return {"status": "ok", "deleted": name}
-    except OSError as e:
-        raise HTTPException(500, f"删除失败: {e}")
 
 
 # ------------------------- 前端页面 -------------------------
@@ -10323,10 +10984,11 @@ const I18N={
 };
 let _lang='zh';
 try{const s=localStorage.getItem(LANG_KEY);if(s==='en'||s==='zh')_lang=s;}catch(_){}
-let _lastKey='',_lastBridge=null,_lastData=null,_toastTimer=null;
+let _lastKey='',_lastBridge=null,_lastData=null,_toastTimer=null,_qSeq=0;
 function tr(k){return (I18N[_lang]&&I18N[_lang][k])||I18N.zh[k]||k;}
 function applyLang(){
   document.documentElement.lang=_lang==='en'?'en':'zh-CN';
+  document.title=tr('title');
   $('tTitle').textContent=tr('title');$('tSub').textContent=tr('sub');
   $('k').placeholder=tr('ph');$('qBtn').textContent=tr('query');
   $('tModels').textContent=tr('models');$('openCanvasBtn').textContent=tr('openCanvas');
@@ -10397,9 +11059,11 @@ function renderAll(u,items,hist,batches){
   rb.innerHTML=bList.length?`<span style="font-size:12px;color:#93a0b8">${esc(tr('recentBatches'))}</span>`+bList.map(b=>`<button type="button" class="chip" data-batch-id="${esc(b.batch_id)}">${esc(b.batch_id)} (${esc(b.progress_pct||0)}%)</button>`).join(''):`<span style="font-size:12px;color:#93a0b8">${esc(tr('noBatches'))}</span>`;
 }
 async function q(){
+  const seq=++_qSeq;
   $('err').textContent='';$('warn').textContent='';$('out').style.display='none';
+  $('estOut').innerHTML='';$('batchOut').innerHTML='';
+  _lastKey='';_lastBridge=null;_lastData=null;
   const key=$('k').value.trim();if(!key){$('err').textContent=tr('noKey');return;}
-  _lastKey=key;
   const btn=$('qBtn');btn.disabled=true;
   try{
     const h={Authorization:'Bearer '+key};
@@ -10409,68 +11073,84 @@ async function q(){
       fetch('/v1/usage/history?days=7',{headers:h}).catch(()=>null),
       fetch('/v1/batch/tasks?limit=5',{headers:h}).catch(()=>null),
     ]);
+    if(seq!==_qSeq)return;
     if(!uRes.ok){const d=await uRes.json().catch(()=>({}));throw new Error(d.error?.message||d.detail||('HTTP '+uRes.status));}
     const u=await uRes.json();
+    if(seq!==_qSeq)return;
     let items=[];
     if(!mRes.ok){$('warn').textContent=tr('modelsWarn')+'HTTP '+mRes.status;}
     else{const m=await mRes.json().catch(()=>({}));items=Array.isArray(m.data)?m.data:[];}
     const hist=(hRes&&hRes.ok)?await hRes.json().catch(()=>null):null;
     const bJson=(bRes&&bRes.ok)?await bRes.json().catch(()=>null):null;
+    if(seq!==_qSeq)return;
     const batches=bJson&&Array.isArray(bJson.data)?bJson.data:[];
     const base=location.origin+'/v1';
     const mapped=items.map(x=>({name:x.id,capability:x.type==='video'||x.id.includes('video')?'video':x.type==='image'||x.id.includes('image')?'image':'text',scriptId:x.recommended_script||scriptFor(x.id)}));
+    _lastKey=key;
     _lastBridge={baseUrl:base,apiKey:key,keyName:u.name||'muse2api',models:items.map(x=>x.id),mappedModels:mapped,updatedAt:Date.now()};
     _lastData={u,items,hist,batches};
     renderAll(u,items,hist,batches);
     $('cfg').textContent=JSON.stringify({id:'muse2api',name:'muse2api',baseUrl:base,groups:[{id:'muse2api-default',name:u.name||'muse2api',apiKey:key,hasApiKey:true,models:mapped}]},null,2);
     $('curlCmd').textContent=`curl -sS "${base}/models" -H "Authorization: Bearer ${key}"`;
     $('out').style.display='block';
-  }catch(e){$('err').textContent=tr('failed')+e.message;}
-  finally{btn.disabled=false;}
+  }catch(e){if(seq===_qSeq)$('err').textContent=tr('failed')+e.message;}
+  finally{if(seq===_qSeq)btn.disabled=false;}
 }
 async function runEstimate(){
-  if(!_lastKey)return;
-  const out=$('estOut');const model=$('estModel').value||'muse-spark';
+  const reqKey=_lastKey,seq=_qSeq;
+  if(!reqKey)return;
+  const btn=$('estBtn'),out=$('estOut'),model=$('estModel').value||'muse-spark';
   const n=Math.max(1,Math.min(4,parseInt($('estN').value||'1',10)||1));
   const duration=parseInt($('estDur').value||'5',10)||5;
+  btn.disabled=true;
   try{
-    const r=await fetch('/v1/estimate',{method:'POST',headers:{Authorization:'Bearer '+_lastKey,'Content-Type':'application/json'},body:JSON.stringify({model,n,duration})});
+    const r=await fetch('/v1/estimate',{method:'POST',headers:{Authorization:'Bearer '+reqKey,'Content-Type':'application/json'},body:JSON.stringify({model,n,duration})});
     const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    if(reqKey!==_lastKey||seq!==_qSeq)return;
+    if(!r.ok)throw new Error(d.error?.message||d.detail||('HTTP '+r.status));
     const cls=d.can_afford?'ok':'bad';
     out.innerHTML=`<span class="badge ${cls}">${esc(d.can_afford?tr('estOk'):tr('estNo'))}</span> `+
       `${esc(tr('cost'))}: <b>${esc(d.total_credits)}</b> · ${esc(tr('avail'))}: <b>${esc(d.available_accounts)}</b> · ${esc(tr('timeout'))}: <b>${esc(d.estimated_timeout_sec)}s</b>`+
       (d.reason?` <span style="color:#f87171">(${esc(d.reason)})</span>`:'');
-  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  }catch(e){if(reqKey===_lastKey&&seq===_qSeq)out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  finally{btn.disabled=false;}
 }
 async function checkBatch(bidOverride){
-  if(!_lastKey)return;
+  const reqKey=_lastKey,seq=_qSeq;
+  if(!reqKey)return;
   const bid=(bidOverride!==undefined?bidOverride:$('batchIdInput').value).trim();
-  const out=$('batchOut');
+  const btn=$('batchCheckBtn'),out=$('batchOut');
   if(!bid){out.innerHTML=`<span style="color:#fbbf24">${esc(tr('needBatch'))}</span>`;return;}
   $('batchIdInput').value=bid;
+  btn.disabled=true;
   try{
-    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid),{headers:{Authorization:'Bearer '+_lastKey}});
+    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid),{headers:{Authorization:'Bearer '+reqKey}});
     const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    if(reqKey!==_lastKey||seq!==_qSeq)return;
+    if(!r.ok)throw new Error(d.error?.message||d.detail||('HTTP '+r.status));
     out.innerHTML=`<span class="badge info">${esc(d.batch_id)}</span> ${esc(tr('done'))} <b>${esc(d.done)}/${esc(d.total)}</b> (${esc(d.progress_pct)}%) · ` +
       `queued:${esc(d.queued)} processing:${esc(d.processing)} completed:${esc(d.completed)} failed:${esc(d.failed)} cancelled:${esc(d.cancelled)}`+
       `<div class="bar"><i style="width:${Math.min(100,Number(d.progress_pct||0))}%"></i></div>`;
-  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  }catch(e){if(reqKey===_lastKey&&seq===_qSeq)out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  finally{btn.disabled=false;}
 }
 async function cancelBatch(){
-  if(!_lastKey)return;
+  const reqKey=_lastKey,seq=_qSeq;
+  if(!reqKey)return;
   const bid=$('batchIdInput').value.trim();
-  const out=$('batchOut');
+  const btn=$('batchCancelBtn'),out=$('batchOut');
   if(!bid){out.innerHTML=`<span style="color:#fbbf24">${esc(tr('needBatch'))}</span>`;return;}
   if(!confirm(tr('batchConfirm')))return;
+  btn.disabled=true;
   try{
-    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid)+'/cancel',{method:'POST',headers:{Authorization:'Bearer '+_lastKey}});
+    const r=await fetch('/v1/batch/tasks/'+encodeURIComponent(bid)+'/cancel',{method:'POST',headers:{Authorization:'Bearer '+reqKey}});
     const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+    if(reqKey!==_lastKey||seq!==_qSeq)return;
+    if(!r.ok)throw new Error(d.error?.message||d.detail||('HTTP '+r.status));
     showToast(`${tr('cancelled')}: ${d.cancelled||0}`);
     checkBatch(bid);
-  }catch(e){out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  }catch(e){if(reqKey===_lastKey&&seq===_qSeq)out.innerHTML=`<span style="color:#f87171">${esc(e.message)}</span>`;}
+  finally{btn.disabled=false;}
 }
 function openCanvasWithKey(){
   if(!_lastBridge)return;
@@ -10496,6 +11176,7 @@ function openCanvasWithKey(){
       };
       tx.oncomplete=function(){db.close();go();};
       tx.onerror=function(){db.close();go();};
+      tx.onabort=function(){db.close();go();};
     }catch(_){db.close();go();}
   };
   var req=indexedDB.open('infinite-canvas-v1');
@@ -10524,7 +11205,7 @@ $('estBtn').addEventListener('click',runEstimate);
 $('batchCheckBtn').addEventListener('click',()=>checkBatch());
 $('batchCancelBtn').addEventListener('click',cancelBatch);
 $('recentBatches').addEventListener('click',e=>{const btn=e.target.closest('[data-batch-id]');if(btn)checkBatch(btn.dataset.batchId||'');});
-$('k').addEventListener('keydown',e=>{if(e.key==='Enter')q();});
+$('k').addEventListener('keydown',e=>{if(e.key==='Enter'&&!$('qBtn').disabled)q();});
 $('batchIdInput').addEventListener('keydown',e=>{if(e.key==='Enter')checkBatch();});
 applyLang();
 </script></body></html>"""
@@ -10699,14 +11380,26 @@ def mcp_discovery():
     }
 
 
+_MCP_TOOL_ENDPOINT_MAP = {
+    "muse_chat": "chat",
+    "muse_enhance_prompt": "chat",
+    "muse_generate_image": "image",
+    "muse_generate_video": "video",
+    "muse_extract_frame": "video",
+}
+
+
 @app.post("/mcp")
 async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_auth_readonly)):
     if not isinstance(payload, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     req_id = payload.get("id")
+    if "jsonrpc" in payload and payload.get("jsonrpc") != "2.0":
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: jsonrpc must be 2.0"}}
+    if "id" in payload and (isinstance(req_id, bool) or (req_id is not None and not isinstance(req_id, (str, int)))):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: invalid id"}}
     raw_method = payload.get("method")
     method = raw_method.strip() if isinstance(raw_method, str) else ""
-    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
 
     def _ok(result: dict):
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -10716,6 +11409,10 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
 
     if not method:
         return _err(-32600, "Invalid Request: missing method")
+
+    if "params" in payload and payload["params"] is not None and not isinstance(payload["params"], dict):
+        return _err(-32602, "Invalid params: params must be an object")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
 
     # JSON-RPC 2.0 / MCP notifications carry no id.
     if "id" not in payload and method != "initialize":
@@ -10730,9 +11427,19 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
     if method == "ping":
         return _ok({})
     if method == "tools/list":
-        return _ok({"tools": _MCP_TOOLS})
+        allowed_ep = (
+            {str(e).strip().lower() for e in (principal.get("allowed_endpoints") or []) if str(e).strip()}
+            if (isinstance(principal, dict) and not principal.get("is_master")) else set()
+        )
+        tools_out = [
+            t for t in _MCP_TOOLS
+            if not allowed_ep or t["name"] not in _MCP_TOOL_ENDPOINT_MAP or _MCP_TOOL_ENDPOINT_MAP[t["name"]] in allowed_ep
+        ]
+        return _ok({"tools": tools_out})
     if method == "tools/call":
         name = str(params.get("name") or "")
+        if "arguments" in params and params["arguments"] is not None and not isinstance(params["arguments"], dict):
+            return _err(-32602, "Invalid params: arguments must be an object")
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         try:
             if name == "muse_chat":
@@ -10747,7 +11454,10 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
                 _enforce_model_access(principal, chat_req.model, resolve_model(chat_req.model, default="muse-spark"))
                 _enforce_subkey_quota(principal)
                 res = await chat_completions(chat_req, principal=principal)
-                txt = res["choices"][0]["message"]["content"]
+                choices = res.get("choices") if isinstance(res, dict) else None
+                if not isinstance(choices, list) or not choices:
+                    raise HTTPException(502, "对话接口返回空结果")
+                txt = (choices[0].get("message") or {}).get("content") or ""
             elif name == "muse_generate_image":
                 img_req = ImageRequest(
                     prompt=str(args.get("prompt") or ""),
@@ -10819,13 +11529,22 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
                 if not t_check or (t_check.get("kind") and t_check.get("kind") != "video"):
                     raise HTTPException(404, "task 不存在")
                 _check_task_key_access(principal, t_check)
-                _enforce_subkey_quota(principal)
+                raw_mode = str(args.get("mode") or "last").strip().lower()
+                if raw_mode not in ("first", "last", "at"):
+                    raise HTTPException(400, "mode 仅支持 first / last / at")
                 raw_at_sec = args.get("at_sec")
                 if isinstance(raw_at_sec, bool):
                     raise HTTPException(400, "at_sec 不能是布尔值")
+                if raw_at_sec is not None:
+                    try:
+                        if not math.isfinite(float(raw_at_sec)):
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        raise HTTPException(400, "at_sec 必须是有限数字") from None
+                _enforce_subkey_quota(principal)
                 res = await _extract_frame_for_task(
                     tid,
-                    mode=str(args.get("mode") or "last"),
+                    mode=raw_mode,
                     at_sec=raw_at_sec,
                     principal=principal,
                 )
@@ -10855,7 +11574,7 @@ async def mcp_endpoint(payload: Any = Body(...), principal: dict = Depends(api_a
         except HTTPException as exc:
             return _ok({"isError": True, "content": [{"type": "text", "text": str(exc.detail)}]})
         except Exception as exc:  # noqa: BLE001
-            return _ok({"isError": True, "content": [{"type": "text", "text": str(exc)}]})
+            return _ok({"isError": True, "content": [{"type": "text", "text": _redact_log_text(str(exc))[:300]}]})
     return _err(-32601, f"Method not found: {method}")
 
 
@@ -11427,16 +12146,21 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
             return out
 
         removed = {key: 0 for key in candidates}
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
         for key, paths in candidates.items():
             for path, original in paths:
                 try:
+                    if key == "media" and hasattr(store, "is_media_favorite"):
+                        if store.is_media_favorite(os.path.basename(path)):
+                            protected_favorites += 1
+                            continue
                     # Do not remove an entry replaced or updated since scanning.
                     current = os.stat(path, follow_symlinks=False)
                     # Windows DirEntry.stat reports a zero inode; compare the metadata there.
                     if ((original.st_ino and not os.path.samestat(original, current))
                             or current.st_mode != original.st_mode
                             or current.st_size != original.st_size
-                            or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                            or (reparse_flag and (getattr(current, "st_file_attributes", 0) & reparse_flag))
                             or current.st_mtime_ns != original.st_mtime_ns
                             or current.st_ctime_ns != original.st_ctime_ns):
                         continue
@@ -11460,9 +12184,12 @@ def _cleanup_storage_sync(*, preview: bool = False, include_media: bool = True) 
                     failures += 1
         orphan_meta = 0
         if not media_failures and hasattr(store, "prune_orphan_media_meta"):
-            removed_media_names = {os.path.basename(p) for p, _ in candidates["media"] if not os.path.exists(p)}
-            remaining_names = {os.path.basename(p) for p, _ in media_files} - removed_media_names
-            orphan_meta = int(store.prune_orphan_media_meta(remaining_names, dry_run=False) or 0)
+            fresh_media, fresh_failures = _storage_entries(CFG.media_dir)
+            if not fresh_failures:
+                remaining_names = {os.path.basename(p) for p, info in fresh_media if stat.S_ISREG(info.st_mode)}
+                orphan_meta = int(store.prune_orphan_media_meta(remaining_names, dry_run=False) or 0)
+            else:
+                failures += fresh_failures
         if any(removed.values()) or orphan_meta or failures:
             log.info("【存储回收】临时下载 %d 项，超期媒体 %d 项，孤立缩略图 %d 项，孤立元数据 %d 项，失败 %d 项",
                      removed["temp"], removed["media"], removed["thumbs"], orphan_meta, failures)
@@ -11650,8 +12377,31 @@ def _github_update_get(url: str, *, token: str = "", timeout: int | None = None,
 
     def _do_with_proxy(target_url: str, kw: dict[str, Any]):
         if update_proxy and update_proxy.lower().startswith(("socks5://", "socks5h://")):
-            from proxy import request_proxy_context, split_proxy_url
+            from proxy import HTTPProxyRelay, request_proxy_context, split_proxy_url
             p_cfg = split_proxy_url({"server": update_proxy})
+            if kw.get("stream"):
+                relay = HTTPProxyRelay(p_cfg)
+                try:
+                    merged_kw = {**kw, "proxies": {"http": relay.url, "https": relay.url}}
+                    resp = requests.get(target_url, **merged_kw)
+                except Exception:
+                    relay.close()
+                    raise
+                orig_close = getattr(resp, "close", None)
+
+                def _chained_close():
+                    try:
+                        if callable(orig_close):
+                            orig_close()
+                    finally:
+                        relay.close()
+
+                try:
+                    resp.close = _chained_close
+                except Exception:
+                    _chained_close()
+                    raise
+                return resp
             with request_proxy_context(p_cfg) as p_kw:
                 merged_kw = {**kw, **p_kw}
                 return requests.get(target_url, **merged_kw)
@@ -11673,6 +12423,7 @@ def _github_update_get(url: str, *, token: str = "", timeout: int | None = None,
             resp = _do_with_proxy(f"{prefix}/{url}", mirror_kw)
             if getattr(resp, "status_code", 200) < 400:
                 return resp
+            _close_response(resp)
         except Exception:
             pass
     direct_kw = dict(base_kw)
@@ -11693,9 +12444,28 @@ def _read_local_version() -> dict:
     return {"version": _runtime_app_version(), "highlights": []}
 
 
-def _version_key(value: str) -> tuple[int, ...]:
-    parts = re.findall(r"\d+", str(value or ""))
-    return tuple(int(part) for part in parts[:4]) if parts else ()
+def _version_key(value: str) -> tuple:
+    s = str(value or "").strip()
+    if s.lower().startswith("v") and len(s) > 1 and s[1].isdigit():
+        s = s[1:]
+    m = re.match(r"^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$", s)
+    if not m:
+        parts = re.findall(r"\d+", s)
+        if not parts:
+            return ()
+        core = tuple(int(p) for p in parts[:4])
+        core = core + (0,) * (4 - len(core))
+        return (*core, 1, ())
+    core = tuple(int(p) for p in m.group(1).split(".")[:4])
+    core = core + (0,) * (4 - len(core))
+    pre_raw = m.group(2)
+    if not pre_raw:
+        return (*core, 1, ())
+    pre_parts = tuple(
+        (0, int(tok), "") if tok.isdigit() else (1, 0, tok.lower())
+        for tok in pre_raw.split(".") if tok
+    )
+    return (*core, 0, pre_parts)
 
 
 def _installed_sha_file() -> str:
@@ -11829,8 +12599,11 @@ def _check_update_sync(force: bool = False, _auto_upgrade: bool = False) -> dict
         response = _github_update_get(
             f"https://api.github.com/repos/{REPO_SLUG}/commits",
             token=token, params={"sha": REPO_REF, "per_page": 5}, headers=headers)
-        response.raise_for_status()
-        raw_commits = response.json()
+        try:
+            response.raise_for_status()
+            raw_commits = response.json()
+        finally:
+            _close_response(response)
         remote_commit = raw_commits[0]["sha"] if raw_commits else ""
         for commit in raw_commits:
             info = commit.get("commit") or {}
@@ -11848,8 +12621,11 @@ def _check_update_sync(force: bool = False, _auto_upgrade: bool = False) -> dict
         response = _github_update_get(
             f"https://raw.githubusercontent.com/{REPO_SLUG}/{quote(ref_for_version, safe='')}/version.json",
             token=token)
-        response.raise_for_status()
-        parsed = response.json()
+        try:
+            response.raise_for_status()
+            parsed = response.json()
+        finally:
+            _close_response(response)
         if isinstance(parsed, dict) and parsed.get("version"):
             remote = parsed
     except Exception:
@@ -11860,8 +12636,11 @@ def _check_update_sync(force: bool = False, _auto_upgrade: bool = False) -> dict
             response = _github_update_get(
                 f"https://api.github.com/repos/{REPO_SLUG}/contents/version.json",
                 token=token, params={"ref": ref_for_version}, headers=api_headers)
-            response.raise_for_status()
-            parsed = response.json()
+            try:
+                response.raise_for_status()
+                parsed = response.json()
+            finally:
+                _close_response(response)
             if isinstance(parsed, dict) and "content" in parsed and "version" not in parsed:
                 raw_b64 = str(parsed.get("content") or "").replace("\n", "")
                 parsed = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
@@ -11964,80 +12743,123 @@ def _upgrade_from_github_sync_locked() -> dict:
                 response = cand
             else:
                 last_status = cand.status_code
+                _close_response(cand)
         except Exception:
             response = None
         if response is None:
             api_headers = {"Accept": "application/vnd.github+json", "User-Agent": "muse2api-updater"}
             if token:
                 api_headers["Authorization"] = f"Bearer {token}"
-            cand = _github_update_get(
-                f"https://api.github.com/repos/{REPO_SLUG}/tarball/{target}",
-                token=token, timeout=60, headers=api_headers, stream=True)
-            if cand.status_code == 200:
-                response = cand
-            else:
-                last_status = cand.status_code
+            try:
+                cand = _github_update_get(
+                    f"https://api.github.com/repos/{REPO_SLUG}/tarball/{target}",
+                    token=token, timeout=60, headers=api_headers, stream=True)
+                if cand.status_code == 200:
+                    response = cand
+                else:
+                    last_status = cand.status_code
+                    _close_response(cand)
+            except Exception as exc:
+                raise HTTPException(502, f"下载更新包失败: {type(exc).__name__}") from None
         if response is None:
             raise HTTPException(502, f"下载更新包失败 (HTTP {last_status or 502})")
         tar_buf = io.BytesIO()
-        if hasattr(response, "iter_content"):
-            total = 0
-            for chunk in response.iter_content(chunk_size=65536):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > max_tar_bytes:
+        try:
+            if hasattr(response, "iter_content"):
+                total = 0
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_tar_bytes:
+                        raise HTTPException(502, "更新包体积超过安全上限 (50 MiB)")
+                    tar_buf.write(chunk)
+            else:
+                raw_content = response.content
+                if len(raw_content) > max_tar_bytes:
                     raise HTTPException(502, "更新包体积超过安全上限 (50 MiB)")
-                tar_buf.write(chunk)
-        else:
-            raw_content = response.content
-            if len(raw_content) > max_tar_bytes:
-                raise HTTPException(502, "更新包体积超过安全上限 (50 MiB)")
-            tar_buf.write(raw_content)
+                tar_buf.write(raw_content)
+        finally:
+            _close_response(response)
         tar_buf.seek(0)
         max_file_bytes = 25 * 1024 * 1024
         max_total_uncompressed = 200 * 1024 * 1024
         extracted_total = 0
-        with tarfile.open(fileobj=tar_buf, mode="r:gz") as archive:
-            for member in archive.getmembers():
-                parts = member.name.split("/", 1)
-                if len(parts) < 2 or not parts[1]:
-                    continue
-                rel = parts[1].replace("\\", "/")
-                rel_low = rel.lower()
-                if (rel.startswith("/") or re.match(r"^[A-Za-z]:", rel)
-                        or any(":" in seg or seg in ("", ".", "..") for seg in rel.split("/"))
-                        or ".." in rel.split("/")
-                        or rel_low == ".env"
-                        or (rel_low.startswith(".env.") and rel_low != ".env.example")
-                        or rel_low == "data" or rel_low.startswith("data/")
-                        or rel_low == ".git" or rel_low.startswith(".git/")):
-                    continue
-                if member.issym() or member.islnk():
-                    continue
-                path = os.path.join(BASE_DIR, rel)
-                base_real = os.path.realpath(BASE_DIR)
-                if os.path.commonpath([base_real, os.path.realpath(path)]) != base_real:
-                    continue
-                if member.isdir():
-                    os.makedirs(path, exist_ok=True)
-                elif member.isfile():
-                    if member.size > max_file_bytes:
-                        raise HTTPException(502, "更新包内单文件超过安全上限 (25 MiB)")
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    with archive.extractfile(member) as source, open(path, "wb") as out:
-                        written = 0
-                        while True:
-                            chunk = source.read(65536)
-                            if not chunk:
-                                break
-                            written += len(chunk)
-                            extracted_total += len(chunk)
-                            if written > max_file_bytes:
-                                raise HTTPException(502, "更新包内单文件超过安全上限 (25 MiB)")
-                            if extracted_total > max_total_uncompressed:
-                                raise HTTPException(502, "更新包解压体积超过安全上限 (200 MiB)")
-                            out.write(chunk)
+        base_real = os.path.realpath(BASE_DIR)
+        stage_dir = tempfile.mkdtemp(prefix=".upgrade-stage-", dir=BASE_DIR)
+        staged_files: list[tuple[str, str]] = []
+        staged_dirs: list[str] = []
+        try:
+            with tarfile.open(fileobj=tar_buf, mode="r:gz") as archive:
+                for member in archive.getmembers():
+                    parts = member.name.split("/", 1)
+                    if len(parts) < 2 or not parts[1]:
+                        continue
+                    raw_rel = parts[1]
+                    if "\x00" in raw_rel:
+                        raise HTTPException(502, "更新包包含非法路径字符")
+                    rel = raw_rel.replace("\\", "/")
+                    rel_segs = rel.split("/")
+                    rel_low = rel.lower()
+                    if (rel.startswith("/") or re.match(r"^[A-Za-z]:", rel)
+                            or any(":" in seg or seg in ("", ".", "..") for seg in rel_segs)
+                            or ".." in rel_segs
+                            or rel_low == ".env"
+                            or (rel_low.startswith(".env.") and rel_low != ".env.example")
+                            or rel_low == "data" or rel_low.startswith("data/")
+                            or rel_low == ".git" or rel_low.startswith(".git/")):
+                        continue
+                    if member.issym() or member.islnk():
+                        continue
+                    # Reject symlinks anywhere along the destination path under BASE_DIR.
+                    cur_check = BASE_DIR
+                    symlink_hit = False
+                    for seg in rel_segs:
+                        cur_check = os.path.join(cur_check, seg)
+                        if os.path.islink(cur_check):
+                            symlink_hit = True
+                            break
+                    if symlink_hit:
+                        continue
+                    dst_path = os.path.join(BASE_DIR, *rel_segs)
+                    dst_real = os.path.realpath(dst_path)
+                    if os.path.commonpath([base_real, dst_real]) != base_real:
+                        continue
+                    dst_rel_real = os.path.relpath(dst_real, base_real).replace("\\", "/").lower()
+                    if (dst_rel_real == ".env"
+                            or (dst_rel_real.startswith(".env.") and dst_rel_real != ".env.example")
+                            or dst_rel_real == "data" or dst_rel_real.startswith("data/")
+                            or dst_rel_real == ".git" or dst_rel_real.startswith(".git/")):
+                        continue
+                    stage_path = os.path.join(stage_dir, *rel_segs)
+                    if member.isdir():
+                        os.makedirs(stage_path, exist_ok=True)
+                        staged_dirs.append(dst_path)
+                    elif member.isfile():
+                        if member.size > max_file_bytes:
+                            raise HTTPException(502, "更新包内单文件超过安全上限 (25 MiB)")
+                        os.makedirs(os.path.dirname(stage_path), exist_ok=True)
+                        with archive.extractfile(member) as source, open(stage_path, "wb") as out:
+                            written = 0
+                            while True:
+                                chunk = source.read(65536)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                extracted_total += len(chunk)
+                                if written > max_file_bytes:
+                                    raise HTTPException(502, "更新包内单文件超过安全上限 (25 MiB)")
+                                if extracted_total > max_total_uncompressed:
+                                    raise HTTPException(502, "更新包解压体积超过安全上限 (200 MiB)")
+                                out.write(chunk)
+                        staged_files.append((stage_path, dst_path))
+            for dst_d in staged_dirs:
+                os.makedirs(dst_d, exist_ok=True)
+            for src_f, dst_f in staged_files:
+                os.makedirs(os.path.dirname(dst_f), exist_ok=True)
+                os.replace(src_f, dst_f)
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
         upgraded_via = "tarball"
     # Record what was installed, never a newer remote HEAD observed after the download.
     with open(_installed_sha_file(), "w") as f:
@@ -12094,6 +12916,8 @@ async def admin_upgrade_now(payload: dict = Body(default={}), _=Depends(auth)):
 async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
     """维护者专用：将当前节点核心代码推送到 GitHub 仓库（自动过滤 .env 与 data 目录）。"""
     msg = (payload.get("message") or "").strip() or f"chore: sync update ({time.strftime('%Y-%m-%d %H:%M:%S')})"
+    if "\x00" in msg:
+        raise HTTPException(400, "提交信息不能包含空字符")
     new_token = (payload.get("github_token") or "").strip()
     if new_token:
         if any(ch in new_token for ch in ("\r", "\n", "\x00")):
@@ -12101,6 +12925,12 @@ async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
         await asyncio.to_thread(_persist_env, "GITHUB_TOKEN", new_token)
         os.environ["GITHUB_TOKEN"] = new_token
     token = new_token or _read_env_key("GITHUB_TOKEN")
+
+    def _safe_git_err(raw: str) -> str:
+        s = str(raw or "").strip()
+        if token:
+            s = s.replace(token, "***")
+        return _redact_log_text(s)[:300]
 
     def _do_push():
         with _GIT_OP_LOCK:
@@ -12113,16 +12943,14 @@ async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
                 with _git_auth(token):
                     c_res = _git(["commit", "-m", msg])
                 if c_res.returncode != 0:
-                    err_c = re.sub(r"x-access-token:[^@\s]+@", "x-access-token:***@",
-                                   (c_res.stderr or c_res.stdout or "").strip())
-                    raise HTTPException(500, f"Git commit 失败: {err_c[:300]}")
+                    err_c = _safe_git_err(c_res.stderr or c_res.stdout or "")
+                    raise HTTPException(500, f"Git commit 失败: {err_c}")
                 committed = True
             with _git_auth(token):
                 p_res = _git(["push", "origin", f"HEAD:{REPO_REF}"], timeout=60)
             if p_res.returncode != 0:
-                err = re.sub(r"x-access-token:[^@\s]+@", "x-access-token:***@",
-                             (p_res.stderr or p_res.stdout or "").strip())
-                raise HTTPException(500, f"Git push 失败: {err[:300]}")
+                err = _safe_git_err(p_res.stderr or p_res.stdout or "")
+                raise HTTPException(500, f"Git push 失败: {err}")
             _UPDATE_CACHE["ts"] = 0.0
             status = _check_update_sync(force=True)
         return {

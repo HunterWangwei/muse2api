@@ -943,8 +943,12 @@ function startAdminEventStream(){
   const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
   fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
-      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) {
+        res.body?.cancel?.().catch(() => {});
+        return;
+      }
       if (res.status === 401 || res.status === 403) {
+        res.body?.cancel?.().catch(() => {});
         _adminEventAbort = null;
         if (res.status === 403) {
           _adminEventForbiddenKey = reqKey;
@@ -955,7 +959,10 @@ function startAdminEventStream(){
         if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
         return;
       }
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      if (!res.ok || !res.body) {
+        res.body?.cancel?.().catch(() => {});
+        throw new Error('HTTP ' + res.status);
+      }
       _adminEventRetryMs = 5000;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
       const reader = res.body.getReader();
@@ -969,7 +976,7 @@ function startAdminEventStream(){
         }
         if (done) break;
         buf += dec.decode(value, {stream: true});
-        const frames = buf.split('\n\n');
+        const frames = buf.split(/\r?\n\r?\n/);
         buf = frames.pop() || '';
         for (const frame of frames) {
           const evMatch = frame.match(/^event:\s*(\S+)/m);
@@ -998,8 +1005,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function refreshAll(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   await loadStatus(true);
-  if (authOK === false) return;
+  if ((typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) || authOK === false) return;
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   loadPool();
   if (typeof loadProxies === 'function') loadProxies();

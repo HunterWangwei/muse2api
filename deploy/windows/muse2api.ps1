@@ -75,8 +75,19 @@ $ProfileDir = [System.IO.Path]::GetFullPath((Join-Path $ProfileRootRaw 'generate
 $VenvScripts = [System.IO.Path]::GetFullPath((Join-Path $Root 'venv\Scripts'))
 $PyExe       = Join-Path $VenvScripts 'python.exe'
 $PywExe      = Join-Path $VenvScripts 'pythonw.exe'
-$BaseUrl     = "http://127.0.0.1:$Port"
+$ConnectHost = if ($ListenIp -in @('0.0.0.0', '::', '[::]', '*')) {
+    '127.0.0.1'
+} elseif ($ListenIp.Contains(':') -and -not $ListenIp.StartsWith('[')) {
+    "[$ListenIp]"
+} else {
+    $ListenIp
+}
+$BaseUrl     = "http://${ConnectHost}:$Port"
 $PortPattern = '--port[\s"=]+' + $Port + '(\s|"|$)'
+
+function Get-DisplayPanelUrl {
+    return "$BaseUrl/admin"
+}
 
 function Get-PanelUrl {
     $url = "$BaseUrl/admin"
@@ -227,7 +238,7 @@ function Show-Status {
     if (Test-IsOwnService -Owner $owner) {
         Write-Host  "  State    : running (this repository)"
         Write-Host ("  Process  : {0}" -f (Format-Owner $owner))
-        Write-Host ("  Panel    : {0}" -f (Get-PanelUrl))
+        Write-Host ("  Panel    : {0}" -f (Get-DisplayPanelUrl))
         try {
             $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri "$BaseUrl/healthz"
             Write-Host ("  Health   : HTTP {0}" -f $r.StatusCode)
@@ -258,7 +269,7 @@ function Start-Service {
     if ($owner) {
         if (Test-IsOwnService -Owner $owner) {
             Write-Host "  [i] Already running (this repository)."
-            Write-Host ("  [i] Panel: {0}" -f (Get-PanelUrl))
+            Write-Host ("  [i] Panel: {0}" -f (Get-DisplayPanelUrl))
             Start-Process (Get-PanelUrl) | Out-Null
             return 0
         }
@@ -291,7 +302,7 @@ function Start-Service {
         if (Test-IsOwnService -Owner $owner) {
             Write-Host ""
             Write-Host "  [OK] Started."
-            Write-Host ("  [OK] Panel: {0}" -f (Get-PanelUrl))
+            Write-Host ("  [OK] Panel: {0}" -f (Get-DisplayPanelUrl))
             Write-Host ""
             Start-Process (Get-PanelUrl) | Out-Null
             return 0

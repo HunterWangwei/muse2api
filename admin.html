@@ -35,6 +35,19 @@
     --surface-subtle:rgba(255,255,255,.03);
     --surface-subtle-strong:rgba(255,255,255,.05);
     --surface-subtle-border:rgba(255,255,255,.08);
+    --link-hover:#7cb0ff;
+    --cyan:#38bdf8;
+    --placeholder-fg:rgba(147,160,184,.55);
+    --switch-bg:#26324a;
+    --switch-knob:#cbd5e1;
+    --check-tag-bg:rgba(13,19,34,.84);
+    --check-tag-hover-bg:rgba(13,19,34,.96);
+    --thumb-badge-vid-bg:rgba(37,99,235,.28);
+    --thumb-badge-vid-fg:#bfdbfe;
+    --thumb-badge-img-bg:rgba(139,92,246,.26);
+    --thumb-badge-img-fg:#ddd6fe;
+    --scrollbar-thumb-hover:#3b4d71;
+    --nav-group-fg:rgba(147,160,184,.58);
   }
   [data-theme="light"]{
     color-scheme:light;
@@ -66,12 +79,25 @@
     --surface-subtle:rgba(15,23,42,.035);
     --surface-subtle-strong:rgba(15,23,42,.06);
     --surface-subtle-border:rgba(15,23,42,.10);
+    --link-hover:#1d4ed8;
+    --cyan:#0284c7;
+    --placeholder-fg:rgba(86,101,128,.65);
+    --switch-bg:#cbd5e1;
+    --switch-knob:#ffffff;
+    --check-tag-bg:rgba(255,255,255,.92);
+    --check-tag-hover-bg:#ffffff;
+    --thumb-badge-vid-bg:rgba(37,99,235,.14);
+    --thumb-badge-vid-fg:#1d4ed8;
+    --thumb-badge-img-bg:rgba(124,58,237,.14);
+    --thumb-badge-img-fg:#6d28d9;
+    --scrollbar-thumb-hover:#94a3b8;
+    --nav-group-fg:rgba(86,101,128,.75);
   }
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
   *::-webkit-scrollbar{width:8px;height:8px}
   *::-webkit-scrollbar-track{background:transparent}
   *::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px;border:2px solid transparent;background-clip:content-box}
-  *::-webkit-scrollbar-thumb:hover{background:#3b4d71;background-clip:content-box}
+  *::-webkit-scrollbar-thumb:hover{background:var(--scrollbar-thumb-hover);background-clip:content-box}
   body{
     margin:0;
     background:radial-gradient(1200px 620px at 14% -10%,var(--bg-glow) 0%,var(--bg) 56%) no-repeat,var(--bg);
@@ -81,7 +107,7 @@
     min-height:100vh;
   }
   a{color:var(--accent);text-decoration:none;transition:color .15s}
-  a:hover{color:#7cb0ff}
+  a:hover{color:var(--link-hover)}
   a:focus-visible,button:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   code,kbd,pre{font-family:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace}
 
@@ -137,7 +163,7 @@
   nav.tabs{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;border-bottom:0}
   .nav-group{
     font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
-    color:rgba(147,160,184,.58);padding:14px 12px 6px;user-select:none
+    color:var(--nav-group-fg);padding:14px 12px 6px;user-select:none
   }
   .nav-group:first-child{padding-top:2px}
   nav.tabs button{
@@ -164,7 +190,7 @@
   .page-head{display:flex;align-items:center;gap:14px;margin:2px 0 18px}
   .page-head-ic{
     flex:0 0 42px;width:42px;height:42px;border-radius:11px;
-    display:grid;place-items:center;color:#60a5fa;
+    display:grid;place-items:center;color:var(--accent);
     background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(99,102,241,.12));
     border:1px solid rgba(79,140,255,.32);box-shadow:0 4px 14px rgba(37,99,235,.16)
   }
@@ -275,7 +301,7 @@
     padding:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)
   }
   .viz-unzip{display:flex;align-items:center;justify-content:center;gap:14px;padding:6px 0}
-  .viz-folder{display:flex;flex-direction:column;align-items:center;gap:6px;color:#60a5fa;font-size:11px}
+  .viz-folder{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--accent);font-size:11px}
   .viz-folder svg{width:34px;height:34px;filter:drop-shadow(0 4px 10px rgba(59,130,246,.32))}
   .viz-folder.zip svg{color:#3b82f6}
   .viz-folder span{color:var(--muted);font-family:ui-monospace,monospace;font-size:10.5px;white-space:nowrap}
@@ -348,7 +374,7 @@
   .stat-ic svg{width:20px;height:20px}
   .stat-body{min-width:0}
   .stat.b{background:linear-gradient(135deg,rgba(59,130,246,.16) 0%,var(--panel2) 70%);border-color:rgba(79,140,255,.28)}
-  .stat.b .stat-ic{background:rgba(79,140,255,.16);border-color:rgba(79,140,255,.35);color:#60a5fa}
+  .stat.b .stat-ic{background:rgba(79,140,255,.16);border-color:rgba(79,140,255,.35);color:var(--accent)}
   .stat.g{background:linear-gradient(135deg,rgba(52,211,153,.14) 0%,var(--panel2) 70%);border-color:rgba(52,211,153,.26)}
   .stat.g .stat-ic{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.35);color:var(--ok)}
   .stat.r{background:linear-gradient(135deg,rgba(248,113,113,.14) 0%,var(--panel2) 70%);border-color:rgba(248,113,113,.26)}
@@ -358,10 +384,10 @@
   .stat.p{background:linear-gradient(135deg,rgba(167,139,250,.15) 0%,var(--panel2) 70%);border-color:rgba(167,139,250,.28)}
   .stat.p .stat-ic{background:rgba(167,139,250,.16);border-color:rgba(167,139,250,.35);color:var(--purple)}
   .stat.c{background:linear-gradient(135deg,rgba(56,189,248,.15) 0%,var(--panel2) 70%);border-color:rgba(56,189,248,.28)}
-  .stat.c .stat-ic{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.35);color:#38bdf8}
+  .stat.c .stat-ic{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.35);color:var(--cyan)}
   .stat .k{color:var(--muted);font-size:12px;margin-bottom:2px;white-space:nowrap}
   .stat .v{font-size:26px;font-weight:700;letter-spacing:.2px;line-height:1.2;font-variant-numeric:tabular-nums}
-  .stat.g .v{color:var(--ok)}.stat.r .v{color:var(--bad)}.stat.y .v{color:var(--warn)}.stat.b .v{color:#60a5fa}.stat.p .v{color:var(--purple)}.stat.c .v{color:#38bdf8}
+  .stat.g .v{color:var(--ok)}.stat.r .v{color:var(--bad)}.stat.y .v{color:var(--warn)}.stat.b .v{color:var(--accent)}.stat.p .v{color:var(--purple)}.stat.c .v{color:var(--cyan)}
 
   /* ---------- 表单 ---------- */
   label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:5px;font-weight:500}
@@ -369,7 +395,7 @@
     width:100%;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:9px;
     padding:9px 12px;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;font-family:inherit
   }
-  input::placeholder,textarea::placeholder{color:rgba(147,160,184,.55)}
+  input::placeholder,textarea::placeholder{color:var(--placeholder-fg)}
   input[type=text]:hover,input[type=number]:hover,input[type=url]:hover,input[type=search]:hover,input[type=date]:hover,input[type=password]:not(#key):hover,textarea:hover,select:hover{border-color:var(--line2)}
   input[readonly]{background:var(--readonly-bg);border-style:dashed;color:var(--readonly-fg);cursor:text}
   textarea{font-family:ui-monospace,monospace;resize:vertical;line-height:1.55}
@@ -471,12 +497,12 @@
   .switch{position:relative;display:inline-block;width:36px;height:20px;margin:0;cursor:pointer;vertical-align:middle}
   .switch input{opacity:0;width:0;height:0;position:absolute}
   .switch .slider{
-    position:absolute;inset:0;border-radius:999px;background:#26324a;border:1px solid var(--line2);
+    position:absolute;inset:0;border-radius:999px;background:var(--switch-bg);border:1px solid var(--line2);
     transition:background .18s,border-color .18s
   }
   .switch .slider::before{
     content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;
-    background:#cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s,background .18s
+    background:var(--switch-knob);box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s,background .18s
   }
   .switch input:checked+.slider{background:var(--accent2);border-color:rgba(96,165,250,.6)}
   .switch input:checked+.slider::before{transform:translateX(16px);background:#fff}
@@ -520,15 +546,15 @@
   .tile{position:relative;background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;transition:border-color .18s,transform .18s,box-shadow .18s}
   .tile:hover{border-color:var(--line2);transform:translateY(-2px);box-shadow:0 10px 24px rgba(0,0,0,.35)}
   .tile.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 8px 22px rgba(79,140,255,.18)}
-  .tile .check-tag{position:absolute;top:8px;left:8px;z-index:3;display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:rgba(13,19,34,.84);backdrop-filter:blur(4px);border:1px solid var(--line2);cursor:pointer;transition:.15s}
-  .tile .check-tag:hover{border-color:var(--accent);background:rgba(13,19,34,.96)}
+  .tile .check-tag{position:absolute;top:8px;left:8px;z-index:3;display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--check-tag-bg);backdrop-filter:blur(4px);border:1px solid var(--line2);cursor:pointer;transition:.15s}
+  .tile .check-tag:hover{border-color:var(--accent);background:var(--check-tag-hover-bg)}
   .tile .check-tag input{width:14px;height:14px;margin:0;cursor:pointer;accent-color:var(--accent)}
   .tile-kind{
     position:absolute;top:8px;right:8px;z-index:3;padding:2px 7px;border-radius:999px;
     font-size:10.5px;font-weight:600;backdrop-filter:blur(6px);pointer-events:none;border:1px solid
   }
-  .tile-kind.is-vid{background:rgba(37,99,235,.28);border-color:rgba(96,165,250,.45);color:#bfdbfe}
-  .tile-kind.is-img{background:rgba(139,92,246,.26);border-color:rgba(196,181,253,.4);color:#ddd6fe}
+  .tile-kind.is-vid{background:var(--thumb-badge-vid-bg);border-color:rgba(96,165,250,.45);color:var(--thumb-badge-vid-fg)}
+  .tile-kind.is-img{background:var(--thumb-badge-img-bg);border-color:rgba(196,181,253,.4);color:var(--thumb-badge-img-fg)}
   .tile .thumb{height:150px;background:#050810;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
   .tile .thumb img,.tile .thumb video{width:100%;height:100%;object-fit:contain;display:block}
   .tile button.thumb{width:100%;padding:0;border:0;border-radius:0;cursor:pointer;color:#fff;box-shadow:none;background:#050810}
@@ -551,7 +577,7 @@
   .media-dialog header{display:flex;align-items:center;gap:16px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
   .media-dialog h2{margin:0;flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
   .media-dialog button.btn{background:var(--surface-subtle-strong);border:1px solid var(--line2);color:var(--text);padding:6px 12px;font-size:12.5px;box-shadow:none}
-  .media-dialog button.btn:hover{background:var(--hover-bg);border-color:#42567d}
+  .media-dialog button.btn:hover{background:var(--hover-bg);border-color:var(--line2)}
   .media-dialog video{display:block;width:100%;max-height:75dvh;background:#000;border-radius:8px}
   .media-dialog img{display:block;max-width:100%;max-height:75dvh;margin:0 auto;object-fit:contain;border-radius:8px;background:#000}
   .tile button.thumb{cursor:pointer}
@@ -565,7 +591,7 @@
   }
   .tile-ic-btn svg{width:14px;height:14px}
   .tile-ic-btn:hover{background:var(--hover-bg);border-color:var(--line2);color:var(--text)}
-  .tile-ic-btn.info{color:#7cb0ff;border-color:rgba(79,140,255,.32);background:rgba(79,140,255,.1)}
+  .tile-ic-btn.info{color:var(--accent);border-color:rgba(79,140,255,.32);background:rgba(79,140,255,.1)}
   .tile-ic-btn.info:hover{background:rgba(79,140,255,.22);border-color:rgba(79,140,255,.65);color:var(--secondary-fg)}
   .tile-ic-btn.danger{margin-left:auto;color:var(--bad);border-color:rgba(248,113,113,.3);background:rgba(248,113,113,.07)}
   .tile-ic-btn.danger:hover{background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.65);color:var(--bad)}
@@ -776,7 +802,7 @@
     <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:260px">
       <span class="ic">🔔</span>
       <div>
-        <b style="color:#60a5fa">检测到 muse2api 官方仓库发布了新版本更新！</b>
+        <b style="color:var(--accent)">检测到 muse2api 官方仓库发布了新版本更新！</b>
         <span id="updBannerVer" class="badge info" style="margin-left:8px">新版本</span><br>
         <span id="updBannerMsg" style="color:var(--muted);font-size:13px">官方仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。</span>
       </div>
@@ -2300,12 +2326,12 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
     <label>绑定账号分组（按分组动态路由，不勾选 = 不按分组限制）</label>
     <div id="akGroupsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 6px"></div>
     <input id="akGroupsCustom" type="text" placeholder="或手动输入分组名（逗号分隔，如 vip, us-node）" autocomplete="off" style="margin-bottom:10px">
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px">
       <div><label for="akRpm">RPM 限流（0=不限）</label><input id="akRpm" type="number" min="0" max="100000" value="0"></div>
       <div><label for="akDaily">每日限额（0=不限）</label><input id="akDaily" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akExpires">过期日期（留空永久）</label><input id="akExpires" type="date"></div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px">
       <div><label for="akMonthly">每月限额（0=不限）</label><input id="akMonthly" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akTotal">总量上限（0=不限）</label><input id="akTotal" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akMaxConc">并发上限（0=不限）</label><input id="akMaxConc" type="number" min="0" max="1000" value="0"></div>
@@ -3204,7 +3230,6 @@ const I18N_EN = {
   "默认任务回调 URL（可选，异步生图/生视频完成自动回调）": "Default Callback URL (optional, auto-called on async task completion)",
   "只读观察者模式无法查看或管理密钥": "Viewer mode cannot view or manage keys",
   "只读模式受限": "Restricted in Viewer Mode",
-  "只读观察者模式无法调用 /v1/* 接口，请使用管理员主密钥登录以启用无限画布": "Viewer mode cannot call /v1/* endpoints. Sign in with the admin master key to use Infinite Canvas.",
   "只读观察者密钥不能调用 /v1/* 测试接口，请使用管理员主密钥登录": "Viewer key cannot call /v1/* playground endpoints. Sign in with the admin master key.",
   "功能介绍": "Feature Intro",
   "Python 快排": "Python Quicksort",
@@ -3230,7 +3255,6 @@ const I18N_EN = {
   "未发现可清理的重复文件": "No duplicate files found",
   "没有绑定失效代理的账号需要迁移": "No accounts bound to dead proxies",
   "代理池暂无健康可用代理": "No healthy proxies available in pool",
-  "已禁用": "Disabled",
   "只读": "Read-only",
   /* v1.19.0 Round 4 & Round 5 UI translations */
   "智能巡检建议": "Pool Health Advisor",
@@ -3263,7 +3287,6 @@ const I18N_EN = {
   "快捷键 Ctrl+K": "Shortcut Ctrl+K",
   "切换亮色/暗色主题": "Toggle Light/Dark Theme",
   "主导航": "Main Navigation",
-  "当前管理员主密钥": "Current Admin Master Key",
   "只读观察者（不可调用 /v1）": "Read-only viewer (cannot call /v1)",
   "检测失败": "Detection failed",
   "当前节点未挂载内置无限画布静态产物": "Built-in Infinite Canvas assets are not mounted on this node",
@@ -3273,9 +3296,6 @@ const I18N_EN = {
   "未找到该媒体文件": "Media file not found",
   "推送到画布素材库失败": "Failed to push asset to canvas library",
   "请先选择媒体文件": "Please select a media file first",
-  "全部模型": "All Models",
-  "全部账号": "All Accounts",
-  "复制": "Copy",
   "子密钥报表 CSV 已导出（不含明文密钥）": "Sub-key CSV report exported (without plaintext keys)",
   "自定义 API Key 长度至少 8 位": "Custom API Key must be at least 8 characters",
   "主 API Key 已更新并立即生效": "Master API Key updated and active immediately",
@@ -3323,19 +3343,12 @@ const I18N_EN = {
   "确定清空 Webhook 投递历史？": "Clear all Webhook delivery history?",
   "Webhook 通知设置已保存": "Webhook settings saved",
   "所有异步生图/视频任务支持 Idempotency-Key": "Async image/video tasks support Idempotency-Key",
-  "全部标签": "All tags",
-  "选择模板…": "Select template…",
   "已导出": "Exported",
   "异步任务幂等提交": "Idempotent Async Submission",
   "统一批量任务与追踪": "Unified Batch Tasks & Tracking",
   "调用方用量历史": "Caller Usage History",
   "Webhook 投递重放": "Webhook Delivery Replay",
   "模板包导入导出": "Template Pack Export/Import",
-  "导出 CSV": "Export CSV",
-  "暂无投递记录": "No delivery records",
-  "暂无测试记录": "No test history yet",
-  "清空历史": "Clear History",
-  "最近测试记录": "Recent Playground History",
   "正在获取…": "Loading…",
   /* v1.20.0 Round 5 UI & docs translations */
   "一键巡检修复": "Auto-Fix Issues",
@@ -3347,6 +3360,23 @@ const I18N_EN = {
   "智能巡检一键修复": "Pool Advisor Auto-Fix",
   "全站批量任务总览": "Admin Batch Overview",
   "子密钥自助门户 v3": "Sub-key Self-Service Portal v3",
+  /* v1.20.1 missing EN translations */
+  "（VM 租约 / 登录会话实测最早到期时间）": "(measured earliest expiry of VM lease / login session)",
+  "免密续签令牌 (One-Tap)：已就绪": "Passwordless renewal token (One-Tap): ready",
+  "点击查看近10次健康明细与路由优先级": "Click to view last 10 health events and routing priority",
+  "（先在右上角填入管理员 API Key，这里会生成完整命令）": "(Enter the admin API Key in the top right first to generate the full command)",
+  "可选的网关路由缓存（不是登录必要项）": "Optional gateway route cache (not required for login)",
+  "可选设备标识（匿名访客也有，不是登录凭证）": "Optional device identifier (also present for anonymous visitors; not a login credential)",
+  "请用三句话介绍一下 muse2api 的核心功能。": "Introduce the core features of muse2api in three sentences.",
+  "打开外接无限画布 ↗": "Open External Canvas ↗",
+  "暂无运行日志": "No runtime logs yet",
+  "暂无符合条件的运行日志": "No matching runtime logs",
+  "暂无请求记录": "No request records",
+  "暂无远端节点": "No remote nodes",
+  "暂无模板": "No templates",
+  "暂无调用数据": "No usage data",
+  "暂无数据": "No data",
+  "尚未推送过日报": "Daily digest not sent yet",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3455,9 +3485,6 @@ const I18N_EN_PATTERNS = ([
   ["✓ (.*)，服务正在重启，就绪后将自动刷新页面…", "✓ $1; the service is restarting and the page will refresh when it is ready…"],
   ["(\\S+) \\((.*?)\\) → (\\S+) \\((.*?)\\)", "$1 ($2) → $3 ($4)"],
   ["(.*) 等 (\\d+) 个", "$1 and $2 in total"],
-  ["✓ 会话有效，可正常生成；额度已刷新：(.*?)%", "✓ Session valid; generation should work; quota refreshed: $1%"],
-  ["✓ 会话有效，可正常生成；额度读取失败：(.*)", "✓ Session valid; generation should work; quota read failed: $1"],
-  ["✓ 已成功更新至最新版本 (.+?) \\(([^()]*)\\)，服务正在重启，就绪后将自动刷新页面…", "✓ Successfully updated to the latest version $1 ($2); the service is restarting and the page will refresh automatically when ready…"],
   ["指定账号 (.+?) 不存在或已禁用", "Account $1 does not exist or is disabled"],
   ["请求参数校验失败：(.*)", "Request parameter validation failed: $1"],
   ["会话正常 \\(VM: (.*?)\\)", "Session OK (VM: $1)"],
@@ -3523,6 +3550,14 @@ const I18N_EN_PATTERNS = ([
   ["检测到可自动修复项（共 (\\d+) 个账号）：禁用已过期 (\\d+) 个，解除熔断 (\\d+) 个。确定执行？", "Found $1 auto-fixable account(s): disable $2 expired, clear $3 circuit breaker(s). Proceed?"],
   ["✓ 已自动修复 (\\d+) 个账号，当前评分 ([^/]+)/100", "✓ Auto-fixed $1 account(s), current score $2/100"],
   ["自动修复失败：(.*)", "Auto-fix failed: $1"],
+  ["当前租约到期：(.*?)（VM 租约 / 登录会话实测最早到期时间）", "Current lease expires: $1 (measured earliest expiry of VM lease / login session)"],
+  ["会话 (\\d+)d · 免密✓", "Session $1d · One-Tap✓"],
+  ["会话 (\\d+)d", "Session $1d"],
+  ["健康分 (\\d+)(.*)", "Health $1$2"],
+  ["⚡ 熔断 (.*)", "⚡ Circuit $1"],
+  ["连续失败触发熔断至 (.*)", "Circuit opened until $1 after consecutive failures"],
+  ["原因：(.*)", "Reason: $1"],
+  ["上次日报发送日期：(.*)", "Last digest sent: $1"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;
@@ -3601,7 +3636,7 @@ let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
 document.body.classList.toggle('role-viewer', currentRole === 'viewer');
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
-let KEY = _lsGet(KEY_STORE) || _urlKey || '';
+let KEY = _urlKey || _lsGet(KEY_STORE) || '';
 if (_urlKey) {
   try {
     const u = new URL(location.href);
@@ -3657,6 +3692,26 @@ function resetSessionState(){
   }
   if (typeof _lastAuditEvents !== 'undefined') _lastAuditEvents = [];
   if (typeof _lastServerLogs !== 'undefined') _lastServerLogs = [];
+  if (typeof _lastRepoStatus !== 'undefined') _lastRepoStatus = null;
+  if (typeof _poolRenderDeferred !== 'undefined') _poolRenderDeferred = false;
+  if ($('poolAdvisorBody')) $('poolAdvisorBody').innerHTML = '';
+  if ($('poolAdvisorScore')) { $('poolAdvisorScore').textContent = '—'; $('poolAdvisorScore').className = 'badge mute mono'; }
+  for (const tid of ['tplSelectChat','tplSelectImg','tplSelectVid']) {
+    if ($(tid)) $(tid).innerHTML = `<option value="">${LANG === 'en' ? 'Select template…' : '选择模板…'}</option>`;
+  }
+  for (const vid of ['tplVarsChat','tplVarsImg','tplVarsVid']) {
+    if ($(vid)) { $(vid).style.display = 'none'; $(vid).innerHTML = ''; }
+  }
+  if ($('imgEstimateInfo')) $('imgEstimateInfo').textContent = '';
+  if ($('vidEstimateInfo')) $('vidEstimateInfo').textContent = '';
+  for (const cid of ['canvasFrameWrap','canvasExternalBox','canvasUnavailableBox']) {
+    if ($(cid)) $(cid).style.display = 'none';
+  }
+  if ($('canvasStatusBadge')) { $('canvasStatusBadge').className = 'badge mute'; $('canvasStatusBadge').textContent = '检测中…'; }
+  if ($('canvasExternalLink')) $('canvasExternalLink').href = '#';
+  if ($('updateBanner')) $('updateBanner').classList.remove('show');
+  if ($('repoCommitsBox')) $('repoCommitsBox').innerHTML = '';
+  if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
   if (typeof taskHistoryTotal !== 'undefined') taskHistoryTotal = 0;
   realKey = '';
   keyShown = false;
@@ -4146,15 +4201,20 @@ async function batchApiKeyAction(action){
   const labels = {enable:'批量启用', disable:'批量禁用', reset_daily:'重置今日配额', delete:'批量删除'};
   const lbl = labels[action] || action;
   if (!confirm(`确定对已选的 ${ids.length} 个子密钥执行「${lbl}」？`)) return;
+  const myGen = _sessionGen;
   try{
     const r = await api('/admin/apikeys/batch-action', {
       method: 'POST',
       body: JSON.stringify({ids, action}),
     });
+    if (_sessionGen !== myGen) return;
     toast(`✓ ${lbl}完成（影响 ${r.affected || 0} 个）`, 'ok');
     if (action === 'delete') _selectedApiKeys.clear();
     loadApiKeys();
-  }catch(e){ toast(`${lbl}失败：` + e.message, 'bad'); }
+  }catch(e){
+    if (_sessionGen !== myGen) return;
+    toast(`${lbl}失败：` + e.message, 'bad');
+  }
 }
 
 function renderApiKeys(){
@@ -4433,17 +4493,21 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
   const saveBtn = $('akSaveBtn');
   if (saveBtn) saveBtn.disabled = true;
   $('akError').textContent = '';
+  const myGen = _sessionGen;
   try{
     if (kid) {
       await api('/admin/apikeys/' + encodeURIComponent(kid), {method:'PATCH', body: JSON.stringify(payload)});
+      if (_sessionGen !== myGen) return;
       toast('API Key 已更新', 'ok');
     } else {
       await api('/admin/apikeys', {method:'POST', body: JSON.stringify(payload)});
+      if (_sessionGen !== myGen) return;
       toast('API Key 已创建', 'ok');
     }
     $('apiKeyDialog').close();
     loadApiKeys();
   }catch(err){
+    if (_sessionGen !== myGen) return;
     $('akError').textContent = err.message;
   }finally{
     if (saveBtn) saveBtn.disabled = false;
@@ -4461,9 +4525,12 @@ async function toggleApiKey(kid, enabled){
 async function testApiKey(kid){
   const hit = _apiKeys.find(x => x.id === kid);
   if (!hit) return;
+  const myGen = _sessionGen;
   try{
     const res = await fetch('/v1/models', {headers: {'Authorization': 'Bearer ' + hit.key}});
+    if (_sessionGen !== myGen) return;
     const txt = await res.text();
+    if (_sessionGen !== myGen) return;
     let data = {};
     try { data = JSON.parse(txt); } catch(_) {}
     if (!res.ok) {
@@ -4474,6 +4541,7 @@ async function testApiKey(kid){
     toast(`✓ ${hit.name} 可用（${(data.data || []).length} 个模型）：${ids}`, 'ok');
     loadApiKeys();
   }catch(e){
+    if (_sessionGen !== myGen) return;
     toast(`✗ 测试失败：${e.message}`, 'bad');
   }
 }
@@ -4802,8 +4870,10 @@ function quotaBadge(a){
 async function queryQuota(aid, btn){
   const origHtml = btn ? btn.innerHTML : '';
   if (btn){ btn.disabled = true; btn.textContent = '查询中…'; }
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const q = await api(`/admin/accounts/${encodeURIComponent(aid)}/quota`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (q.found){
       const extra = q.extra_left ? `，额外剩 ${q.extra_left}` : '';
       toast(`额度：${q.plan || '?'}，周用量已用 ${q.weekly_used_pct ?? '?'}%${extra}`, 'ok');
@@ -4812,6 +4882,7 @@ async function queryQuota(aid, btn){
     }
     loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('额度查询失败：' + e.message, 'bad');
   }finally{
     if (btn){ btn.disabled = false; btn.innerHTML = origHtml; }
@@ -5030,13 +5101,16 @@ async function addAccount(fromManual){
   const body = (!looksJsonObj && (lines.length > 1 || singleBatch))
     ? {batch: raw}
     : {label: label, cookie_header: raw};
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/accounts', {method:'POST', body: JSON.stringify(body)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (r.warning) toast(r.warning, 'warn');
     else toast(`成功导入 ${r.count} 个账号`, 'ok');
     ckEl.value = ''; labelEl.value = '';
     loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     // 请求失败后立即重新读取后端，避免页面继续显示旧的账号数量。
     await loadPool();
     toast('导入失败：' + e.message, 'bad');
@@ -5044,13 +5118,18 @@ async function addAccount(fromManual){
 }
 
 async function testAcc(id){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在真实打开 muse.ai 校验会话…');
   try{
     const r = await api(`/admin/accounts/${encodeURIComponent(id)}/test`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const quotaStatus = r.quota_error ? `；额度读取失败：${r.quota_error}` : r.quota ? `；额度已刷新：${r.quota.weekly_used_pct ?? '?'}%` : '';
     toast((r.ok ? '✓ ' : '✗ ') + r.message + quotaStatus, r.ok && !r.quota_error ? 'ok' : 'warn');
     loadPool();
-  }catch(e){ toast('测试失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('测试失败：' + e.message, 'bad');
+  }
 }
 
 let proxyAccountId = null;
@@ -5110,12 +5189,15 @@ async function saveProxy(remove){
   updateProxyMode();
   $('proxyError').textContent = '';
   $('proxyResult').textContent = '';
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     await api('/admin/accounts/' + encodeURIComponent(id), {method:'PATCH', body:JSON.stringify({proxy})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) $('proxyDialog').close();
     toast(proxy ? '代理已保存，下次请求生效' : '代理已移除，恢复默认网络', 'ok');
     await loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) $('proxyError').textContent = e.message;
   }finally{
     if (proxyAccountId === id) { proxyBusy = false; updateProxyMode(); }
@@ -5134,8 +5216,10 @@ async function testProxy(){
   proxyBusy = true;
   updateProxyMode();
   $('proxyResult').textContent = '正在通过当前输入的代理检测出口与 Muse 会话…';
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', {method:'POST', body:JSON.stringify({proxy})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     const label = value => value === true ? '已确认' : value === false ? '未通过' : '未确认';
     const lines = ['代理连通：' + label(r.proxy_reachable)];
     if (r.exit_ip) lines.push('出口 IP：' + r.exit_ip);
@@ -5148,6 +5232,7 @@ async function testProxy(){
     }
     await loadPool();
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     if (proxyAccountId === id) {
       $('proxyResult').textContent = '';
       $('proxyError').textContent = e.message;
@@ -5387,12 +5472,17 @@ function renderPool(){
 }
 
 async function keepaliveOne(id){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在为该账号执行会话静默续期…');
   try{
     const r = await api(`/admin/accounts/${encodeURIComponent(id)}/keepalive`, {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(r.ok ? `✓ 账号保活成功，新到期时间已更新` : `✗ 保活失败: ${r.error||'未知错误'}`, r.ok ? 'ok' : 'bad');
     loadPool();
-  }catch(e){ toast('保活失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('保活失败：' + e.message, 'bad');
+  }
 }
 
 async function testAllAccounts(){
@@ -5605,12 +5695,17 @@ async function addProxies(){
 
 async function testProxyEntry(encId){
   const pid = decodeURIComponent(encId);
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在检测代理连通性与出口 IP…');
   try{
     const r = await api('/admin/proxies/' + encodeURIComponent(pid) + '/test', {method:'POST'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(r.ok ? `✓ 代理连通：${r.result?.exit_ip || ''} (${r.result?.latency_ms || 0}ms)` : `✗ 代理失败：${r.result?.message || ''}`, r.ok ? 'ok' : 'bad');
     loadProxies();
-  }catch(e){ toast('检测失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('检测失败：' + e.message, 'bad');
+  }
 }
 
 let _failoverInFlight = false;
@@ -5693,12 +5788,17 @@ async function submitAssignProxy(){
     group: ($('apGroup')?.value || '').trim(),
     account_ids: Array.from(document.querySelectorAll('#apAccountsBox input[name="apAcc"]:checked')).map(x => x.value),
   };
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   try{
     const r = await api('/admin/proxies/assign', {method:'POST', body: JSON.stringify(payload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast(`已分配 ${r.assigned || 0} 个账号${r.skipped_busy ? `，跳过忙碌 ${r.skipped_busy} 个` : ''}`, 'ok');
     $('assignProxyDialog').close();
     loadPool();
-  }catch(e){ toast('分配失败：' + e.message, 'bad'); }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('分配失败：' + e.message, 'bad');
+  }
   finally{ if (btn) btn.disabled = false; }
 }
 
@@ -7558,14 +7658,17 @@ async function saveCurrentAsTemplate(kind){
 
 async function extendFromVideoResult(filename){
   if (!filename) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   toast('正在截取尾帧并准备续拍…');
   try{
     const r = await api('/admin/media/' + encodeURIComponent(filename) + '/frame', {method: 'POST', body: JSON.stringify({mode: 'last'})});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     stagePlayRef(r.filename, r.url, 'image');
     if ($('vidMode')) $('vidMode').value = 'extend';
     if ($('vidPrompt')) $('vidPrompt').focus();
     toast('✓ 已截取尾帧并切换至续拍模式', 'ok');
   }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('截取尾帧失败：' + e.message, 'bad');
   }
 }
@@ -9099,8 +9202,12 @@ function startAdminEventStream(){
   const sseHeaders = KEY ? {Authorization: 'Bearer ' + KEY} : {};
   fetch('/admin/events', {headers: sseHeaders, signal: ctrl.signal})
     .then(async res => {
-      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+      if (ctrl.signal.aborted || _adminEventAbort !== ctrl || reqKey !== KEY || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) {
+        res.body?.cancel?.().catch(() => {});
+        return;
+      }
       if (res.status === 401 || res.status === 403) {
+        res.body?.cancel?.().catch(() => {});
         _adminEventAbort = null;
         if (res.status === 403) {
           _adminEventForbiddenKey = reqKey;
@@ -9111,7 +9218,10 @@ function startAdminEventStream(){
         if (liveEl) liveEl.innerHTML = '<span class="led"></span>未授权';
         return;
       }
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      if (!res.ok || !res.body) {
+        res.body?.cancel?.().catch(() => {});
+        throw new Error('HTTP ' + res.status);
+      }
       _adminEventRetryMs = 5000;
       if (liveEl) liveEl.innerHTML = '<span class="led"></span>实时连接';
       const reader = res.body.getReader();
@@ -9125,7 +9235,7 @@ function startAdminEventStream(){
         }
         if (done) break;
         buf += dec.decode(value, {stream: true});
-        const frames = buf.split('\n\n');
+        const frames = buf.split(/\r?\n\r?\n/);
         buf = frames.pop() || '';
         for (const frame of frames) {
           const evMatch = frame.match(/^event:\s*(\S+)/m);
@@ -9154,8 +9264,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function refreshAll(){
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
   await loadStatus(true);
-  if (authOK === false) return;
+  if ((typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) || authOK === false) return;
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
   loadPool();
   if (typeof loadProxies === 'function') loadProxies();

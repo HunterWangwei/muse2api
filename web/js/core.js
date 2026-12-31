@@ -7,7 +7,7 @@ let currentRole = _lsGet('muse2api_role') === 'viewer' ? 'viewer' : 'admin';
 document.body.classList.toggle('role-viewer', currentRole === 'viewer');
 const KEY_STORE = 'muse2api_key';
 const _urlKey = new URLSearchParams(location.search).get('key') || '';
-let KEY = _lsGet(KEY_STORE) || _urlKey || '';
+let KEY = _urlKey || _lsGet(KEY_STORE) || '';
 if (_urlKey) {
   try {
     const u = new URL(location.href);
@@ -63,6 +63,26 @@ function resetSessionState(){
   }
   if (typeof _lastAuditEvents !== 'undefined') _lastAuditEvents = [];
   if (typeof _lastServerLogs !== 'undefined') _lastServerLogs = [];
+  if (typeof _lastRepoStatus !== 'undefined') _lastRepoStatus = null;
+  if (typeof _poolRenderDeferred !== 'undefined') _poolRenderDeferred = false;
+  if ($('poolAdvisorBody')) $('poolAdvisorBody').innerHTML = '';
+  if ($('poolAdvisorScore')) { $('poolAdvisorScore').textContent = '—'; $('poolAdvisorScore').className = 'badge mute mono'; }
+  for (const tid of ['tplSelectChat','tplSelectImg','tplSelectVid']) {
+    if ($(tid)) $(tid).innerHTML = `<option value="">${LANG === 'en' ? 'Select template…' : '选择模板…'}</option>`;
+  }
+  for (const vid of ['tplVarsChat','tplVarsImg','tplVarsVid']) {
+    if ($(vid)) { $(vid).style.display = 'none'; $(vid).innerHTML = ''; }
+  }
+  if ($('imgEstimateInfo')) $('imgEstimateInfo').textContent = '';
+  if ($('vidEstimateInfo')) $('vidEstimateInfo').textContent = '';
+  for (const cid of ['canvasFrameWrap','canvasExternalBox','canvasUnavailableBox']) {
+    if ($(cid)) $(cid).style.display = 'none';
+  }
+  if ($('canvasStatusBadge')) { $('canvasStatusBadge').className = 'badge mute'; $('canvasStatusBadge').textContent = '检测中…'; }
+  if ($('canvasExternalLink')) $('canvasExternalLink').href = '#';
+  if ($('updateBanner')) $('updateBanner').classList.remove('show');
+  if ($('repoCommitsBox')) $('repoCommitsBox').innerHTML = '';
+  if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
   if (typeof taskHistoryTotal !== 'undefined') taskHistoryTotal = 0;
   realKey = '';
   keyShown = false;
@@ -552,15 +572,20 @@ async function batchApiKeyAction(action){
   const labels = {enable:'批量启用', disable:'批量禁用', reset_daily:'重置今日配额', delete:'批量删除'};
   const lbl = labels[action] || action;
   if (!confirm(`确定对已选的 ${ids.length} 个子密钥执行「${lbl}」？`)) return;
+  const myGen = _sessionGen;
   try{
     const r = await api('/admin/apikeys/batch-action', {
       method: 'POST',
       body: JSON.stringify({ids, action}),
     });
+    if (_sessionGen !== myGen) return;
     toast(`✓ ${lbl}完成（影响 ${r.affected || 0} 个）`, 'ok');
     if (action === 'delete') _selectedApiKeys.clear();
     loadApiKeys();
-  }catch(e){ toast(`${lbl}失败：` + e.message, 'bad'); }
+  }catch(e){
+    if (_sessionGen !== myGen) return;
+    toast(`${lbl}失败：` + e.message, 'bad');
+  }
 }
 
 function renderApiKeys(){
@@ -839,17 +864,21 @@ $('apiKeyForm')?.addEventListener('submit', async (e) => {
   const saveBtn = $('akSaveBtn');
   if (saveBtn) saveBtn.disabled = true;
   $('akError').textContent = '';
+  const myGen = _sessionGen;
   try{
     if (kid) {
       await api('/admin/apikeys/' + encodeURIComponent(kid), {method:'PATCH', body: JSON.stringify(payload)});
+      if (_sessionGen !== myGen) return;
       toast('API Key 已更新', 'ok');
     } else {
       await api('/admin/apikeys', {method:'POST', body: JSON.stringify(payload)});
+      if (_sessionGen !== myGen) return;
       toast('API Key 已创建', 'ok');
     }
     $('apiKeyDialog').close();
     loadApiKeys();
   }catch(err){
+    if (_sessionGen !== myGen) return;
     $('akError').textContent = err.message;
   }finally{
     if (saveBtn) saveBtn.disabled = false;
@@ -867,9 +896,12 @@ async function toggleApiKey(kid, enabled){
 async function testApiKey(kid){
   const hit = _apiKeys.find(x => x.id === kid);
   if (!hit) return;
+  const myGen = _sessionGen;
   try{
     const res = await fetch('/v1/models', {headers: {'Authorization': 'Bearer ' + hit.key}});
+    if (_sessionGen !== myGen) return;
     const txt = await res.text();
+    if (_sessionGen !== myGen) return;
     let data = {};
     try { data = JSON.parse(txt); } catch(_) {}
     if (!res.ok) {
@@ -880,6 +912,7 @@ async function testApiKey(kid){
     toast(`✓ ${hit.name} 可用（${(data.data || []).length} 个模型）：${ids}`, 'ok');
     loadApiKeys();
   }catch(e){
+    if (_sessionGen !== myGen) return;
     toast(`✗ 测试失败：${e.message}`, 'bad');
   }
 }
