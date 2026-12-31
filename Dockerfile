@@ -45,7 +45,7 @@ RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 
 # 复制内置无限画布静态产物与代码目录
 COPY --from=canvas-dist /usr/share/nginx/html /app/canvas
-COPY admin.html app.py cdp.py config.py engine.py store.py proxy.py generation_timing.py thumbnails.py version.json ./
+COPY admin.html app.py cdp.py config.py engine.py login_import.py store.py proxy.py generation_timing.py thumbnails.py version.json ./
 COPY deploy/ ./deploy/
 COPY extension/ ./extension/
 COPY tools/ ./tools/

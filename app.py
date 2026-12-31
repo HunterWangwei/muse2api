@@ -49,7 +49,7 @@ import time
 import uuid
 import zipfile
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                PlainTextResponse, RedirectResponse, Response,
@@ -73,6 +73,7 @@ from store import (
     normalize_groups,
 )
 from generation_timing import QueuePolicy, QueueSettings, TaskTiming
+from login_import import MAX_WS_MSG_BYTES, LoginImportManager
 from proxy import normalize_server, request_proxy_context, split_proxy_url
 from thumbnails import (VIDEO_FORMATS, ThumbnailUnavailable, clear_thumbnail,
                         extract_video_frame, generate_contact_sheet, probe_video,
@@ -90,6 +91,7 @@ _LOG_SECRET_RES = (
     (re.compile(r"(?i)(x-api-key['\"]?\s*[:=]\s*['\"]?)[^\s,'\";&]+"), r"\1***"),
     (re.compile(r"(?i)([?&](?:token|access_token|api_key|key|X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential)=)[^&\s'\"#]+"), r"\1***"),
     (re.compile(r"(/v1/media/share/)[A-Za-z0-9._-]+"), r"\1***"),
+    (re.compile(r"(/(?:ws/)?login-import/)[A-Za-z0-9._-]+"), r"\1***"),
     (re.compile(r"(hatch_sess|hatch_vml|__Host-hatch_one_tap)=[^;\s'\"&]+"), r"\1=***"),
     (re.compile(r"x-access-token:[^@\s]+@"), "x-access-token:***@"),
     (re.compile(r"(://[^:@/\s]+):([^@/\s]+)@"), r"\1:***@"),
@@ -189,9 +191,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.20.1")
+            return str(json.load(handle).get("version") or "1.21.0")
     except Exception:
-        return "1.20.1"
+        return "1.21.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -11211,6 +11213,540 @@ applyLang();
 </script></body></html>"""
 
 
+def _verify_login_import_cookies(cookies: dict, expires: dict, proxy: dict | None) -> dict:
+    return MuseEngine.renew_session_http(
+        cookies, expires, proxy=proxy, wake_vm=False, allow_one_tap=False,
+    )
+
+
+def _finalize_login_import_account(sess, cookies: dict, expires: dict,
+                                   verified_ok: bool | None, note: str) -> dict:
+    eff_label = sess.label or ("muse-" + time.strftime("%m%d-%H%M"))
+    one_tap_ready = bool(cookies.get("__Host-hatch_one_tap"))
+    if sess.account_id:
+        with ACCOUNT_POOL.cond:
+            if sess.account_id in ACCOUNT_POOL.busy_accounts:
+                raise RuntimeError("目标账号正在执行任务，无法写入新 Cookie")
+            existing = store.get_account(sess.account_id)
+            if not existing:
+                raise RuntimeError("目标账号不存在")
+            acc = store.update_account(
+                sess.account_id,
+                cookies=cookies,
+                cookies_exp=expires,
+                ok=verified_ok,
+                note=note,
+                expiry_anchor=int(time.time()),
+            )
+            if acc is None:
+                raise RuntimeError("目标账号不存在")
+            _PROXY_TEST_RECEIPTS.pop(sess.account_id, None)
+            if hasattr(engine, "_last_http_renew"):
+                engine._last_http_renew.pop(sess.account_id, None)
+            store.clear_circuit_breaker(sess.account_id)
+        acc_id = sess.account_id
+        eff_label = str(acc.get("label") or eff_label)
+        mode = "updated"
+    else:
+        acc = store.add_account(
+            cookies,
+            label=eff_label,
+            cookies_exp=expires,
+            proxy=sess.proxy,
+            groups=sess.groups,
+        )
+        acc_id = acc["id"]
+        if verified_ok is True:
+            store.mark(acc_id, True, note)
+        else:
+            store.update_account(acc_id, ok=verified_ok, note=note)
+        acc = store.get_account(acc_id) or acc
+        mode = "created"
+    _record_audit(
+        "login_session_imported",
+        f"mode={mode}, cookies={len(cookies)}, verified={verified_ok}",
+        target=acc_id,
+    )
+    _publish_admin_event("account_updated", {"action": "web_login_import", "account_id": acc_id})
+    return {
+        "id": acc_id,
+        "label": eff_label,
+        "mode": mode,
+        "cookie_count": len(cookies),
+        "expires_at": acc.get("expires_at"),
+        "one_tap_ready": one_tap_ready,
+        "verified_ok": verified_ok,
+        "note": note,
+    }
+
+
+LOGIN_IMPORT_MANAGER = LoginImportManager(
+    engine,
+    verify_fn=_verify_login_import_cookies,
+    import_fn=_finalize_login_import_account,
+)
+
+
+def _login_import_html(token: str, info: dict) -> str:
+    tok_json = json.dumps(token).replace("<", "\\u003c")
+    info_json = json.dumps(info, ensure_ascii=False).replace("<", "\\u003c")
+    return """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>muse2api · 网页登录导入</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#080c15;color:#edf1f9;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",system-ui,sans-serif;display:flex;flex-direction:column}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#0d1322;border-bottom:1px solid #1f2a40}
+.brand{font-weight:700;font-size:14px;display:flex;align-items:center;gap:7px;margin-right:4px}
+.dot{width:8px;height:8px;border-radius:50%;background:#4f8cff}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid #2c3a57;background:#11192b;color:#93a0b8;white-space:nowrap}
+.badge.ok{color:#34d399;border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
+.badge.warn{color:#fbbf24;border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.badge.bad{color:#f87171;border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1)}
+.url{flex:1;min-width:140px;font:12px ui-monospace,monospace;color:#93a0b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button,a.btn{background:#162036;border:1px solid #2c3a57;color:#edf1f9;border-radius:8px;padding:6px 11px;font-size:12.5px;cursor:pointer;text-decoration:none;white-space:nowrap}
+button:hover,a.btn:hover{border-color:#4f8cff;background:#1b2844}
+button.primary{background:#2563eb;border-color:#3b82f6;color:#fff}
+button.danger{border-color:rgba(248,113,113,.45);color:#fca5a5}
+button:disabled{opacity:.45;cursor:not-allowed}
+.stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;padding:12px;overflow:auto;background:#050810}
+#screen{display:block;max-width:100%;max-height:calc(100vh - 138px);width:auto;height:auto;border:1px solid #1f2a40;border-radius:10px;background:#0b1120;outline:none;cursor:pointer;touch-action:none}
+#screen:focus{border-color:#4f8cff;box-shadow:0 0 0 3px rgba(79,140,255,.22)}
+.overlay{position:absolute;inset:12px;display:none;align-items:center;justify-content:center;background:rgba(5,8,16,.84);backdrop-filter:blur(6px);border-radius:10px;padding:20px}
+.overlay.show{display:flex}
+.card{max-width:460px;width:100%;background:#11192b;border:1px solid #2c3a57;border-radius:14px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.55)}
+.card h2{margin:0 0 8px;font-size:18px}
+.card p{margin:6px 0;color:#cbd5e1;font-size:13px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;margin:12px 0;font-size:13px;background:#0d1322;border:1px solid #1f2a40;border-radius:9px;padding:10px 12px}
+.kv span{color:#93a0b8}
+.foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#0d1322;border-top:1px solid #1f2a40}
+.foot input{flex:1;min-width:180px;background:#080c15;border:1px solid #2c3a57;border-radius:8px;padding:8px 11px;color:#edf1f9;font-size:13px;outline:none}
+.foot input:focus{border-color:#4f8cff}
+.tip{font-size:12px;color:#93a0b8;width:100%}
+</style></head>
+<body>
+<div class="bar">
+  <div class="brand"><span class="dot"></span><span id="tTitle">muse2api 网页登录导入</span></div>
+  <span class="badge" id="statusBadge">连接中…</span>
+  <span class="badge" id="ttlBadge">--:--</span>
+  <span class="badge" id="metaBadge" style="display:none"></span>
+  <div class="url" id="urlText"></div>
+  <button type="button" id="btnRefresh">刷新画面</button>
+  <button type="button" id="btnReload">重载网页</button>
+  <button type="button" id="btnHome">返回 muse.ai</button>
+  <button type="button" class="primary" id="btnCheck">立即检测导入</button>
+  <button type="button" class="danger" id="btnCancel">取消并关闭</button>
+</div>
+<div class="stage">
+  <canvas id="screen" width="1280" height="800" tabindex="0"></canvas>
+  <div class="overlay" id="overlay"><div class="card" id="overlayCard"></div></div>
+</div>
+<div class="foot">
+  <input id="quickText" type="text" autocomplete="off" placeholder="在此输入或粘贴邮箱、验证码或中文，点击发送文字…">
+  <button type="button" class="primary" id="btnSendText">发送文字</button>
+  <button type="button" id="btnSendEnter">发送回车</button>
+  <div class="tip" id="tTip">点击画面可交互操作（推荐使用邮箱验证码登录）。登录完成后会自动抓取 httpOnly Cookie 并导入账号池，无需安装插件。</div>
+</div>
+<script>
+const TOKEN=__TOKEN__;
+let INFO=__INFO__;
+const W=1280,H=800;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let LANG='zh';
+try{if(localStorage.getItem('muse2api_lang')==='en')LANG='en';}catch(_){}
+const TR={
+  zh:{title:'muse2api 网页登录导入',refresh:'刷新画面',reload:'重载网页',home:'返回 muse.ai',check:'立即检测导入',cancel:'取消并关闭',
+      ph:'在此输入或粘贴邮箱、验证码或中文，点击发送文字…',send:'发送文字',enter:'发送回车',
+      tip:'点击画面可交互操作（推荐使用邮箱验证码登录）。登录完成后会自动抓取 httpOnly Cookie 并导入账号池，无需安装插件。',
+      connecting:'连接中…',starting:'正在启动…',ready:'等待登录',importing:'正在验证导入…',imported:'✓ 导入成功',
+      cancelled:'已取消',expired:'已超时',error:'发生错误',back:'返回管理台',okTitle:'账号已自动导入成功！',
+      label:'账号标签',id:'账号 ID',cookies:'Cookie 条数',onetap:'免密续签',readyTxt:'已就绪',noneTxt:'未获取',
+      note:'验证状态',confirmCancel:'确定取消本次登录导入并销毁临时浏览器会话？',connErr:'连接断开，正在重连…',closeTab:'可以关闭此页面。'},
+  en:{title:'muse2api Web Login Import',refresh:'Refresh Frame',reload:'Reload Page',home:'Back to muse.ai',check:'Check & Import Now',cancel:'Cancel & Close',
+      ph:'Type or paste email, OTP code, or text here, then click Send…',send:'Send Text',enter:'Send Enter',
+      tip:'Click the canvas to interact (email OTP login is recommended). Once signed in, httpOnly cookies are captured and imported automatically.',
+      connecting:'Connecting…',starting:'Starting…',ready:'Waiting for login',importing:'Verifying & importing…',imported:'✓ Imported',
+      cancelled:'Cancelled',expired:'Expired',error:'Error',back:'Back to Admin',okTitle:'Account imported automatically!',
+      label:'Label',id:'Account ID',cookies:'Cookies',onetap:'One-Tap',readyTxt:'Ready',noneTxt:'Not set',
+      note:'Status',confirmCancel:'Cancel this login import session and close the temporary browser context?',connErr:'Disconnected, reconnecting…',closeTab:'You may close this tab.'}
+};
+const t=k=>(TR[LANG]&&TR[LANG][k])||TR.zh[k]||k;
+document.documentElement.lang=LANG==='en'?'en':'zh-CN';
+document.title='muse2api · '+t('title');
+$('tTitle').textContent=t('title');
+$('btnRefresh').textContent=t('refresh');
+$('btnReload').textContent=t('reload');
+$('btnHome').textContent=t('home');
+$('btnCheck').textContent=t('check');
+$('btnCancel').textContent=t('cancel');
+$('quickText').placeholder=t('ph');
+$('btnSendText').textContent=t('send');
+$('btnSendEnter').textContent=t('enter');
+$('tTip').textContent=t('tip');
+
+const canvas=$('screen'),ctx=canvas.getContext('2d');
+let ws=null,terminal=false,retries=0,ttlLeft=Number(INFO.ttl_left||0),lastMove=0;
+
+function fmtTtl(s){s=Math.max(0,Math.floor(s||0));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+setInterval(()=>{if(!terminal&&ttlLeft>0){ttlLeft--;$('ttlBadge').textContent=fmtTtl(ttlLeft);}},1000);
+
+function applyStatus(s){
+  if(!s)return;
+  INFO=s;
+  ttlLeft=Number(s.ttl_left||0);
+  $('ttlBadge').textContent=fmtTtl(ttlLeft);
+  if(s.current_url)$('urlText').textContent=s.current_url;
+  const parts=[];if(s.label)parts.push(s.label);if(s.proxy_label)parts.push('Proxy: '+s.proxy_label);
+  if(parts.length){$('metaBadge').textContent=parts.join(' · ');$('metaBadge').style.display='';}
+  const b=$('statusBadge');
+  b.textContent=t(s.status)||s.status;
+  b.className='badge '+(s.status==='imported'?'ok':(s.status==='ready'||s.status==='importing'?'warn':(s.status==='starting'?'':'bad')));
+  if(['imported','cancelled','expired','error'].includes(s.status)){
+    terminal=true;
+    for(const id of ['btnRefresh','btnReload','btnHome','btnCheck','btnCancel','btnSendText','btnSendEnter','quickText'])$(id).disabled=true;
+    const card=$('overlayCard');
+    if(s.status==='imported'&&s.result){
+      const r=s.result;
+      card.innerHTML=`<h2 style="color:#34d399">${esc(t('okTitle'))}</h2>`+
+        `<div class="kv"><span>${esc(t('label'))}</span><b>${esc(r.label||'—')}</b>`+
+        `<span>${esc(t('id'))}</span><code style="color:#93c5fd">${esc(r.id||'—')}</code>`+
+        `<span>${esc(t('cookies'))}</span><b>${esc(r.cookie_count||0)}</b>`+
+        `<span>${esc(t('onetap'))}</span><b>${esc(r.one_tap_ready?t('readyTxt'):t('noneTxt'))}</b>`+
+        `<span>${esc(t('note'))}</span><span>${esc(r.note||'—')}</span></div>`+
+        `<p>${esc(t('closeTab'))}</p><div style="margin-top:14px"><a class="btn" href="/admin">${esc(t('back'))}</a></div>`;
+    }else{
+      card.innerHTML=`<h2>${esc(t(s.status)||s.status)}</h2><p>${esc(s.error||'')}</p><div style="margin-top:14px"><a class="btn" href="/admin">${esc(t('back'))}</a></div>`;
+    }
+    $('overlay').classList.add('show');
+  }
+}
+applyStatus(INFO);
+
+function drawFrame(b64){
+  const img=new Image();
+  img.onload=()=>{ctx.drawImage(img,0,0,W,H);};
+  img.src='data:image/jpeg;base64,'+b64;
+}
+function send(obj){
+  if(ws&&ws.readyState===1&&!terminal){ws.send(JSON.stringify(obj));}
+}
+function coords(ev){
+  const r=canvas.getBoundingClientRect();
+  return {
+    x:Math.max(0,Math.min(W,(ev.clientX-r.left)*(W/Math.max(1,r.width)))),
+    y:Math.max(0,Math.min(H,(ev.clientY-r.top)*(H/Math.max(1,r.height))))
+  };
+}
+function mods(ev){return (ev.altKey?1:0)|(ev.ctrlKey?2:0)|(ev.metaKey?4:0)|(ev.shiftKey?8:0);}
+const BTN=['left','middle','right'];
+
+canvas.addEventListener('mousedown',ev=>{canvas.focus();const p=coords(ev);send({type:'mouse',action:'mousePressed',x:p.x,y:p.y,button:BTN[ev.button]||'left',clickCount:ev.detail||1,modifiers:mods(ev)});});
+canvas.addEventListener('mouseup',ev=>{const p=coords(ev);send({type:'mouse',action:'mouseReleased',x:p.x,y:p.y,button:BTN[ev.button]||'left',clickCount:ev.detail||1,modifiers:mods(ev)});});
+canvas.addEventListener('mousemove',ev=>{const now=Date.now();if(now-lastMove<30)return;lastMove=now;const p=coords(ev);send({type:'mouse',action:'mouseMoved',x:p.x,y:p.y,button:'none',modifiers:mods(ev)});});
+canvas.addEventListener('wheel',ev=>{ev.preventDefault();const p=coords(ev);send({type:'mouse',action:'mouseWheel',x:p.x,y:p.y,button:'none',deltaX:ev.deltaX,deltaY:ev.deltaY,modifiers:mods(ev)});},{passive:false});
+canvas.addEventListener('contextmenu',ev=>ev.preventDefault());
+
+canvas.addEventListener('touchstart',ev=>{if(!ev.touches.length)return;ev.preventDefault();canvas.focus();const p=coords(ev.touches[0]);send({type:'mouse',action:'mousePressed',x:p.x,y:p.y,button:'left',clickCount:1,modifiers:0});},{passive:false});
+canvas.addEventListener('touchmove',ev=>{if(!ev.touches.length)return;const now=Date.now();if(now-lastMove<35)return;lastMove=now;ev.preventDefault();const p=coords(ev.touches[0]);send({type:'mouse',action:'mouseMoved',x:p.x,y:p.y,button:'none',modifiers:0});},{passive:false});
+canvas.addEventListener('touchend',ev=>{ev.preventDefault();const t0=(ev.changedTouches&&ev.changedTouches[0]);const p=t0?coords(t0):{x:0,y:0};send({type:'mouse',action:'mouseReleased',x:p.x,y:p.y,button:'left',clickCount:1,modifiers:0});},{passive:false});
+
+window.addEventListener('keydown',ev=>{
+  if(document.activeElement===$('quickText')||terminal)return;
+  if(ev.ctrlKey&&ev.key.toLowerCase()==='v')return;
+  if(['Tab','Backspace','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(ev.key))ev.preventDefault();
+  send({type:'key',action:'keyDown',key:ev.key,code:ev.code,keyCode:ev.keyCode||0,modifiers:mods(ev)});
+});
+window.addEventListener('keyup',ev=>{
+  if(document.activeElement===$('quickText')||terminal)return;
+  send({type:'key',action:'keyUp',key:ev.key,code:ev.code,keyCode:ev.keyCode||0,modifiers:mods(ev)});
+});
+document.addEventListener('paste',ev=>{
+  if(document.activeElement===$('quickText')||terminal)return;
+  const txt=ev.clipboardData&&ev.clipboardData.getData('text');
+  if(txt){ev.preventDefault();send({type:'text',text:txt});}
+});
+
+$('btnRefresh').addEventListener('click',()=>send({type:'action',action:'refresh_frame'}));
+$('btnReload').addEventListener('click',()=>send({type:'action',action:'reload'}));
+$('btnHome').addEventListener('click',()=>send({type:'action',action:'home'}));
+$('btnCheck').addEventListener('click',()=>send({type:'action',action:'check_now'}));
+$('btnCancel').addEventListener('click',()=>{if(confirm(t('confirmCancel')))send({type:'action',action:'cancel'});});
+function sendQuickText(){const el=$('quickText');const v=el.value;if(!v)return;send({type:'text',text:v});el.value='';canvas.focus();}
+$('btnSendText').addEventListener('click',sendQuickText);
+$('quickText').addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();sendQuickText();}});
+$('btnSendEnter').addEventListener('click',()=>{send({type:'key',action:'keyDown',key:'Enter',code:'Enter',keyCode:13,modifiers:0});send({type:'key',action:'keyUp',key:'Enter',code:'Enter',keyCode:13,modifiers:0});canvas.focus();});
+
+function connect(){
+  if(terminal)return;
+  const proto=location.protocol==='https:'?'wss:':'ws:';
+  ws=new WebSocket(proto+'//'+location.host+'/ws/login-import/'+encodeURIComponent(TOKEN));
+  ws.onopen=()=>{retries=0;$('statusBadge').textContent=t(INFO.status)||t('ready');};
+  ws.onmessage=ev=>{
+    let m;try{m=JSON.parse(ev.data);}catch(_){return;}
+    if(m.type==='frame'&&m.data)drawFrame(m.data);
+    else if(m.type==='status'&&m.session)applyStatus(m.session);
+  };
+  ws.onclose=ev=>{
+    if(terminal)return;
+    if(ev.code===4404||ev.code===4410){applyStatus({...INFO,status:'expired',error:t('expired')});return;}
+    if(retries<3){retries++;$('statusBadge').textContent=t('connErr');setTimeout(connect,1500);}
+  };
+}
+connect();
+</script></body></html>""".replace("__TOKEN__", tok_json).replace("__INFO__", info_json)
+
+
+@app.post("/admin/login-sessions")
+async def create_login_session(payload: Any = Body(default=None), _=Depends(auth)):
+    body = payload if isinstance(payload, dict) else {}
+    label = str(body.get("label") or "").strip()[:80]
+    raw_account_id = str(body.get("account_id") or "").strip() or None
+    if raw_account_id:
+        with ACCOUNT_POOL.cond:
+            if not store.get_account(raw_account_id):
+                raise HTTPException(404, "目标账号不存在")
+            if raw_account_id in ACCOUNT_POOL.busy_accounts:
+                raise HTTPException(409, "目标账号正在执行任务，请稍后再重新登录")
+    raw_groups = body.get("groups")
+    if raw_groups is not None and not isinstance(raw_groups, (list, str)):
+        raise HTTPException(400, "groups 必须是数组或逗号分隔字符串")
+    groups = normalize_groups(raw_groups) if raw_groups else []
+    proxy_cfg: dict | None = None
+    proxy_label = ""
+    proxy_id = str(body.get("proxy_id") or "").strip()
+    if proxy_id:
+        px_entry = store.get_proxy(proxy_id)
+        if not px_entry or not px_entry.get("proxy"):
+            raise HTTPException(404, "指定的代理不存在")
+        proxy_cfg = dict(px_entry["proxy"])
+        proxy_label = str(px_entry.get("name") or "")
+    elif body.get("proxy"):
+        try:
+            px_obj = AccountProxy.model_validate(body["proxy"])
+        except ValidationError as exc:
+            raise HTTPException(400, f"代理配置无效: {exc.errors()[0].get('msg')}") from None
+        proxy_cfg = px_obj.configuration()
+    ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", 300, min_val=60, max_val=900)
+    try:
+        sess = await asyncio.to_thread(
+            LOGIN_IMPORT_MANAGER.create_session,
+            label=label,
+            proxy=proxy_cfg,
+            proxy_label=proxy_label,
+            groups=groups,
+            account_id=raw_account_id,
+            ttl_sec=ttl_sec,
+        )
+    except RuntimeError as exc:
+        msg = str(exc)
+        if "并发上限" in msg:
+            raise HTTPException(429, msg) from None
+        raise HTTPException(502, msg) from None
+    except Exception as exc:
+        raise HTTPException(502, f"启动网页登录会话失败: {type(exc).__name__}") from None
+    import_path = f"/login-import/{sess.token}"
+    base = _public_base()
+    import_url = f"{base.rstrip('/')}{import_path}" if base else import_path
+    _record_audit("login_session_created", f"label={label or 'auto'},proxy={bool(proxy_cfg)}", target=sess.id)
+    return {
+        "ok": True,
+        "session": sess.public_info(),
+        "token": sess.token,
+        "import_path": import_path,
+        "import_url": import_url,
+    }
+
+
+@app.get("/admin/login-sessions")
+def list_login_sessions(_=Depends(auth)):
+    return {"sessions": LOGIN_IMPORT_MANAGER.list_sessions()}
+
+
+@app.get("/admin/login-sessions/{sid}")
+def get_login_session(sid: str, _=Depends(auth)):
+    sess = LOGIN_IMPORT_MANAGER.get_by_id(sid)
+    if not sess:
+        raise HTTPException(404, "登录会话不存在")
+    return {"ok": True, "session": sess.public_info()}
+
+
+@app.delete("/admin/login-sessions/{sid}")
+def cancel_login_session(sid: str, _=Depends(auth)):
+    info = LOGIN_IMPORT_MANAGER.cancel_session(sid)
+    if info is None:
+        raise HTTPException(404, "登录会话不存在")
+    _record_audit("login_session_cancelled", "手动取消网页登录会话", target=sid)
+    return {"ok": True, "session": info}
+
+
+@app.get("/login-import/{token}", response_class=HTMLResponse)
+def login_import_page(token: str, request: Request):
+    ip = _client_ip(request)
+    _check_auth_fail_limit(ip)
+    _enforce_ip_access(ip)
+    sess = LOGIN_IMPORT_MANAGER.get_by_token(token)
+    if not sess:
+        _record_auth_fail(ip)
+        return HTMLResponse(
+            "<!doctype html><meta charset=utf-8><body style='background:#080c15;color:#edf1f9;font-family:system-ui;padding:40px'>"
+            "<h2>登录导入链接无效或已失效</h2><p>请返回管理台重新生成导入链接。</p><a href='/admin' style='color:#60a5fa'>← 返回管理台</a></body>",
+            status_code=404,
+            headers={"Cache-Control": "no-store"},
+        )
+    if sess.status in ("expired", "cancelled", "error"):
+        return HTMLResponse(
+            _login_import_html(token, sess.public_info()),
+            status_code=410,
+            headers={"Cache-Control": "no-store"},
+        )
+    return HTMLResponse(
+        _login_import_html(token, sess.public_info()),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _ws_origin_allowed(websocket: WebSocket) -> bool:
+    origin = str(websocket.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    from urllib.parse import urlsplit
+    po = urlsplit(origin)
+    if po.scheme not in ("http", "https") or not po.netloc:
+        return False
+    host = str(websocket.headers.get("host") or "").strip().lower()
+    if po.netloc.lower() == host:
+        return True
+    if _origins and _origins != ["*"]:
+        return origin.rstrip("/") in {o.rstrip("/") for o in _origins}
+    return False
+
+
+@app.websocket("/ws/login-import/{token}")
+async def login_import_ws(websocket: WebSocket, token: str):
+    ip = _client_ip_from_scope(websocket.scope)
+    try:
+        _check_auth_fail_limit(ip)
+        _enforce_ip_access(ip)
+    except HTTPException:
+        await websocket.close(code=4403)
+        return
+    if not _ws_origin_allowed(websocket):
+        await websocket.close(code=4403)
+        return
+    sess = LOGIN_IMPORT_MANAGER.get_by_token(token)
+    if not sess:
+        _record_auth_fail(ip)
+        await websocket.close(code=4404)
+        return
+    if sess.status in ("expired", "cancelled", "error"):
+        await websocket.close(code=4410)
+        return
+
+    await websocket.accept()
+    if sess.status == "imported":
+        await websocket.send_json({"type": "status", "session": sess.public_info()})
+        await websocket.close(code=1000)
+        return
+
+    ws_id = sess.claim_ws_slot()
+    loop = asyncio.get_running_loop()
+    ev = asyncio.Event()
+    sess.add_listener(loop, ev)
+
+    async def _sender():
+        last_seq = 0
+        last_status_sig = None
+        while sess.is_active_ws(ws_id):
+            info = sess.public_info()
+            sig = (info["status"], info["current_url"], info["error"], bool(info["result"]))
+            if sig != last_status_sig:
+                last_status_sig = sig
+                await websocket.send_json({"type": "status", "session": info})
+            frame = sess.latest_frame()
+            if frame and frame["seq"] > last_seq:
+                last_seq = frame["seq"]
+                await websocket.send_json({
+                    "type": "frame",
+                    "seq": frame["seq"],
+                    "data": frame["data"],
+                    "width": frame["width"],
+                    "height": frame["height"],
+                })
+            if sess.is_terminal:
+                break
+            ev.clear()
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=15.0)
+            except asyncio.TimeoutError:
+                pass
+        # Flush final terminal state to this socket if still current.
+        if sess.is_terminal:
+            try:
+                await websocket.send_json({"type": "status", "session": sess.public_info()})
+            except Exception:
+                pass
+
+    async def _receiver():
+        while sess.is_active_ws(ws_id) and not sess.is_terminal:
+            raw = await websocket.receive_text()
+            if len(raw) > MAX_WS_MSG_BYTES:
+                continue
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            mtype = str(msg.get("type") or "")
+            if mtype == "mouse":
+                payload = {
+                    "type": msg.get("action") or "",
+                    "x": msg.get("x"),
+                    "y": msg.get("y"),
+                    "button": msg.get("button"),
+                    "clickCount": msg.get("clickCount", 1),
+                    "modifiers": msg.get("modifiers", 0),
+                    "deltaX": msg.get("deltaX", 0),
+                    "deltaY": msg.get("deltaY", 0),
+                }
+                await asyncio.to_thread(sess.dispatch_mouse, payload)
+            elif mtype == "key":
+                payload = {
+                    "type": msg.get("action") or "",
+                    "key": msg.get("key") or "",
+                    "code": msg.get("code") or "",
+                    "keyCode": msg.get("keyCode", 0),
+                    "text": msg.get("text") or "",
+                    "modifiers": msg.get("modifiers", 0),
+                }
+                await asyncio.to_thread(sess.dispatch_key, payload)
+            elif mtype == "text":
+                await asyncio.to_thread(sess.insert_text, str(msg.get("text") or ""))
+            elif mtype == "action":
+                await asyncio.to_thread(sess.perform_action, str(msg.get("action") or ""))
+
+    send_task = asyncio.create_task(_sender())
+    recv_task = asyncio.create_task(_receiver())
+    try:
+        done, pending = await asyncio.wait({send_task, recv_task}, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            try:
+                task.result()
+            except (WebSocketDisconnect, asyncio.CancelledError):
+                pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        sess.remove_listener(loop, ev)
+        for task in (send_task, recv_task):
+            if not task.done():
+                task.cancel()
+
+
 @app.get("/portal", response_class=HTMLResponse)
 def portal_page():
     return HTMLResponse(_portal_html(), headers={"Cache-Control": "no-store"})
@@ -12313,6 +12849,7 @@ REPO_URL = f"https://github.com/{REPO_SLUG}"
 MANAGED_DEPLOYMENT = os.environ.get("MUSE2API_MANAGED_DEPLOYMENT", "0") == "1"
 TRACKED_REPO_PATHS = [
     "app.py", "engine.py", "store.py", "cdp.py", "config.py", "proxy.py",
+    "login_import.py",
     "generation_timing.py", "thumbnails.py", "GENERATION_QUEUE.md", "VERSION_REPORTING.md",
     "admin.html", "README.md", "version.json", "requirements.txt",
     "Dockerfile", "docker-compose.yml", ".env.example", ".gitignore",
@@ -12996,6 +13533,10 @@ async def _shutdown():
         pass
     try:
         store.flush_api_keys()
+    except Exception:
+        pass
+    try:
+        LOGIN_IMPORT_MANAGER.close_all()
     except Exception:
         pass
     engine.stop()

@@ -1,7 +1,7 @@
 services:
   muse2api:
     build: .
-    image: ${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.20.1}
+    image: ${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.21.0}
     container_name: muse2api
     init: true
     restart: always
@@ -46,6 +46,8 @@ services:
       - GITHUB_PROXY_PREFIX=${GITHUB_PROXY_PREFIX:-}
       - GITHUB_UPDATE_PROXY=${GITHUB_UPDATE_PROXY:-}
       - MUSE2API_GITHUB_TIMEOUT=${MUSE2API_GITHUB_TIMEOUT:-12}
+      - MUSE2API_LOGIN_IMPORT_MAX_SESSIONS=${MUSE2API_LOGIN_IMPORT_MAX_SESSIONS:-2}
+      - MUSE2API_LOGIN_IMPORT_TTL=${MUSE2API_LOGIN_IMPORT_TTL:-300}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18610/healthz', timeout=5).close()"]
       interval: 30s

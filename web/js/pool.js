@@ -800,6 +800,7 @@ async function loadProxies(){
     const d = await api('/admin/proxies');
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     _proxies = d.proxies || [];
+    if (typeof renderWebLoginProxySelect === 'function') renderWebLoginProxySelect();
     if ($('proxyPoolCount')) $('proxyPoolCount').textContent = _proxies.length;
     if (!_proxies.length){
       body.innerHTML = '<tr><td colspan="5" class="empty">暂无代理，可在上方粘贴 HTTP / SOCKS5 代理链接导入。</td></tr>';

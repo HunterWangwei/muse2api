@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.20.1-4f8cff)](https://github.com/hetun925/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.21.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -20,7 +20,7 @@
 
 MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态接口网关。它通过 Chromium 与 CDP 协议驱动 `muse.ai` 网页会话，对外暴露标准的 `/v1` HTTP 接口，让 OpenAI SDK、Codex 兼容客户端、LangChain、New API、One API 以及自研应用直接调用文本对话、图片生成/编辑和视频生成能力。
 
-服务内置完整的账号池、独立代理、Cookie 自动续签、额度冷却与故障转移、任务队列、媒体文件存储、缩略图管理和深色 Web 控制台，并提供 Chrome / Edge 扩展与油猴脚本两种一键导号方式。Docker 镜像与 Compose 配置同时适配国内服务器和飞牛 NAS（fnOS）网络环境。
+服务内置完整的账号池、独立代理、Cookie 自动续签、额度冷却与故障转移、任务队列、媒体文件存储、缩略图管理和深色 Web 控制台，并提供 Chrome / Edge 扩展、油猴脚本以及**零插件网页直接登录导入**（隔离 Chromium 实时画面）等多种导号方式。Docker 镜像与 Compose 配置同时适配国内服务器和飞牛 NAS（fnOS）网络环境。
 
 > **使用声明**
 > - MUSE2API 是独立的社区开源项目，与 Muse、Meta 没有任何隶属、授权或官方合作关系。
@@ -70,9 +70,15 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.20.1
+## 当前版本：v1.21.0
 
-> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.20.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.20.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.21.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.20.1`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+
+### v1.21.0 方式四：网页直接登录导入（零插件隔离 Chromium 实时画面）
+- **镜像标签**：`ghcr.io/hetun925/muse2api:1.21.0`（同步 `v1.21.0`、`latest`）
+- **核心能力**：管理台「获取 Cookie」新增 **方式四：网页直接登录导入**。点击生成临时导入链接并在独立 `BrowserContext` 实时画面中登录 `muse.ai` 后，服务端自动抓取完整 `httpOnly` Cookie（含 `__Host-hatch_one_tap` 免密续签令牌）、校验会话并自动入库，完成后立即销毁临时会话。
+- **架构与交互**：新增 `login_import.py`，复用现有 Chromium + CDP Screencast 与原生 FastAPI WebSocket（零新增依赖），支持独立代理/账号分组绑定、快捷文本/粘贴输入栏、鼠标/键盘/触控转发、401 自动重试与待分配工作区自动入库；补齐 `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS`（1–4，默认 2）与 `MUSE2API_LOGIN_IMPORT_TTL`（60–900 秒，默认 300）配置。
+- **安全加固**：`POST /admin/login-sessions` 与 `DELETE /admin/login-sessions/{sid}` 仅限管理员主密钥调用；`/login-import/{token}` 零内联 `onclick=`、`Cache-Control: no-store`、`X-Frame-Options: DENY`；`/ws/login-import/{token}` 强制同源 `Origin` 与 IP 访问限制，日志自动脱敏临时令牌，接口与 WebSocket 均不回传明文 Cookie。
 
 ### v1.20.1 五轮全站深度体检与缺陷修复（引擎、存储、核心接口、安全管理台、前端工具与部署）
 - **镜像标签**：`ghcr.io/hetun925/muse2api:1.20.1`（同步 `v1.20.1`、`latest`）
@@ -378,7 +384,7 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hetun925/muse2api:1.20.1`
+默认镜像：`ghcr.io/hetun925/muse2api:1.21.0`
 
 > **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u hetun925`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。关联仓库的 CI 已配置 `GHCR_TOKEN`：推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release。
 >
@@ -427,7 +433,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.20.1}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.21.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-hetun925/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -454,7 +460,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.20.1
+MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.21.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -617,6 +623,17 @@ deploy\windows\muse2api.bat stop
 <https://raw.githubusercontent.com/hetun925/muse2api/main/tools/muse2api_cookie_importer.user.js>
 
 安装后打开已登录的 `muse.ai` 页面，点击页面悬浮按钮打开面板，填入服务地址和 API Key 后导入。必需的会话 Cookie 是 `hatch_sess`；缺少它时请先完成官网登录。
+
+### 方式 C：网页直接登录导入（管理台「方式四」，零插件）
+
+适合不想安装浏览器扩展或本机脚本的环境（移动端、无插件浏览器、远程服务器）：
+
+1. 在管理台进入 **获取 Cookie → 方式四：网页直接登录导入**，可选填写账号标签、代理与分组。
+2. 点击 **生成导入链接并打开登录页**（仅管理员主密钥可用；链接默认 300 秒有效）。
+3. 在打开的临时登录页面中直接完成 `muse.ai` 登录（推荐使用邮箱验证码登录，可通过底部快捷输入栏粘贴）。
+4. 登录成功后服务端自动抓取完整 `httpOnly` Cookie、校验并入库，随后立即销毁临时浏览器会话。
+
+> 并发会话数与链接有效期可通过 `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS`（默认 `2`，范围 `1–4`）和 `MUSE2API_LOGIN_IMPORT_TTL`（默认 `300`，范围 `60–900`）调整。
 
 ### 常见账号状态与排查
 
@@ -824,7 +841,7 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.20.1` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.21.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |
@@ -848,6 +865,8 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | `MUSE2API_REF_IMAGE_PRIVATE_FETCH` | `0` | 设为 `1` 允许抓取内网/本机参考 URL（高风险，仅可信环境） |
 | `MUSE2API_ESTIMATE_USAGE` | `0` | 设为 `1` 对对话接口按字符粗估 `usage` 并加 `X-Muse2api-Usage: estimated` 响应头 |
 | `MUSE2API_TOOL_PROTOCOL` | `0` | 设为 `1` 开启工具调用协议适配注入与解析（默认关闭，避免模型拒绝伪工具调用） |
+| `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS` | `2` | 网页直接登录导入最大并发临时会话数（范围 `1–4`） |
+| `MUSE2API_LOGIN_IMPORT_TTL` | `300` | 网页直接登录导入链接有效期秒数（范围 `60–900`） |
 | `MUSE2API_CORS_ORIGINS` | `*` | 跨域允许来源，多个用英文逗号分隔；如需限制网页跨域来源可显式配置 |
 | `MUSE2API_DOWNLOAD_TEMP_TTL` | `7200` | 下载临时目录保留秒数（最小 600 秒） |
 | `MUSE2API_MEDIA_RETENTION_DAYS` | `0` | 媒体自动清理天数，`0` 表示永不自动删除 |
@@ -943,6 +962,7 @@ python tools/build_admin.py --check
 ```text
 app.py                      FastAPI 入口、OpenAI/Anthropic 接口、账号池调度、管理 API 与更新器
 engine.py                   Chromium CDP 引擎、页面交互、One-Tap 续签、素材上传与媒体提取
+login_import.py             隔离 Chromium CDP Screencast 网页直接登录导入会话管理器
 store.py                    账号、Cookie 快照、任务记录与配额冷却持久化（带锁保护）
 config.py                   环境变量加载、默认配置、浏览器路径自动探测与目录初始化
 proxy.py                    账号独立 HTTP / SOCKS5 / SOCKS5h 代理支持

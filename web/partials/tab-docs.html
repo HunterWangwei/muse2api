@@ -198,6 +198,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
           <tr><td class="mono">POST /admin/webhook/deliveries/{id}/replay</td><td>Webhook 投递重放</td><td>单任务回调支持 HMAC-SHA256 签名、瞬时故障重试与投递记录；历史投递可脱敏重放（重放前再次执行完整 SSRF 校验）</td></tr>
           <tr><td class="mono">GET /admin/templates/export<br>POST /admin/templates/import</td><td>模板包导入导出</td><td>导出/导入 <code>muse2api-templates-v1</code> JSON 模板包（支持 merge 更新与 replace 替换自定义模板）</td></tr>
           <tr><td class="mono">GET /admin/summary<br>GET /readyz?detail=1</td><td>外部监控与看板</td><td>只读综合运维快照（账号、任务、子密钥、联邦节点、24h 用量、缓存命中率与体检分）</td></tr>
+          <tr><td class="mono">POST /admin/login-sessions<br>GET /login-import/{token}</td><td>网页直接登录导入</td><td>创建隔离 Chromium 实时画面登录会话并返回临时导入链接；登录后自动抓 Cookie 验证入库（仅管理员主密钥可创建）</td></tr>
         </tbody>
       </table></div>
       <div class="hint" style="margin-top:8px">

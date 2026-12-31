@@ -1,0 +1,153 @@
+/* ================= 方式四：网页直接登录导入 ================= */
+let _wlSessionId = '';
+let _wlPollTimer = null;
+
+function renderWebLoginProxySelect(){
+  const sel = $('wlProxySel');
+  if (!sel) return;
+  const prev = sel.value;
+  const list = (typeof _proxies !== 'undefined' && Array.isArray(_proxies)) ? _proxies : [];
+  const opts = [`<option value="">${LANG === 'en' ? 'Default network (no proxy)' : '默认网络（不使用代理）'}</option>`];
+  for (const p of list) {
+    if (p.enabled === false) continue;
+    const srv = p.proxy?.server || '';
+    const text = srv ? `${p.name} (${srv})` : p.name;
+    opts.push(`<option value="${esc(p.id)}">${esc(text)}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+  const vn = $('wlViewerNote');
+  if (vn) vn.style.display = (typeof currentRole !== 'undefined' && currentRole === 'viewer') ? '' : 'none';
+}
+
+function resetWebLoginUi(){
+  if (_wlPollTimer) { clearTimeout(_wlPollTimer); _wlPollTimer = null; }
+  _wlSessionId = '';
+  if ($('wlLinkBox')) $('wlLinkBox').style.display = 'none';
+  if ($('wlLinkUrl')) $('wlLinkUrl').value = '';
+  if ($('wlOpenLink')) $('wlOpenLink').href = '#';
+  if ($('wlStatusBox')) $('wlStatusBox').innerHTML = '';
+  if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
+  if ($('btnStartWebLogin')) {
+    $('btnStartWebLogin').disabled = false;
+    $('btnStartWebLogin').textContent = LANG === 'en' ? '🚀 Create Link & Open Login Page' : '🚀 生成导入链接并打开登录页';
+  }
+}
+
+function _renderWebLoginStatus(s){
+  const box = $('wlStatusBox');
+  if (!box || !s) return;
+  const ttl = Math.max(0, Number(s.ttl_left || 0));
+  const mm = String(Math.floor(ttl / 60)).padStart(2, '0');
+  const ss = String(ttl % 60).padStart(2, '0');
+  if (s.status === 'imported' && s.result) {
+    const r = s.result;
+    box.innerHTML = `<span class="badge ok">✓ 已自动导入</span> ` +
+      `<b>${esc(r.label || '')}</b> (<code class="mono">${esc(r.id || '')}</code>) · ` +
+      `${LANG === 'en' ? 'Cookies' : 'Cookie'}: <b>${esc(r.cookie_count || 0)}</b>` +
+      (r.one_tap_ready ? ` · <span style="color:var(--ok)">${LANG === 'en' ? 'One-Tap ready' : '免密续签已就绪'}</span>` : '');
+  } else if (s.status === 'ready' || s.status === 'starting') {
+    box.innerHTML = `<span class="badge warn">${LANG === 'en' ? 'Waiting for login' : '等待网页登录'}</span> ` +
+      `<span class="mono">${mm}:${ss}</span> · ${LANG === 'en' ? 'Finish login in the opened tab to auto-import.' : '请在打开的登录页完成登录，成功后将自动入库。'}`;
+  } else if (s.status === 'importing') {
+    box.innerHTML = `<span class="badge warn">${LANG === 'en' ? 'Verifying & importing…' : '正在验证并导入…'}</span>`;
+  } else {
+    box.innerHTML = `<span class="badge bad">${esc(s.status || 'stopped')}</span> ${esc(s.error || '')}`;
+  }
+}
+
+async function pollWebLoginSession(sid, myGen){
+  if (!sid || sid !== _wlSessionId) return;
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+  try{
+    const d = await api('/admin/login-sessions/' + encodeURIComponent(sid));
+    if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    const s = d && d.session;
+    if (!s) return;
+    _renderWebLoginStatus(s);
+    if (s.status === 'imported') {
+      _wlPollTimer = null;
+      _wlSessionId = '';
+      if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
+      if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
+      toast(`✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`, 'ok');
+      if (typeof loadPool === 'function') loadPool();
+      return;
+    }
+    if (['cancelled', 'expired', 'error'].includes(s.status)) {
+      _wlPollTimer = null;
+      _wlSessionId = '';
+      if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
+      if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
+      return;
+    }
+  }catch(_){
+    if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+  }
+  _wlPollTimer = setTimeout(() => pollWebLoginSession(sid, myGen), 2000);
+}
+
+async function startWebLoginImport(){
+  const btn = $('btnStartWebLogin');
+  if (!btn || btn.disabled) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  const label = ($('wlLabel')?.value || '').trim();
+  const proxy_id = ($('wlProxySel')?.value || '').trim();
+  const groups = ($('wlGroups')?.value || '').split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const payload = {};
+  if (label) payload.label = label;
+  if (proxy_id) payload.proxy_id = proxy_id;
+  if (groups.length) payload.groups = groups;
+  btn.disabled = true;
+  btn.textContent = LANG === 'en' ? 'Starting browser session…' : '正在启动隔离登录会话…';
+  try{
+    const r = await api('/admin/login-sessions', {method: 'POST', body: JSON.stringify(payload)});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    if (_wlPollTimer) { clearTimeout(_wlPollTimer); _wlPollTimer = null; }
+    const s = r.session || {};
+    _wlSessionId = s.id || '';
+    const rel = r.import_path || ('/login-import/' + encodeURIComponent(r.token || ''));
+    const url = /^https?:\/\//i.test(r.import_url || '') ? r.import_url : (location.origin + rel);
+    if ($('wlLinkUrl')) $('wlLinkUrl').value = url;
+    if ($('wlOpenLink')) $('wlOpenLink').href = url;
+    if ($('wlLinkBox')) $('wlLinkBox').style.display = 'block';
+    if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = _wlSessionId ? '' : 'none';
+    _renderWebLoginStatus(s);
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      toast('浏览器拦截了新标签弹窗，请点击下方「打开登录导入页」链接', 'warn');
+    } else {
+      toast('已生成并打开网页登录导入页，登录后将自动入库', 'ok');
+    }
+    if (_wlSessionId) {
+      _wlPollTimer = setTimeout(() => pollWebLoginSession(_wlSessionId, myGen), 2000);
+    }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('启动网页登录导入失败：' + e.message, 'bad');
+  }finally{
+    if (typeof _sessionGen === 'undefined' || _sessionGen === myGen) {
+      btn.disabled = false;
+      btn.textContent = LANG === 'en' ? '🚀 Create Link & Open Login Page' : '🚀 生成导入链接并打开登录页';
+    }
+  }
+}
+
+async function cancelWebLoginImport(){
+  const sid = _wlSessionId;
+  if (!sid) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  try{
+    await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('已取消当前网页登录会话', 'ok');
+    resetWebLoginUi();
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('取消失败：' + e.message, 'bad');
+  }
+}
+
+function copyWebLoginUrl(){
+  if (typeof copyEl === 'function') copyEl('wlLinkUrl');
+}

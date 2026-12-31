@@ -917,6 +917,27 @@ const I18N_EN = {
   "暂无调用数据": "No usage data",
   "暂无数据": "No data",
   "尚未推送过日报": "Daily digest not sent yet",
+  /* v1.21.0 Option 4 Web Login Import translations */
+  "安装浏览器扩展、手动复制、本机脚本或网页直接登录导入 muse.ai 登录态。": "Install the browser extension, copy manually, use the CLI script, or sign in directly via web page to import muse.ai cookies.",
+  "方式四：网页直接登录导入": "Option 4: Web Login Import",
+  "● 零插件 · 点击链接直接登录": "● No extension · Click link to sign in",
+  "账号标签（可选）": "Account label (optional)",
+  "例如 muse-web-01（留空自动生成）": "e.g. muse-web-01 (auto if empty)",
+  "登录代理（可选）": "Login proxy (optional)",
+  "默认网络（不使用代理）": "Default network (no proxy)",
+  "账号分组（可选，逗号分隔）": "Account groups (optional, comma-separated)",
+  "例如 vip, us-node": "e.g. vip, us-node",
+  "🚀 生成导入链接并打开登录页": "🚀 Create Link & Open Login Page",
+  "取消当前登录会话": "Cancel Active Session",
+  "打开登录导入页 ↗": "Open Login Import Page ↗",
+  "只读观察者模式无法发起网页登录导入，请使用管理员主密钥登录。": "Viewer mode cannot start web login import. Sign in with the admin master key.",
+  "网页直接登录导入": "Web Login Import",
+  "创建隔离 Chromium 实时画面登录会话并返回临时导入链接；登录后自动抓 Cookie 验证入库（仅管理员主密钥可创建）": "Creates an isolated Chromium screencast login session and returns a temporary import link; auto-captures, verifies, and imports cookies after login (master key only)",
+  "✓ 已自动导入": "✓ Auto-imported",
+  "浏览器拦截了新标签弹窗，请点击下方「打开登录导入页」链接": "Popup blocked by browser; click the Open Login Import Page link below.",
+  "已生成并打开网页登录导入页，登录后将自动入库": "Login import link created and opened; account will be imported automatically after login.",
+  "已取消当前网页登录会话": "Cancelled active web login session.",
+  "取消失败：": "Cancel failed:",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -942,6 +963,8 @@ const I18N_EN_HTML = {
   "model-alias-hint": "\n        <b>Any model name works</b>: common names (<code>gpt-4o</code>, <code>gpt-5</code>,\n        <code>claude-sonnet-4</code>, <code>deepseek-chat</code>, <code>gemini-2.5-pro</code>, etc.)\n        are mapped to the matching capability automatically; unknown names are passed through unchanged. muse.ai routes automatically anyway,\n        so the result is the same.\n      ",
   "tool-calls-hint": "\n        <b>About the \"tool calling\" limitation (important, tested):</b><br>\n        The muse.ai web assistant has an explicit alignment policy that refuses to \"output fake tool-call JSON\". Its actual reply in testing was\n        \"I won't output 'fake tool calls' in this JSON format — I don't have a get_weather tool.\"\n        Three prompt protocols with different wording and placement were tried, and all failed.<br>\n        So: <b>autonomous agent modes</b> that depend on <code>tool_calls</code> (reading/writing files, running commands, etc.) can't be supported;\n        but all <b>Q&amp;A-style</b> usage (chat, coding, explaining, translating, summarizing, images, videos) <b>works fully</b>.<br>\n        If a client sends a <code>tools</code> field anyway, the API won't error: it ignores the tool declarations and answers as a normal chat.\n      ",
   "col-enabled": "Enabled",
+  "weblogin-hint": "No browser extension or local script needed: the server starts an isolated browser session and generates a temporary login link. Open the link and sign in to <code>muse.ai</code>; full cookies (including <code>httpOnly</code> sessions and One-Tap renewal tokens) are captured, verified, and imported automatically, and the temporary session is closed afterward.",
+  "weblogin-tip": "<b>Email OTP login</b> is recommended (use the quick text/paste bar at the bottom). If a CAPTCHA appears, click through it directly on the screen. If a proxy is selected, login traffic uses that proxy egress.",
 };
 /* 含变量的文案：[正则源码, 替换串]，按顺序匹配整段文本 */
 const I18N_EN_PATTERNS = ([
@@ -1098,6 +1121,9 @@ const I18N_EN_PATTERNS = ([
   ["连续失败触发熔断至 (.*)", "Circuit opened until $1 after consecutive failures"],
   ["原因：(.*)", "Reason: $1"],
   ["上次日报发送日期：(.*)", "Last digest sent: $1"],
+  ["启动网页登录导入失败：(.*)", "Failed to start web login import: $1"],
+  ["取消失败：(.*)", "Cancel failed: $1"],
+  ["✓ 网页登录导入成功：(.*)", "✓ Web login import succeeded: $1"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;

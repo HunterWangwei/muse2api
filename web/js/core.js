@@ -83,6 +83,7 @@ function resetSessionState(){
   if ($('updateBanner')) $('updateBanner').classList.remove('show');
   if ($('repoCommitsBox')) $('repoCommitsBox').innerHTML = '';
   if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
+  if (typeof resetWebLoginUi === 'function') resetWebLoginUi();
   if (typeof taskHistoryTotal !== 'undefined') taskHistoryTotal = 0;
   realKey = '';
   keyShown = false;
@@ -342,6 +343,7 @@ function setCookieOpt(opt){
     m.classList.toggle('active', m.dataset.coptMeta === opt);
   });
   if (opt === 'cli' && $('inBase')) $('cmdText').textContent = buildCmd($('inBase').value);
+  if (opt === 'weblogin' && typeof renderWebLoginProxySelect === 'function') renderWebLoginProxySelect();
 }
 document.querySelectorAll('nav.tabs button').forEach(b => {
   b.onclick = () => {

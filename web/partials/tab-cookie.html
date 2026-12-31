@@ -6,7 +6,7 @@
       </div>
       <div>
         <h1>获取 Cookie</h1>
-        <p class="page-sub">安装浏览器扩展、手动复制或使用本机脚本导入 muse.ai 登录态。</p>
+        <p class="page-sub">安装浏览器扩展、手动复制、本机脚本或网页直接登录导入 muse.ai 登录态。</p>
       </div>
     </div>
 
@@ -25,11 +25,16 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>方式三：粘贴导入 / 本机脚本</span>
           </button>
+          <button type="button" class="subtab" role="tab" aria-selected="false" data-copt="weblogin" onclick="setCookieOpt('weblogin')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span>方式四：网页直接登录导入</span>
+          </button>
         </div>
         <div class="subtabs-meta">
           <span class="badge ok copt-meta active" data-copt-meta="ext">● 推荐 · 零命令行 · 全平台</span>
           <span class="badge mute copt-meta" data-copt-meta="manual">零安装 · 兜底</span>
           <span class="badge info copt-meta" data-copt-meta="cli">进阶</span>
+          <span class="badge ok copt-meta" data-copt-meta="weblogin">● 零插件 · 点击链接直接登录</span>
         </div>
       </div>
 
@@ -215,6 +220,50 @@
         <div class="hint" style="margin-top:8px;margin-bottom:0">
           ③ 在弹出的浏览器窗口里登录 muse.ai → 脚本自动抓取并上传 → 自动关窗。
         </div>
+      </div>
+
+      <!-- 方式四：网页直接登录导入 -->
+      <div class="copt-panel" data-copt-panel="weblogin" role="tabpanel">
+        <div class="hint" data-i18n="weblogin-hint">
+          无需安装浏览器扩展或本机脚本：服务端会启动一个独立隔离的浏览器会话并生成临时登录链接。
+          点击打开链接完成 <code>muse.ai</code> 登录后，系统会自动抓取完整 Cookie（含 <code>httpOnly</code> 会话与 One-Tap 续签令牌）并导入账号池，完成后自动销毁临时会话。
+        </div>
+        <div class="callout-warn" style="margin-bottom:14px" data-i18n="weblogin-tip">
+          推荐使用<b>邮箱验证码登录</b>（支持底部快速输入/粘贴文字）。如遇人机验证，直接在登录画面中手动点击通过即可；若开启了代理，本次登录会走所选代理出口。
+        </div>
+        <div class="admin-only">
+          <div class="row" style="margin-bottom:12px">
+            <div>
+              <label for="wlLabel">账号标签（可选）</label>
+              <input type="text" id="wlLabel" maxlength="80" placeholder="例如 muse-web-01（留空自动生成）">
+            </div>
+            <div>
+              <label for="wlProxySel">登录代理（可选）</label>
+              <select id="wlProxySel">
+                <option value="">默认网络（不使用代理）</option>
+              </select>
+            </div>
+            <div>
+              <label for="wlGroups">账号分组（可选，逗号分隔）</label>
+              <input type="text" id="wlGroups" placeholder="例如 vip, us-node">
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="primary-lg" id="btnStartWebLogin" onclick="startWebLoginImport()">🚀 生成导入链接并打开登录页</button>
+            <button type="button" class="danger" id="btnCancelWebLogin" style="display:none" onclick="cancelWebLoginImport()">取消当前登录会话</button>
+          </div>
+          <div id="wlLinkBox" style="display:none;margin-top:14px;padding:12px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2)">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+              <a id="wlOpenLink" class="btnlike" href="#" target="_blank" rel="noopener noreferrer">打开登录导入页 ↗</a>
+              <div class="copyline" style="flex:1;min-width:220px">
+                <input type="text" id="wlLinkUrl" readonly>
+                <button type="button" class="ghost mini" onclick="copyWebLoginUrl()">复制链接</button>
+              </div>
+            </div>
+            <div id="wlStatusBox" class="hint" style="margin:0"></div>
+          </div>
+        </div>
+        <div class="hint" id="wlViewerNote" style="display:none;margin-top:10px">只读观察者模式无法发起网页登录导入，请使用管理员主密钥登录。</div>
       </div>
     </div>
 
