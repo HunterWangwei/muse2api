@@ -191,9 +191,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.21.1")
+            return str(json.load(handle).get("version") or "1.21.2")
     except Exception:
-        return "1.21.1"
+        return "1.21.2"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3931,7 +3931,10 @@ def _s3_validate_endpoint(raw_url: str, *, fail_on_dns: bool = False) -> str:
         return ""
     if any(ch.isspace() for ch in url):
         raise HTTPException(400, "S3 Endpoint 包含非法空白字符")
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise HTTPException(400, "S3 Endpoint URL 格式无效") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "S3 Endpoint 仅支持 http:// 或 https://")
     if parsed.query or parsed.fragment:
@@ -6890,7 +6893,7 @@ def admin_audit(limit: int = 50, category: str = "", q: str = "", _=Depends(auth
 
 @app.get("/admin/logs")
 def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth_readonly)):
-    safe_limit = max(1, min(int(limit or 100), 300))
+    safe_limit = 100 if isinstance(limit, bool) else max(1, min(int(limit or 100), 300))
     lvl = (level or "").strip().upper()
     if lvl in ("", "ALL"):
         lvl = ""
@@ -6920,7 +6923,10 @@ def _validate_webhook_url(raw_url: str) -> str:
         raise HTTPException(400, "请填写 Webhook URL")
     if any(ch.isspace() for ch in url):
         raise HTTPException(400, "Webhook URL 包含非法字符")
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise HTTPException(400, "Webhook URL 格式无效") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(400, "Webhook URL 仅支持 http:// 或 https://")
     try:
@@ -8430,7 +8436,12 @@ def _disable_expired_accounts_sync() -> dict:
             if not acc.get("enabled", True):
                 continue
             exp_at = acc.get("expires_at")
-            if not exp_at or int(exp_at) > now:
+            if not exp_at or isinstance(exp_at, bool):
+                continue
+            try:
+                if int(exp_at) > now:
+                    continue
+            except (TypeError, ValueError):
                 continue
             aid = acc["id"]
             if aid in busy:
@@ -12220,10 +12231,16 @@ def _canvas_available() -> bool:
 def _safe_canvas_url(raw: str) -> str:
     from urllib.parse import urlsplit
     u = str(raw or "").strip()
-    if not u:
+    if not u or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in u):
         return ""
-    p = urlsplit(u)
-    if p.scheme in ("http", "https") and p.hostname:
+    try:
+        p = urlsplit(u)
+        port = p.port
+    except ValueError:
+        return ""
+    if (p.scheme in ("http", "https") and p.hostname
+            and p.username is None and p.password is None
+            and (port is None or 1 <= port <= 65535)):
         return u
     return ""
 

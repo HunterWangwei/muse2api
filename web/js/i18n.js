@@ -981,6 +981,22 @@ const I18N_EN = {
   "维护与日报设置已保存": "Maintenance and digest settings saved",
   "诊断快照已下载": "Diagnostics snapshot downloaded",
   "请填写节点 Base URL 与 API Key": "Enter node Base URL and API Key",
+  /* v1.21.2 dialog confirm/prompt EN translations */
+  "输入新的管理员主 API Key（至少 8 位可见 ASCII 字符，不含空格）：": "Enter new admin master API Key (at least 8 visible ASCII characters, no spaces):",
+  "可选：延长有效期天数（留空或 0 表示不延长）：": "Optional: extend expiration by days (leave empty or 0 for no change):",
+  "输入标签（多个用逗号分隔，追加模式）：": "Enter tags (comma-separated, appended):",
+  "修改模板名称：": "Edit template name:",
+  "修改提示词内容：": "Edit prompt text:",
+  "模板类型（chat / image / video）：": "Template type (chat / image / video):",
+  "请输入模板提示词内容：": "Enter template prompt text:",
+  "确定删除该自定义模板？": "Delete this custom template?",
+  "输入账号分组标签（逗号分隔，如 vip, us-node；留空清空）：": "Enter account group tags (comma-separated, e.g. vip, us-node; empty to clear):",
+  "输入账号备注（留空可清空）：": "Enter account note (leave empty to clear):",
+  "确定从代理池删除该代理？": "Delete this proxy from the pool?",
+  "确定导出包含明文 Cookie、子密钥与代理密码的完整备份？请妥善离线保管。": "Export full backup containing raw cookies, API keys, and proxy passwords? Store it securely offline.",
+  "覆盖导入将替换现有账号/密钥/代理/收藏配置，确定继续？": "Replace import will overwrite existing accounts, keys, proxies, and favorites. Continue?",
+  "将本地尚未同步的媒体文件补传至已启用的 S3/R2（单次最多 50 个）？": "Backfill up to 50 unsynced local media files to the enabled S3/R2 bucket?",
+  "确定删除该远端节点？": "Delete this peer node?",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -1193,6 +1209,17 @@ const I18N_EN_PATTERNS = ([
   ["添加失败：(.*)", "Add failed: $1"],
   ["补传失败：(.*)", "Backfill upload failed: $1"],
   ["读取诊断报告失败：(.*)", "Failed to load diagnostics: $1"],
+  ["确定对已选的 (\\d+) 个子密钥执行「(.*)」？", "Apply \"$2\" to the selected $1 API key(s)?"],
+  ["为 API Key「(.*)」增加积分上限（留空或 0 表示不增加）：", "Add credit limit for API Key \"$1\" (empty or 0 for no change):"],
+  ["确定轮换 API Key「(.*)」？轮换后旧密钥将立即失效，允许的模型/账号范围保持不变。", "Rotate API Key \"$1\"? The old secret stops working immediately while allowed models/accounts stay the same."],
+  ["确定删除 API Key「(.*)」？删除后使用该密钥的下游将立即失效。", "Delete API Key \"$1\"? Clients using this key will immediately fail."],
+  ["发现 (\\d+) 组重复文件（可安全清理 (\\d+) 个，释放约 ([\\d.]+) MB，保留收藏与最新副本）。确认清理？", "Found $1 duplicate group(s) ($2 safe to remove, freeing ~$3 MB; favorites and newest copies kept). Clean up?"],
+  ["确定要删除媒体文件「(.*)」？此操作无法撤销。", "Delete media file \"$1\"? This cannot be undone."],
+  ["确定要永久删除选中的 (\\d+) 个媒体文件？此操作无法撤销。", "Permanently delete the $1 selected media file(s)? This cannot be undone."],
+  ["确定逐个探测并尝试恢复当前 (\\d+) 个异常账号？", "Probe and try recovering the $1 error account(s)?"],
+  ["将为当前筛选出的 (\\d+) 个账号批量追加分组（逗号分隔）：", "Append groups to the $1 filtered account(s) (comma-separated):"],
+  ["确定删除账号「(.*)」？此操作不可撤销。", "Delete account \"$1\"? This cannot be undone."],
+  ["检测到 (\\d+) 个账号绑定了失效/禁用代理（跳过繁忙 (\\d+) 个），将轮询迁移至 (\\d+) 个健康代理。确认继续？", "Detected $1 account(s) on failed/disabled proxies ($2 busy skipped); rebalance across $3 healthy proxy(ies)?"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;

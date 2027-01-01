@@ -1329,7 +1329,7 @@ class Store:
             return copy.deepcopy(t) if t is not None else None
 
     def list_tasks(self, limit: int = 50) -> list[dict]:
-        lim = max(0, int(limit or 0))
+        lim = _safe_int(limit, 50, min_val=0)
         with _LOCK:
             items = sorted(self.tasks.values(),
                            key=lambda t: t.get("created_at") or 0, reverse=True)
@@ -1362,7 +1362,7 @@ class Store:
                 ((tid, t) for tid, t in self.tasks.items()
                  if t.get("status") not in _ACTIVE_TASK_STATUSES),
                 key=lambda kv: kv[1].get("created_at") or 0, reverse=True)
-            keep_n = max(0, int(keep or 0))
+            keep_n = _safe_int(keep, 0, min_val=0)
             keep_ids = active_ids | {tid for tid, _t in terminal[:keep_n]}
             removed = len(self.tasks) - len(keep_ids)
             if removed > 0:
@@ -1475,22 +1475,23 @@ class Store:
                         str(x).strip() for x in kw["allowed_ips"] if str(x).strip()
                     ))
                 if "rpm_limit" in kw and kw["rpm_limit"] is not None:
-                    k["rpm_limit"] = max(0, int(kw["rpm_limit"] or 0))
+                    k["rpm_limit"] = _safe_int(kw["rpm_limit"], int(k.get("rpm_limit") or 0), min_val=0)
                 if "daily_limit" in kw and kw["daily_limit"] is not None:
-                    k["daily_limit"] = max(0, int(kw["daily_limit"] or 0))
+                    k["daily_limit"] = _safe_int(kw["daily_limit"], int(k.get("daily_limit") or 0), min_val=0)
                 if "monthly_limit" in kw and kw["monthly_limit"] is not None:
-                    k["monthly_limit"] = max(0, int(kw["monthly_limit"] or 0))
+                    k["monthly_limit"] = _safe_int(kw["monthly_limit"], int(k.get("monthly_limit") or 0), min_val=0)
                 if "total_limit" in kw and kw["total_limit"] is not None:
-                    k["total_limit"] = max(0, int(kw["total_limit"] or 0))
+                    k["total_limit"] = _safe_int(kw["total_limit"], int(k.get("total_limit") or 0), min_val=0)
                 if "max_concurrency" in kw and kw["max_concurrency"] is not None:
-                    k["max_concurrency"] = max(0, int(kw["max_concurrency"] or 0))
+                    k["max_concurrency"] = _safe_int(kw["max_concurrency"], int(k.get("max_concurrency") or 0), min_val=0)
                 if "credit_limit" in kw and kw["credit_limit"] is not None:
-                    k["credit_limit"] = max(0, int(kw["credit_limit"] or 0))
+                    k["credit_limit"] = _safe_int(kw["credit_limit"], int(k.get("credit_limit") or 0), min_val=0)
                 if "default_callback_url" in kw and kw["default_callback_url"] is not None:
                     k["default_callback_url"] = str(kw["default_callback_url"] or "").strip()[:500]
                 if "expires_at" in kw:
                     val = kw["expires_at"]
-                    k["expires_at"] = int(val) if (val is not None and int(val) > 0) else None
+                    ev = _safe_int(val, 0, min_val=0) if val is not None else 0
+                    k["expires_at"] = ev if ev > 0 else None
                 if "note" in kw and kw["note"] is not None:
                     k["note"] = str(kw["note"]).strip()[:300]
                 k["updated_at"] = int(time.time())
@@ -1531,8 +1532,8 @@ class Store:
 
     def topup_api_key_credits(self, kid: str, add_credits: int = 0,
                               extend_days: int = 0) -> dict | None:
-        add_c = max(0, int(add_credits or 0))
-        ext_d = max(0, int(extend_days or 0))
+        add_c = _safe_int(add_credits, 0, min_val=0)
+        ext_d = _safe_int(extend_days, 0, min_val=0)
         with _LOCK:
             now = int(time.time())
             for k in self.api_keys:
@@ -2108,31 +2109,31 @@ class Store:
     def save_maintenance(self, cfg_dict: dict) -> dict:
         with _LOCK:
             cur = self.get_maintenance()
-            if "keepalive_interval_min" in cfg_dict:
+            if "keepalive_interval_min" in cfg_dict and not isinstance(cfg_dict["keepalive_interval_min"], bool):
                 try:
                     cur["keepalive_interval_min"] = max(5, min(1440, int(cfg_dict["keepalive_interval_min"])))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     pass
             if "daily_digest_enabled" in cfg_dict:
                 cur["daily_digest_enabled"] = bool(cfg_dict["daily_digest_enabled"])
-            if "daily_digest_hour" in cfg_dict:
+            if "daily_digest_hour" in cfg_dict and not isinstance(cfg_dict["daily_digest_hour"], bool):
                 try:
                     cur["daily_digest_hour"] = max(0, min(23, int(cfg_dict["daily_digest_hour"])))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     pass
             if "daily_quota_refresh" in cfg_dict:
                 cur["daily_quota_refresh"] = bool(cfg_dict["daily_quota_refresh"])
             if "auto_disable_expired" in cfg_dict:
                 cur["auto_disable_expired"] = bool(cfg_dict["auto_disable_expired"])
-            if "proxy_auto_disable_threshold" in cfg_dict:
+            if "proxy_auto_disable_threshold" in cfg_dict and not isinstance(cfg_dict["proxy_auto_disable_threshold"], bool):
                 try:
                     cur["proxy_auto_disable_threshold"] = max(0, min(100, int(cfg_dict["proxy_auto_disable_threshold"])))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     pass
-            if "chat_cache_ttl" in cfg_dict:
+            if "chat_cache_ttl" in cfg_dict and not isinstance(cfg_dict["chat_cache_ttl"], bool):
                 try:
                     cur["chat_cache_ttl"] = max(0, min(86400, int(cfg_dict["chat_cache_ttl"])))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     pass
             if "last_digest_date" in cfg_dict and isinstance(cfg_dict["last_digest_date"], str):
                 cur["last_digest_date"] = cfg_dict["last_digest_date"][:20]
@@ -2141,10 +2142,10 @@ class Store:
             if isinstance(cfg_dict.get("credit_weights"), dict):
                 cw = dict(cur.get("credit_weights") or {"chat": 1, "image": 5, "video": 20})
                 for ck in ("chat", "image", "video"):
-                    if ck in cfg_dict["credit_weights"]:
+                    if ck in cfg_dict["credit_weights"] and not isinstance(cfg_dict["credit_weights"][ck], bool):
                         try:
                             cw[ck] = max(0, min(10000, int(cfg_dict["credit_weights"][ck])))
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError, OverflowError):
                             pass
                 cur["credit_weights"] = cw
             self.maintenance = cur

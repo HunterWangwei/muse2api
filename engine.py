@@ -448,12 +448,24 @@ def _is_public_ip(ip) -> bool:
 def _open_public_ref_image(url: str):
     """Open one public HTTP(S) URL with DNS rebinding and redirect checks."""
     for _ in range(11):
-        parsed = urllib.parse.urlsplit(url)
+        raw_url = str(url or "")
+        if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_url):
+            raise RefImageSafetyError("参考图 URL 包含非法控制字符或空白")
+        try:
+            parsed = urllib.parse.urlsplit(raw_url)
+        except ValueError as exc:
+            raise RefImageSafetyError("参考图 URL 格式无效") from exc
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise RefImageSafetyError("参考图重定向仅允许有效的 http(s) URL")
-        if parsed.port is not None and not (1 <= parsed.port <= 65535):
+        if parsed.username is not None or parsed.password is not None:
+            raise RefImageSafetyError("参考图 URL 不允许内嵌账号密码")
+        try:
+            raw_port = parsed.port
+        except ValueError as exc:
+            raise RefImageSafetyError("参考图 URL 端口无效") from exc
+        if raw_port is not None and not (1 <= raw_port <= 65535):
             raise RefImageSafetyError("参考图 URL 端口无效")
-        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+        port = raw_port if raw_port is not None else (443 if parsed.scheme == "https" else 80)
         addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
         checked = []
         for address in addresses:
@@ -946,13 +958,36 @@ class MuseEngine:
                         cur_exp[name] = exp_ts
             return rotated
 
+        now_fallback = int(time.time())
         for c in (getattr(resp, "cookies", None) or []):
-            if getattr(c, "value", None):
-                if cur_cookies.get(c.name) != c.value and c.name not in EPHEMERAL_AUTH_COOKIES:
-                    rotated = True
-                cur_cookies[c.name] = c.value
-            if getattr(c, "expires", None):
-                cur_exp[c.name] = int(float(c.expires))
+            cname = str(getattr(c, "name", "") or "").strip()
+            if not cname:
+                continue
+            cval = getattr(c, "value", None)
+            raw_exp = getattr(c, "expires", None)
+            exp_ts = None
+            if raw_exp is not None and not isinstance(raw_exp, bool):
+                try:
+                    exp_f = float(raw_exp)
+                    if math.isfinite(exp_f) and exp_f > 0:
+                        exp_ts = int(exp_f)
+                except (TypeError, ValueError, OverflowError):
+                    exp_ts = None
+            is_del = (cval is None or cval == "") or (exp_ts is not None and exp_ts <= now_fallback)
+            if is_del:
+                if not ignore_deletions:
+                    cur_cookies.pop(cname, None)
+                    cur_exp.pop(cname, None)
+                    if deleted_keys is not None:
+                        deleted_keys.add(cname)
+                continue
+            if deleted_keys is not None:
+                deleted_keys.discard(cname)
+            if cur_cookies.get(cname) != cval and cname not in EPHEMERAL_AUTH_COOKIES:
+                rotated = True
+            cur_cookies[cname] = cval
+            if exp_ts and exp_ts > 0:
+                cur_exp[cname] = exp_ts
         return rotated
 
     @staticmethod
@@ -3120,6 +3155,8 @@ class MuseEngine:
                 for f in new:
                     fp = os.path.join(directory, f)
                     try:
+                        if os.path.islink(fp) or not os.path.isfile(fp):
+                            continue
                         candidates.append((os.path.getmtime(fp), os.path.getsize(fp), fp))
                     except FileNotFoundError:
                         continue
