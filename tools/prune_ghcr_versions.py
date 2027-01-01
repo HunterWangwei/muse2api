@@ -85,14 +85,19 @@ def collect_referenced_digests(image_repo: str, root_digests: set[str], bearer: 
                     protected.add(child)
                     queue.append(child)
         except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                continue
-            raise RuntimeError(f"Failed to inspect manifest {digest[:19]}: HTTP {exc.code}") from exc
+            try:
+                if exc.code != 404:
+                    raise
+            finally:
+                exc.close()
     return protected
 
 
 def parse_time(value: str) -> float:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    try:
+        return datetime.fromisoformat(str(value or "").replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def choose_protected_roots(versions: list[dict], keep_releases: int = 2) -> tuple[set[str], list[str]]:
@@ -112,7 +117,7 @@ def choose_protected_roots(versions: list[dict], keep_releases: int = 2) -> tupl
         tags = v.get("metadata", {}).get("container", {}).get("tags", [])
         if "latest" in tags:
             roots.add(v["name"])
-    labels = sorted(".".join(map(str, k)) for k in kept_keys)
+    labels = [".".join(map(str, k)) for k in sorted(kept_keys)]
     return roots, labels
 
 
@@ -129,12 +134,10 @@ def main() -> int:
     if not args.token:
         p.error("--token is required (or set GHCR_TOKEN / GITHUB_TOKEN)")
 
-    image_repo = f"{args.owner}/{args.package}".lower()
-    versions = list_versions("https://api.github.com", args.scope, args.owner, args.package, args.token)
+    pkg_lc = args.package.lower()
+    image_repo = f"{args.owner}/{pkg_lc}".lower()
+    versions = list_versions("https://api.github.com", args.scope, args.owner, pkg_lc, args.token)
     root_digests, kept_labels = choose_protected_roots(versions, args.keep_releases)
-    if not root_digests:
-        print(f"GHCR {image_repo}: no release or latest tags found; aborting prune for safety.", file=sys.stderr)
-        return 0
     bearer = get_bearer(args.owner, args.token, image_repo)
     protected_digests = collect_referenced_digests(image_repo, root_digests, bearer)
 
@@ -145,10 +148,10 @@ def main() -> int:
             continue
         tags = v.get("metadata", {}).get("container", {}).get("tags", [])
         age = now - parse_time(v["created_at"])
-        # Respect the grace window for untagged entries and transient sha-* tags
-        # so overlapping CI builds are never disrupted mid-push.
-        is_sha_only = bool(tags) and all(t.startswith("sha-") for t in tags)
-        if (not tags or is_sha_only) and age < args.grace_minutes * 60:
+        # Non-release tags (like sha-*) on unprotected manifests are removed
+        # immediately; untagged child/orphan entries respect the grace window.
+        grace_sec = max(0, args.grace_minutes) * 60
+        if not tags and age < grace_sec:
             continue
         to_delete.append(v)
 
@@ -167,24 +170,31 @@ def main() -> int:
         url = (
             (f"https://api.github.com/users/{owner_q}" if args.scope == "user" else f"https://api.github.com/orgs/{owner_q}")
             + "/packages/container/"
-            f"{urllib.parse.quote(args.package, safe='')}/versions/{v['id']}"
+            f"{urllib.parse.quote(pkg_lc, safe='')}/versions/{v['id']}"
         )
         for attempt in range(3):
             try:
                 _http_json(url, {"Authorization": f"Bearer {args.token}", "Accept": "application/vnd.github+json"}, method="DELETE")
                 break
             except urllib.error.HTTPError as exc:
-                if exc.code == 404:
+                code = exc.code
+                exc.close()
+                if code == 404:
                     break
-                if exc.code in (401, 403):
+                if code in (401, 403):
                     print(
-                        f"  WARN: token lacks delete:packages permission (HTTP {exc.code}); "
+                        f"  WARN: token lacks delete:packages permission (HTTP {code}); "
                         "grant delete:packages on the GHCR_TOKEN secret to enable auto-pruning. Skipping remaining deletions.",
                         file=sys.stderr,
                     )
                     return 0
                 if attempt == 2:
-                    print(f"  WARN: failed to delete {v['id']}: HTTP {exc.code}", file=sys.stderr)
+                    print(f"  WARN: failed to delete {v['id']}: HTTP {code}", file=sys.stderr)
+                else:
+                    time.sleep(2 * (attempt + 1))
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt == 2:
+                    print(f"  WARN: failed to delete {v['id']}: {exc}", file=sys.stderr)
                 else:
                     time.sleep(2 * (attempt + 1))
     return 0

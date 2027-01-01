@@ -2,7 +2,8 @@ import sys,importlib.util,json
 from types import SimpleNamespace
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-spec=importlib.util.spec_from_file_location('candidate',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+target=sys.argv[1] if len(sys.argv)>1 else str(Path(__file__).resolve().parents[1]/'engine.py')
+spec=importlib.util.spec_from_file_location('candidate',target);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 clock=[0.0]
 m.time=SimpleNamespace(time=lambda:clock[0],sleep=lambda s:clock.__setitem__(0,clock[0]+s))
 engine=object.__new__(m.MuseEngine)

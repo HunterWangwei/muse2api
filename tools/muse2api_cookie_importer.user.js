@@ -32,26 +32,27 @@
         if (current && typeof current === 'object') return current;
         return fallback;
       }
-      const raw = localStorage.getItem(STORE_KEY);
-      return (raw && JSON.parse(raw)) || fallback;
+      return fallback;
     } catch (_) { return fallback; }
   }
 
   function saveCfg(cfg) {
-    if (typeof GM_setValue === 'function') {
-      GM_setValue(STORE_KEY, cfg);
-    } else {
-      localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
-    }
+    try {
+      if (typeof GM_setValue === 'function') {
+        GM_setValue(STORE_KEY, cfg);
+      }
+    } catch (_) {}
   }
 
   function normBase(v) {
     let s = (v || '').trim();
     if (!s) return '';
     if (!/^https?:\/\//i.test(s)) {
-      s = (/^(127\.|100\.|10\.|192\.168\.|localhost)/i.test(s) ? 'http://' : 'https://') + s;
+      const isLocal = /^(localhost|127\.|\[?::1\]?|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(s);
+      s = (isLocal ? 'http://' : 'https://') + s;
     }
-    s = s.replace(/\/+$/, '').replace(/\/v1$/i, '');
+    s = s.split(/[?#]/)[0];
+    s = s.replace(/\/+$/, '').replace(/\/(?:v1|admin)$/i, '');
     return s;
   }
 
@@ -59,7 +60,7 @@
     const el = document.createElement('div');
     el.textContent = msg;
     const bg = type === 'ok' ? '#059669' : type === 'err' ? '#dc2626' : '#2563eb';
-    el.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:9999999;padding:10px 18px;background:${bg};color:#fff;border-radius:10px;font-size:13px;font-weight:500;font-family:-apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,0.5);transition:opacity 0.3s;max-width:420px;text-align:center;line-height:1.5;pointer-events:none;`;
+    el.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:9999999;padding:10px 18px;background:${bg};color:#fff;border-radius:10px;font-size:13px;font-weight:500;font-family:-apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,0.5);transition:opacity 0.3s;max-width:420px;text-align:center;line-height:1.5;white-space:pre-line;pointer-events:none;`;
     document.body.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
@@ -68,7 +69,7 @@
   }
 
   async function getCookies() {
-    const out = {}, exp = {};
+    const out = Object.create(null), exp = Object.create(null);
     if (typeof GM_cookie !== 'undefined' && typeof GM_cookie.list === 'function') {
       try {
         const all = await new Promise((resolve) => {
@@ -107,12 +108,15 @@
 
   async function checkSessionStatus() {
     const { cookies } = await getCookies();
-    const missing = ESSENTIAL.filter(n => !(n in cookies));
+    const missing = ESSENTIAL.filter(n => !String(cookies[n] || '').trim());
     const hasCore = missing.length === 0;
     return { hasCore, count: Object.keys(cookies).length, missing, cookies };
   }
 
+  let _pushInFlight = false;
   async function executePush(btnEl = null) {
+    if (_pushInFlight) return;
+    _pushInFlight = true;
     const cfg = loadCfg();
     const base = normBase(cfg.base);
     const key = (cfg.key || '').trim();
@@ -133,7 +137,7 @@
         return;
       }
 
-      const missing = ESSENTIAL.filter(n => !(n in cookies));
+      const missing = ESSENTIAL.filter(n => !String(cookies[n] || '').trim());
       if (missing.length) {
         showToast(`读到 ${names.length} 条 Cookie，但缺少核心会话令牌：${missing.join(', ')}。请确保已登录账号！`, 'err');
         return;
@@ -174,13 +178,17 @@
               url: base + '/admin/accounts',
               headers: headers,
               data: payload,
-              onload: (res) => resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text: () => Promise.resolve(res.responseText) }),
-              onerror: reject,
-              ontimeout: reject,
+              timeout: 30000,
+              onload: (res) => resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text: () => Promise.resolve(String(res.responseText ?? '')) }),
+              onerror: (err) => reject(new Error((err && (err.error || err.statusText)) || 'Network error')),
+              ontimeout: () => reject(new Error('Request timeout')),
             });
           });
         }
-        return fetch(base + '/admin/accounts', { method: 'POST', headers, body: payload });
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+        return fetch(base + '/admin/accounts', { method: 'POST', headers, body: payload, ...(ctrl ? { signal: ctrl.signal } : {}) })
+          .finally(() => { if (timer) clearTimeout(timer); });
       };
 
       const r = await doFetch();
@@ -205,9 +213,13 @@
       showToast(`✓ 账号成功导入 muse2api！\nID: ${a.id || '?'}\n有效期至: ${expDate}`, 'ok');
       updateStatusBadge();
     } catch (e) {
-      const copied = cookieStr && typeof GM_setClipboard === 'function' ? (GM_setClipboard(cookieStr), true) : false;
+      let copied = false;
+      if (cookieStr && typeof GM_setClipboard === 'function') {
+        try { GM_setClipboard(cookieStr); copied = true; } catch (_) {}
+      }
       showToast(`请求异常：${e.message || e}` + (copied ? '。已自动复制 Cookie 到剪贴板！' : ''), 'err');
     } finally {
+      _pushInFlight = false;
       if (btnEl) {
         btnEl.disabled = false;
         btnEl.innerHTML = '⚡ 一键推送至账号池';
@@ -228,17 +240,22 @@
     }
   }
 
+  let closeCurrentPanel = null;
+
   function togglePanel() {
     const existing = document.getElementById('muse2api-token-panel');
     if (existing) {
-      existing.remove();
+      if (typeof closeCurrentPanel === 'function') closeCurrentPanel();
+      else existing.remove();
       return;
     }
     showPanel();
   }
 
   function showPanel() {
-    if (document.getElementById('muse2api-token-panel')) {
+    if (typeof closeCurrentPanel === 'function') {
+      closeCurrentPanel();
+    } else if (document.getElementById('muse2api-token-panel')) {
       document.getElementById('muse2api-token-panel').remove();
     }
 
@@ -350,8 +367,10 @@
     };
     const closePanel = () => {
       document.removeEventListener('keydown', onEsc);
+      if (closeCurrentPanel === closePanel) closeCurrentPanel = null;
       panel.remove();
     };
+    closeCurrentPanel = closePanel;
     document.addEventListener('keydown', onEsc);
     document.getElementById('muse-close-btn').onclick = closePanel;
     document.getElementById('muse-action-save').onclick = () => {

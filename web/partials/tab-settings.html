@@ -31,8 +31,8 @@
               <input type="text" id="inKey" readonly>
               <button class="ghost mini" onclick="toggleKey()" id="keyEye">显示</button>
               <button class="ghost mini" onclick="copyKey()">复制</button>
-              <button class="ghost mini" onclick="setCustomMasterKey()">自定义</button>
-              <button class="danger mini" onclick="rotateKey()">重新生成</button>
+              <button class="ghost mini admin-only" onclick="setCustomMasterKey()">自定义</button>
+              <button class="danger mini admin-only" onclick="rotateKey()">重新生成</button>
             </div>
           </div>
         </div>
@@ -40,23 +40,34 @@
           全部 5 个模型：<code>muse-spark</code>（对话/代码/看图）、<code>muse-image</code> / <code>muse-image-2.0</code>（生图/编辑）、<code>muse-video</code> / <code>muse-video-2.0</code>（生视频/音画同步）。
           使用 <code>BASE URL + API Key</code> 调用 <code>GET /v1/models</code> 即可自动获取模型名称与完整能力（可直接接入无限画布）；详情见「接入文档」页签。
         </div>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="secondary" onclick="openClientSnippets(realKey, '主密钥')">🚀 一键生成客户端配置（含无限画布）</button>
+        </div>
       </div>
 
       <div class="card" id="generationQueuePanel">
         <h3>
           <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-          排队与生成时限
+          并发上限与排队时限
         </h3>
         <div class="hint">排队不占用生成时限。任务获得并发槽位和账号后开始计算生成时间；重试时等待账号也不计入。</div>
         <form id="generationQueueForm" onsubmit="event.preventDefault();saveGenerationQueue()">
           <div class="field-stack">
+            <div>
+              <label for="generationMaxConcurrency">最大并发任务数（1–32，默认 2，热生效无需重启）</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input id="generationMaxConcurrency" type="number" min="1" max="32" required value="2" style="max-width:160px">
+                <button type="button" class="ghost mini admin-only" onclick="fillConcurrencyByAccounts()">按当前可用账号数填充</button>
+              </div>
+              <div class="hint" style="margin:4px 0 0">每多 1 个并发会多开 1 个隔离浏览器页面（约占 150–300 MB 内存）；手头有 3 个以上账号时可按账号数与机器内存调高。</div>
+            </div>
             <div>
               <label for="generationQueueTimeout">独立排队时限（秒，0 为不限）</label>
               <input id="generationQueueTimeout" type="number" min="0" max="86400" required value="3600">
             </div>
             <div class="hint" id="generationQueueSummary" style="margin:0"></div>
             <div>
-              <button id="generationQueueSave" type="submit">保存排队设置</button>
+              <button id="generationQueueSave" class="admin-only" type="submit">保存并发与排队设置</button>
             </div>
           </div>
         </form>
@@ -76,9 +87,15 @@
           <div style="padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg2)"><div style="font-size:11px;color:var(--muted)">媒体占用</div><div id="rtMediaBytes" class="mono" style="font-size:15px;font-weight:600;margin-top:2px">—</div></div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" class="ghost mini" id="btnStorageCleanup" onclick="runStorageCleanup()">清理临时缓存</button>
+          <button type="button" class="ghost mini admin-only" id="btnStorageCleanup" onclick="runStorageCleanup()">预览存储清理</button>
+          <label class="admin-only"><input type="checkbox" id="storageCleanupIncludeMedia"> 同时清理超期媒体原件</label>
           <button type="button" class="ghost mini" id="btnCopyDiag" onclick="copyDiagnostics()">复制诊断报告</button>
+          <button type="button" class="ghost mini" onclick="downloadDiagnostics()">下载诊断包</button>
+          <button type="button" class="ghost mini" onclick="runSelfCheck()">一键全站体检</button>
+          <button type="button" class="ghost mini" onclick="copyText((location.origin || '') + '/metrics')">复制 /metrics 地址</button>
         </div>
+        <div id="selfCheckBox" style="display:none;margin-top:10px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--bg2);font-size:12px"></div>
+        <div class="hint">默认仅清理超期临时下载和孤立缩略图。勾选后，媒体原件也会按服务器设置的保留天数清理。</div>
       </div>
 
       <div class="card" id="multiApiKeyPanel" style="grid-column:1 / -1">
@@ -89,17 +106,321 @@
               多 API Key 与权限管理 <span class="tag" id="apiKeyCount">0</span>
             </h3>
           </div>
-          <div class="card-bar-right">
-            <button class="secondary" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
+          <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ghost mini" onclick="exportApiKeysCsv()" style="font-size:12px;padding:6px 12px">导出报表</button>
+            <button class="ghost mini admin-only" onclick="openBatchApiKeyDialog()" style="font-size:12px;padding:6px 12px">批量生成</button>
+            <button class="secondary admin-only" onclick="openApiKeyDialog()" style="font-size:12px;padding:6px 14px">+ 新建 API Key</button>
           </div>
         </div>
-        <div class="hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
+        <div class="hint" data-i18n="settings-apikeys-hint">可为无限画布或不同下游应用创建多个自定义密钥，并精细限定每个密钥仅能调用指定<b>模型</b>与指定<b>账号</b>（不勾选表示不限制）。子密钥仅可用于 <code>/v1/*</code> 接口，不能访问管理台。</div>
+        <div id="akBatchBar" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)">
+          <span style="font-size:12px;color:var(--muted)">已选 <b id="akSelectedCount">0</b> 个子密钥：</span>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('enable')">批量启用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('disable')">批量禁用</button>
+          <button type="button" class="ghost mini admin-only" onclick="batchApiKeyAction('reset_daily')">重置今日配额</button>
+          <button type="button" class="danger mini admin-only" onclick="batchApiKeyAction('delete')">批量删除</button>
+        </div>
         <div class="tblwrap"><table>
           <thead><tr>
+            <th style="width:28px"><input type="checkbox" class="admin-only" id="akSelectAll" onchange="toggleSelectAllApiKeys(this.checked)" aria-label="全选子密钥"></th>
             <th>名称</th><th>密钥</th><th>允许模型</th><th>绑定账号</th><th>调用次数</th><th>启用</th><th>操作</th>
           </tr></thead>
-          <tbody id="apiKeyBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+          <tbody id="apiKeyBody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
         </table></div>
+      </div>
+
+      <div class="card" id="webhookPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              Webhook 消息通知
+            </h3>
+          </div>
+          <div class="card-bar-right admin-only" style="display:flex;gap:8px;align-items:center">
+            <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="whEnabled"> 启用通知</label>
+          </div>
+        </div>
+        <div class="hint">当异步生图/生视频完成、失败或账号认证异常时，主动推送到飞书群机器人、Telegram 或自定义 HTTP JSON 接口（默认拦截内网地址防 SSRF）。</div>
+        <div class="admin-only">
+        <div style="display:grid;grid-template-columns:160px 1fr;gap:10px;margin-top:8px">
+          <div>
+            <label for="whFormat">通知格式</label>
+            <select id="whFormat" onchange="onWebhookFormatChange()">
+              <option value="generic">通用 JSON</option>
+              <option value="feishu">飞书机器人</option>
+              <option value="wecom">企业微信机器人</option>
+              <option value="dingtalk">钉钉机器人</option>
+              <option value="discord">Discord Webhook</option>
+              <option value="telegram">Telegram Bot</option>
+            </select>
+          </div>
+          <div>
+            <label for="whUrl">Webhook URL</label>
+            <input type="url" id="whUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autocomplete="off">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">
+          <div id="whChatIdWrap" style="display:none">
+            <label for="whChatId">Telegram Chat ID</label>
+            <input type="text" id="whChatId" placeholder="例如：-1001234567890" autocomplete="off">
+          </div>
+          <div>
+            <label for="whSecret">签名密钥（可选，通用 JSON 使用 HMAC-SHA256）</label>
+            <input type="password" id="whSecret" placeholder="留空保留原有密钥" autocomplete="new-password">
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:center;font-size:13px">
+          <span style="color:var(--muted)">订阅事件：</span>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_completed" checked> 任务完成</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="task_failed" checked> 任务失败</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_error" checked> 账号异常</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="account_expiring"> 账号临期预警</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="subkey_quota_low"> 子密钥额度预警</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="whEvent" value="daily_digest"> 每日日报</label>
+          <span id="whSecretStatus" class="mono" style="margin-left:auto;font-size:11px;color:var(--muted)"></span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:12.5px">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietEnabled"> 启用免打扰时段</label>
+          <input type="text" id="whQuietStart" value="23:00" placeholder="23:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰开始时间">
+          <span style="color:var(--muted)">–</span>
+          <input type="text" id="whQuietEnd" value="08:00" placeholder="08:00" style="width:74px;padding:3px 6px;font-size:12px" aria-label="免打扰结束时间">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="whQuietAllowCrit" checked> 保留账号异常告警</label>
+        </div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="admin-only" id="btnSaveWebhook" onclick="saveWebhook()">保存通知设置</button>
+          <button type="button" class="ghost mini admin-only" id="btnTestWebhook" onclick="testWebhook()">发送测试通知</button>
+          <button type="button" class="ghost mini" onclick="loadWebhookDeliveries()">刷新投递历史</button>
+          <button type="button" class="ghost mini admin-only" onclick="clearWebhookDeliveries()">清空投递历史</button>
+        </div>
+        <div class="tblwrap" style="margin-top:10px"><table>
+          <thead><tr><th>时间</th><th>事件</th><th>目标域名</th><th>状态</th><th>耗时</th><th>错误</th><th>操作</th></tr></thead>
+          <tbody id="whDeliveriesBody"><tr><td colspan="7" class="empty">暂无投递记录</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="analyticsPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              用量统计与调用分析
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+            <select id="analyticsDays" onchange="loadAnalytics()" style="padding:4px 8px;font-size:12px">
+              <option value="1">今天 (24h)</option>
+              <option value="7" selected>近 7 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+            <button type="button" class="ghost mini" onclick="exportAnalyticsCsv()">导出 CSV</button>
+            <button type="button" class="ghost mini" onclick="loadAnalytics()">刷新</button>
+          </div>
+        </div>
+        <div id="analyticsKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:8px 0 12px"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:12px">
+          <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2)">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px">每日调用趋势</div>
+            <div id="analyticsDailyChart" style="min-height:110px"></div>
+          </div>
+          <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2)">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px">近 24 小时活跃分布</div>
+            <div id="analyticsHourlyChart" style="min-height:110px"></div>
+          </div>
+        </div>
+        <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2);margin-bottom:12px">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px">失败原因分布</div>
+          <div id="analyticsFailReasons"><span style="font-size:12px;color:var(--muted)">暂无失败记录</span></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按模型统计</div><div class="tblwrap"><table><thead><tr><th>模型</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anModelBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按密钥统计</div><div class="tblwrap"><table><thead><tr><th>密钥</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anKeyBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:4px">按账号统计</div><div class="tblwrap"><table><thead><tr><th>账号</th><th>调用</th><th>成功率</th><th>均耗</th></tr></thead><tbody id="anAccBody"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody></table></div></div>
+        </div>
+      </div>
+
+      <div class="card" id="maintenancePanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          定时维护与每日日报
+        </h3>
+        <div class="hint">自定义后台保活巡检间隔，并在每天指定小时通过 Webhook 自动推送账号健康与当日调用汇总。</div>
+        <div class="field-stack">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div><label for="mtInterval">保活巡检间隔（分钟，5–1440）</label><input id="mtInterval" type="number" min="5" max="1440" value="15"></div>
+            <div><label for="mtHour">日报推送时间（小时，0–23）</label><input id="mtHour" type="number" min="0" max="23" value="9"></div>
+          </div>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtDigestEnabled"> 启用每日运行日报（推送至已启用的 Webhook）</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtQuotaRefresh"> 每日定时自动刷新全部启用账号额度</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="mtAutoDisableExpired"> 保活时自动禁用已过期账号</label>
+          <div><label for="mtChatCacheTtl">纯文本对话缓存 TTL（秒，0=关闭）</label><input id="mtChatCacheTtl" type="number" min="0" max="86400" value="0"></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+            <div><label for="mtWtChat">对话积分权重</label><input id="mtWtChat" type="number" min="0" max="10000" value="1"></div>
+            <div><label for="mtWtImage">生图积分权重</label><input id="mtWtImage" type="number" min="0" max="10000" value="5"></div>
+            <div><label for="mtWtVideo">视频积分权重</label><input id="mtWtVideo" type="number" min="0" max="10000" value="20"></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="admin-only" onclick="saveMaintenance()">保存维护设置</button>
+            <button type="button" class="ghost mini admin-only" onclick="sendDigestNow()">立即推送一次日报</button>
+            <button type="button" class="ghost mini admin-only" onclick="clearChatCache()">清空对话缓存</button>
+          </div>
+          <div id="mtLastDigest" class="hint" style="margin:0"></div>
+        </div>
+      </div>
+
+      <div class="card admin-only" id="backupPanel">
+        <h3>
+          <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          配置备份与恢复
+        </h3>
+        <div class="hint">导出/导入账号、子 API Key、代理池、Webhook、维护策略、排队设置与收藏元数据。含密钥的完整备份请妥善离线保管。</div>
+        <div class="field-stack">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="bkIncludeSecrets"> 导出包含敏感凭据（Cookie / 子密钥 / 代理密码）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" onclick="exportBackup()">导出备份 JSON</button>
+            <select id="bkImportMode" style="padding:5px 8px;font-size:12px">
+              <option value="merge">合并导入 (merge)</option>
+              <option value="replace">覆盖导入 (replace)</option>
+            </select>
+            <label class="btnlike ghostlike" style="cursor:pointer;padding:6px 12px;font-size:12px;margin:0">选择文件恢复<input type="file" id="bkFileInput" accept="application/json,.json" style="display:none" onchange="importBackupFile(this)"></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card admin-only" id="s3Panel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">对象存储（S3 / Cloudflare R2 / MinIO）</h3></div>
+          <div class="card-bar-right"><label style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="s3Enabled"> 启用自动同步</label></div>
+        </div>
+        <div class="hint">生图/生视频后自动使用 SigV4 上传至对象存储并返回加速外链（无限画布跨区加载更快，可选上传后删除本地原件省磁盘）。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+          <div><label for="s3Endpoint">Endpoint URL（R2/MinIO 必填）</label><input id="s3Endpoint" type="url" placeholder="https://xxx.r2.cloudflarestorage.com"></div>
+          <div><label for="s3Region">Region</label><input id="s3Region" type="text" value="auto"></div>
+          <div><label for="s3Bucket">Bucket</label><input id="s3Bucket" type="text" placeholder="my-muse-media"></div>
+          <div><label for="s3Prefix">路径前缀</label><input id="s3Prefix" type="text" value="muse2api/"></div>
+          <div><label for="s3AccessKey">Access Key</label><input id="s3AccessKey" type="text" autocomplete="off"></div>
+          <div><label for="s3SecretKey">Secret Key（留空保留）</label><input id="s3SecretKey" type="password" autocomplete="new-password"></div>
+          <div><label for="s3PublicBase">公开 CDN URL 前缀</label><input id="s3PublicBase" type="url" placeholder="https://cdn.example.com"></div>
+        </div>
+        <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="s3DeleteLocal"> 上传成功后删除本地原件</label>
+          <span id="s3SecretState" class="mono" style="font-size:11px;color:var(--muted)"></span>
+          <button type="button" class="admin-only" onclick="saveS3Config()">保存对象存储设置</button>
+          <button type="button" class="ghost mini admin-only" onclick="testS3Config()">测试写入</button>
+          <button type="button" class="ghost mini admin-only" onclick="syncAllMediaToS3()">补传存量媒体</button>
+        </div>
+      </div>
+
+      <div class="card" id="nodesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">多节点集群联邦 <span class="tag" id="nodesCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px">
+            <button type="button" class="ghost mini admin-only" onclick="testAllNodes()">全部测速</button>
+            <button type="button" class="ghost mini" onclick="loadNodes()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。</div>
+        <div class="nodes-add-grid admin-only">
+          <div><label for="ndName">节点名称</label><input id="ndName" type="text" placeholder="worker-01"></div>
+          <div><label for="ndBase">Base URL（末尾带 /v1）</label><input id="ndBase" type="url" placeholder="https://node2.example.com/v1"></div>
+          <div><label for="ndKey">API Key</label><input id="ndKey" type="password" placeholder="m2a_..." autocomplete="new-password"></div>
+          <div><label for="ndWeight">权重</label><input id="ndWeight" type="number" min="1" max="100" value="1"></div>
+          <div><button type="button" class="admin-only" onclick="addNode()">添加节点</button></div>
+        </div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>Base URL</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="nodesBody"><tr><td colspan="5" class="empty">暂无远端节点</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="templatesPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">提示词模板库管理 <span class="tag" id="tplCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="ghost mini admin-only" onclick="createTemplatePrompt()">+ 新建模板</button>
+            <button type="button" class="ghost mini" data-tpl-export>导出模板包</button>
+            <button type="button" class="ghost mini admin-only" data-tpl-import>导入模板包</button>
+            <input type="file" id="tplImportFile" accept=".json,application/json" style="display:none">
+            <button type="button" class="ghost mini" onclick="loadTemplates()">刷新</button>
+          </div>
+        </div>
+        <div class="hint" data-i18n="settings-templates-hint">管理内置与自定义提示词模板（支持 <code>{{var}}</code> 与 <code>{{var|default}}</code> 变量，可在测试页与 <code>POST /v1/templates/{id}/render</code> 中渲染）。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>名称</th><th>类型</th><th>模型 / 画幅</th><th>提示词预览</th><th>操作</th></tr></thead>
+          <tbody id="tplTableBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="reqInspectorPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left"><h3 style="margin:0">API 请求链路追踪（Request Inspector） <span class="tag" id="reqCount">0</span></h3></div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="reqStatusFilter" onchange="loadRequests()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部状态码</option>
+              <option value="2xx">2xx 成功</option>
+              <option value="4xx">4xx 客户端错误</option>
+              <option value="5xx">5xx 服务端错误</option>
+            </select>
+            <input type="search" id="reqSearch" placeholder="搜索路径 / IP…" oninput="loadRequests()" style="width:150px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="loadRequests()">刷新</button>
+          </div>
+        </div>
+        <div class="hint" data-i18n="settings-requests-hint">仅内存保留最近 100 条 <code>/v1/*</code> 接口调用（脱敏密钥前缀与耗时），便于排查无限画布或第三方客户端接入问题。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>来源 IP</th><th>密钥</th><th>请求 ID</th></tr></thead>
+          <tbody id="reqBody"><tr><td colspan="8" class="empty">暂无请求记录</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="auditLogPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              安全与操作审计日志 <span class="tag" id="auditCount">0</span>
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="auditCategoryFilter" onchange="loadAuditLog()" style="padding:4px 8px;font-size:12px">
+              <option value="">全部事件</option>
+              <option value="security">密钥与安全</option>
+              <option value="account">账号管理</option>
+              <option value="system">任务与存储</option>
+            </select>
+            <button type="button" class="ghost mini" onclick="exportAuditLog()">导出 JSON</button>
+            <button type="button" class="ghost mini" onclick="loadAuditLog()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">记录密钥轮换、子密钥变更、账号增删、任务/缓存清理、在线升级与防爆破限流事件（仅内存脱敏保留最近 200 条，不含任何密钥或 Cookie）。</div>
+        <div class="tblwrap"><table>
+          <thead><tr><th>时间</th><th>事件</th><th>对象</th><th>详情</th></tr></thead>
+          <tbody id="auditBody"><tr><td colspan="4" class="empty">暂无审计记录</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="serverLogPanel" style="grid-column:1 / -1">
+        <div class="card-bar">
+          <div class="card-bar-left">
+            <h3 style="margin:0">
+              <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              实时运行日志 <span class="tag" id="serverLogCount">0</span>
+            </h3>
+          </div>
+          <div class="card-bar-right" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="logLevelFilter" onchange="loadServerLogs()" style="padding:4px 8px;font-size:12px">
+              <option value="ALL">ALL</option>
+              <option value="INFO">INFO</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <input type="search" id="logSearch" placeholder="搜索日志关键字…" oninput="loadServerLogs()" style="width:160px;padding:4px 8px;font-size:12px">
+            <button type="button" class="ghost mini" onclick="copyServerLogs()">复制</button>
+            <button type="button" class="ghost mini" onclick="loadServerLogs()">刷新</button>
+          </div>
+        </div>
+        <div class="hint">自动脱敏 API Key、Cookie 与代理密码，仅内存保留最近 300 条服务日志，便于在线排障。</div>
+        <pre id="serverLogBox" class="out" style="max-height:260px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap">暂无运行日志</pre>
       </div>
     </div>
   </section>

@@ -35,7 +35,13 @@ def reject(engine, mime, data):
     raise AssertionError("invalid reference accepted: " + mime)
 
 with tempfile.TemporaryDirectory() as home:
-    engine = MuseEngine(SimpleNamespace(profile_dir=home, media_dir=home))
+    engine = MuseEngine(SimpleNamespace(profile_dir=home, media_dir=home, download_dir=home))
+    fallback_clicks = []
+    engine.page = SimpleNamespace(js=lambda script: fallback_clicks.append(script) or "none")
+    assert engine._download_fallback("blob:test", deadline=float("inf")) is None
+    assert engine._download_fallback("blob:test", deadline=0) is None
+    assert len(fallback_clicks) == 1, "Expired downloads must not click the page"
+    engine.page = None
     for unknown in (False, True):
         assert _webm_duration(webm(120, unknown_segment=unknown)) == 120
         assert engine._normalize_image(data_url("video/webm", webm(120, unknown_segment=unknown)))[1] == "video/webm"
@@ -55,7 +61,7 @@ with tempfile.TemporaryDirectory() as home:
     engine._agent_count = lambda: 0
     engine._send = lambda prompt: "clicked"
     engine._wait_attachment = lambda *a, **k: queue.pop(0)
-    engine.extract_bytes = lambda src, expect: (
+    engine.extract_bytes = lambda src, expect, **kwargs: (
         originals[int(src.split("-")[1])] if src.startswith("upload-") else b"generated-result",
         "video/mp4", src)
     with patch("engine.time.sleep", lambda value: None):

@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -67,4 +67,4 @@ jobs:
       - name: Run Node.js tests
         run: |
           node --check newapi_muse2api_plugin.js
-          node --test tests/test_admin_api_error_messages.mjs tests/test_extension_cookie_store.mjs
+          node --test tests/test_admin_api_error_messages.mjs tests/test_extension_cookie_store.mjs tests/test_storage_cleanup_ui.mjs tests/test_task_history.mjs

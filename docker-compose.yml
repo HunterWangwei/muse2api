@@ -1,7 +1,7 @@
 services:
   muse2api:
     build: .
-    image: ${MUSE2API_IMAGE:-ghcr.io/hunterwangwei/muse2api:1.6.34}
+    image: ${MUSE2API_IMAGE:-ghcr.io/hunterwangwei/muse2api:1.24.0}
     container_name: muse2api
     init: true
     restart: always
@@ -31,11 +31,25 @@ services:
       - MUSE2API_DOWNLOAD_TEMP_TTL=${MUSE2API_DOWNLOAD_TEMP_TTL:-7200}
       - MUSE2API_MEDIA_RETENTION_DAYS=${MUSE2API_MEDIA_RETENTION_DAYS:-0}
       - MUSE2API_MAX_TASKS=${MUSE2API_MAX_TASKS:-2000}
+      - MUSE2API_AUTH_FAIL_LIMIT=${MUSE2API_AUTH_FAIL_LIMIT:-30}
+      - MUSE2API_WEBHOOK_ALLOW_PRIVATE=${MUSE2API_WEBHOOK_ALLOW_PRIVATE:-0}
+      - MUSE2API_IP_ALLOWLIST=${MUSE2API_IP_ALLOWLIST:-}
+      - MUSE2API_IP_DENYLIST=${MUSE2API_IP_DENYLIST:-}
+      - MUSE2API_METRICS_PUBLIC=${MUSE2API_METRICS_PUBLIC:-0}
+      - MUSE2API_TRUST_PROXY=${MUSE2API_TRUST_PROXY:-0}
+      - MUSE2API_TRUSTED_PROXIES=${MUSE2API_TRUSTED_PROXIES:-}
+      - MUSE2API_VIEWER_KEY=${MUSE2API_VIEWER_KEY:-}
+      - MUSE2API_CHAT_CACHE_TTL=${MUSE2API_CHAT_CACHE_TTL:-0}
+      - MUSE2API_CANVAS_DIR=${MUSE2API_CANVAS_DIR:-}
+      - MUSE2API_CANVAS_URL=${MUSE2API_CANVAS_URL:-}
+      - MUSE2API_CORS_ORIGINS=${MUSE2API_CORS_ORIGINS:-}
       - GITHUB_PROXY_PREFIX=${GITHUB_PROXY_PREFIX:-}
       - GITHUB_UPDATE_PROXY=${GITHUB_UPDATE_PROXY:-}
       - MUSE2API_GITHUB_TIMEOUT=${MUSE2API_GITHUB_TIMEOUT:-12}
+      - MUSE2API_LOGIN_IMPORT_MAX_SESSIONS=${MUSE2API_LOGIN_IMPORT_MAX_SESSIONS:-2}
+      - MUSE2API_LOGIN_IMPORT_TTL=${MUSE2API_LOGIN_IMPORT_TTL:-300}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18610/healthz', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:18610/healthz', timeout=5).close()"]
       interval: 30s
       timeout: 10s
       retries: 3

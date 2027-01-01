@@ -206,13 +206,15 @@ class ApiKeysAndModelsTests(unittest.TestCase):
         st_exp, _ = asyncio.run(_req("GET", "/v1/models", _auth("expired-key-12345")))
         self.assertEqual(st_exp, 403)
 
-        # 2. Read-only endpoints (/v1/models, own task polling) do NOT consume RPM/daily quotas
+        # 2. Read-only endpoints (/v1/models, task polling) do NOT consume RPM/daily quotas
         vid_task = self.store.create_task("video", "sample")
         st, body = asyncio.run(_req("POST", "/admin/apikeys", _auth("master-key-1234"), json.dumps({
             "name": "RPM", "key": "rpm-limited-key-123", "rpm_limit": 2, "daily_limit": 1,
         }).encode()))
         self.assertEqual(st, 200, body)
         rpm_kid = json.loads(body)["api_key"]["id"]
+        # Sub-keys must not read master/admin tasks lacking api_key_id
+        self.assertEqual(asyncio.run(_req("GET", f"/v1/videos/{vid_task['id']}", _auth("rpm-limited-key-123")))[0], 403)
         self.store.update_task(vid_task["id"], api_key_id=rpm_kid)
         for _ in range(4):
             self.assertEqual(asyncio.run(_req("GET", "/v1/models", _auth("rpm-limited-key-123")))[0], 200)
@@ -269,6 +271,54 @@ class ApiKeysAndModelsTests(unittest.TestCase):
         self.assertIn(t2["id"], self.store.tasks)
         self.assertIn(t3["id"], self.store.tasks)
         self.assertEqual(self.store.active_task_count(), 2)
+
+    def test_subkey_rotate_replaces_secret_and_keeps_scope(self):
+        st, body = asyncio.run(_req("POST", "/admin/apikeys", _auth("master-key-1234"), json.dumps({
+            "name": "RotateMe",
+            "key": "old-rotate-key-12345",
+            "allowed_models": ["muse-image-2.0"],
+            "allowed_accounts": [self.a1["id"]],
+        }).encode()))
+        self.assertEqual(st, 200, body)
+        kid = json.loads(body)["api_key"]["id"]
+
+        st_rot, body_rot = asyncio.run(_req("POST", f"/admin/apikeys/{kid}/rotate", _auth("master-key-1234")))
+        self.assertEqual(st_rot, 200, body_rot)
+        new_info = json.loads(body_rot)["api_key"]
+        new_secret = new_info["key"]
+        self.assertTrue(new_secret.startswith("m2a_"))
+        self.assertNotEqual(new_secret, "old-rotate-key-12345")
+        self.assertEqual(new_info["allowed_models"], ["muse-image-2.0"])
+        self.assertEqual(new_info["allowed_accounts"], [self.a1["id"]])
+
+        # Old key invalidated, new key works with preserved model filter
+        self.assertEqual(asyncio.run(_req("GET", "/v1/models", _auth("old-rotate-key-12345")))[0], 401)
+        st_new, body_new = asyncio.run(_req("GET", "/v1/models", _auth(new_secret)))
+        self.assertEqual(st_new, 200)
+        self.assertEqual([m["id"] for m in json.loads(body_new)["data"]], ["muse-image-2.0"])
+
+    def test_subkey_allowed_groups_dynamic_account_routing(self):
+        self.store.update_account(self.a2["id"], groups=["VIP", "us-node"])
+        st, body = asyncio.run(_req("POST", "/admin/apikeys", _auth("master-key-1234"), json.dumps({
+            "name": "VipGroup",
+            "key": "vip-group-secret-12345",
+            "allowed_groups": ["vip"],
+        }).encode()))
+        self.assertEqual(st, 200, body)
+        self.assertEqual(json.loads(body)["api_key"]["allowed_groups"], ["vip"])
+
+        principal = app._authenticate_v1("Bearer vip-group-secret-12345", None, consume_quota=False)
+        allowed = app._principal_allowed_accounts(principal)
+        self.assertEqual(allowed, {self.a2["id"]})
+
+        # Dynamically adding a1 to "vip" expands routing without editing the key
+        self.store.update_account(self.a1["id"], groups=["vip"])
+        self.assertEqual(app._principal_allowed_accounts(principal), {self.a1["id"], self.a2["id"]})
+
+        # Removing both leaves empty set (blocks access instead of falling back to all accounts)
+        self.store.update_account(self.a1["id"], groups=[])
+        self.store.update_account(self.a2["id"], groups=[])
+        self.assertEqual(app._principal_allowed_accounts(principal), set())
 
 
 if __name__ == "__main__":

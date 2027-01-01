@@ -144,7 +144,7 @@ def main():
             page.js("loadPool()", await_promise=True)
             time.sleep(0.5)
             count_before = page.js("document.querySelectorAll('#poolBody button').length")
-            assert count_before == 8, f"expected 8 row buttons for layout compatibility, got {count_before}"
+            assert count_before == 11, f"expected 11 row buttons for layout compatibility, got {count_before}"
             page.js("document.querySelector('[data-pool-act=\"rename\"]').click()")
             time.sleep(0.2)
             assert page.js("window.__pwned") == 0, "XSS fired on rename click!"

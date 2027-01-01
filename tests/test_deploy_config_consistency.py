@@ -48,7 +48,7 @@ def main():
     wf = ROOT / ".github" / "workflows" / "docker-ghcr.yml"
     assert wf.is_file(), "GitHub Actions GHCR build workflow is missing"
     text = wf.read_text(encoding="utf-8")
-    assert "packages: write" in text and "ghcr.io/" in text and "docker/build-push-action@v6" in text
+    assert "packages: write" in text and "ghcr.io/" in text and re.search(r"docker/build-push-action@v[67]\b", text)
     assert "${{ github.ref }}" in text and "refs/tags/v*" in text, "Version tags must only be pushed for tag/dispatch builds"
     assert "prune_ghcr_versions.py" in text and "--keep-releases 2" in text, "GHCR build must prune to latest 2 versions"
     release_wf = ROOT / ".github" / "workflows" / "release.yml"

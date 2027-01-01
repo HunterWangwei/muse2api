@@ -26,9 +26,14 @@ DIRECTIVE_RE = re.compile(r"^\s*<!--\s*@(include|style|script)\s+([^\s]+)\s*-->\
 
 
 def _read_part(rel_path: str) -> str:
-    path = (WEB_DIR / rel_path).resolve()
+    raw_path = WEB_DIR / rel_path
+    if raw_path.is_symlink():
+        raise ValueError(f"Symlink not allowed in web/: {rel_path}")
+    path = raw_path.resolve()
     if not path.is_relative_to(WEB_DIR.resolve()):
         raise ValueError(f"Path escapes web/: {rel_path}")
+    if not path.is_file():
+        raise ValueError(f"Missing part file: {rel_path}")
     return path.read_text(encoding="utf-8").rstrip("\n")
 
 
@@ -54,11 +59,15 @@ def build_html() -> str:
         # Merge consecutive @style or @script directives into a single tag
         tag = "style" if kind == "style" else "script"
         parts: list[str] = []
+        close_re = re.compile(rf"</{tag}", re.IGNORECASE)
         while i < n:
             m2 = DIRECTIVE_RE.match(lines[i])
             if not m2 or m2.group(1) != kind:
                 break
-            parts.append(_read_part(m2.group(2)))
+            part = _read_part(m2.group(2))
+            if close_re.search(part):
+                raise ValueError(f"Inline {tag} part contains closing </{tag} sequence: {m2.group(2)}")
+            parts.append(part)
             i += 1
         out.append(f"<{tag}>")
         out.append("\n\n".join(parts))
@@ -74,7 +83,7 @@ def main() -> int:
 
     rendered = build_html()
     if args.check:
-        current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
+        current = OUTPUT.read_bytes().decode("utf-8") if OUTPUT.exists() else ""
         if current != rendered:
             print("admin.html is out of date. Run: python3 tools/build_admin.py", file=sys.stderr)
             return 1

@@ -57,16 +57,20 @@
             <span>刷新</span>
           </button>
           <button class="ghost mini" id="btnExportTasks" onclick="exportTasksJson()">导出 JSON</button>
-          <button class="ghost mini" onclick="clearFailedTasks()">清理失败记录</button>
-          <button class="danger mini" onclick="clearTasks()">清空全部</button>
+          <button class="ghost mini" id="btnExportTasksCsv" onclick="exportTasksCsv()">导出 CSV</button>
+          <button type="button" class="ghost mini" id="btnLoadMoreTasks" onclick="loadMoreTasks()" hidden>加载更早记录</button>
+          <button type="button" class="ghost mini admin-only" onclick="retryFailedTasks()">重试失败任务</button>
+          <button class="ghost mini admin-only" onclick="clearFailedTasks()">清理失败记录</button>
+          <button class="danger mini admin-only" onclick="clearTasks()">清理已结束记录</button>
         </div>
       </div>
       <div class="hint">生视频是异步任务，状态会从 queued → processing → succeeded / failed。</div>
+      <div class="hint" id="taskHistoryScope" aria-live="polite" hidden></div>
 
       <div class="filter-bar">
         <div class="search-box">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="taskSearch" placeholder="搜索任务 ID、提示词…" oninput="onTaskFilterChange()">
+          <input type="text" id="taskSearch" placeholder="搜索任务 ID、批次 ID、提示词…" oninput="onTaskFilterChange()">
         </div>
         <select id="taskStatusFilter" class="filter-sel" onchange="onTaskFilterChange()" aria-label="按状态筛选">
           <option value="">状态：全部</option>
@@ -74,6 +78,7 @@
           <option value="processing">处理中</option>
           <option value="queued">排队中</option>
           <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
         </select>
         <select id="taskKindFilter" class="filter-sel" onchange="onTaskFilterChange()" aria-label="按类型筛选">
           <option value="">类型：全部</option>

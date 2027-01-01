@@ -168,6 +168,7 @@ with tempfile.TemporaryDirectory() as home:
 
     # 页面把刚上传的素材渲染成"结果"时，按哈希忽略并继续等待真正的成品
     media = Path(home, "media")
+    media.mkdir()
     guard = app.MuseEngine(SimpleNamespace(profile_dir=home, media_dir=str(media)))
     upload_bytes, result_bytes = mp4(4), mp4(5) + b"generated"
     hits = iter([{"src": "poster", "vSrc": "blob:upload", "hasVideo": True, "w": 9, "h": 9},
@@ -182,7 +183,7 @@ with tempfile.TemporaryDirectory() as home:
         return next(hits)
 
     guard._wait_attachment = fake_wait
-    guard.extract_bytes = lambda src, expect: (
+    guard.extract_bytes = lambda src, expect, **kwargs: (
         upload_bytes if src == "blob:upload" else result_bytes, "video/mp4", src)
     res = guard._generate_attached("x", "video", float("inf"), None, None,
                                    {hashlib.sha256(upload_bytes).hexdigest()})

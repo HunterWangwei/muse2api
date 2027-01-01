@@ -27,6 +27,7 @@
       <span class="pill" id="pSvc"><span class="led"></span>服务 <b>—</b></span>
       <span class="pill" id="pAcc"><span class="led"></span>账号 <b>—</b></span>
       <span class="pill" id="pBr"><span class="led"></span>浏览器 <b>—</b></span>
+      <span class="pill" id="roleViewerPill" style="display:none;color:var(--warn);border-color:var(--warn)">只读观察模式</span>
       <span class="live" id="live"><span class="led"></span>自动刷新</span>
       <span class="keybox" id="keyBox">
         <span class="lbl" id="keyLbl">API Key</span>
@@ -37,6 +38,10 @@
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
+      <a href="/portal" target="_blank" rel="noopener noreferrer" class="pill" style="text-decoration:none;color:var(--text)" title="子密钥自助查询门户">门户</a>
+      <button type="button" class="pill" id="topCanvasBtn" onclick="goTab('canvas')" style="cursor:pointer;color:var(--text);border-color:var(--accent)" title="打开内置无限画布">🎨 无限画布</button>
+      <button type="button" class="ghost mini" id="cmdPaletteBtn" onclick="openCmdPalette()" title="快捷键 Ctrl+K">⌘K</button>
+      <button type="button" class="ghost mini" id="themeToggleBtn" onclick="toggleTheme()" title="切换亮色/暗色主题">🌙</button>
     </div>
   </div>
 </header>
@@ -63,6 +68,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
         <span>媒体库</span>
       </button>
+      <button data-t="canvas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4M17.5 10v4M6.5 10v7.5H14"/></svg>
+        <span>无限画布</span>
+      </button>
 
       <div class="nav-group">开发与集成</div>
       <button data-t="play">
@@ -87,13 +96,13 @@
     <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:260px">
       <span class="ic">🔔</span>
       <div>
-        <b style="color:#60a5fa">检测到 muse2api 官方仓库发布了新版本更新！</b>
+        <b style="color:var(--accent)">检测到 muse2api 官方仓库发布了新版本更新！</b>
         <span id="updBannerVer" class="badge info" style="margin-left:8px">新版本</span><br>
         <span id="updBannerMsg" style="color:var(--muted);font-size:13px">官方仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。</span>
       </div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <button onclick="upgradeNow()" id="btnBannerUpgrade">⚡ 一键在线升级并重启</button>
+      <button class="admin-only" onclick="upgradeNow()" id="btnBannerUpgrade">⚡ 一键在线升级并重启</button>
       <button class="ghost mini" onclick="toggleRepoPanel()">查看更新内容</button>
       <button class="ghost mini" onclick="dismissUpdateBanner()">暂不提醒</button>
     </div>
@@ -110,7 +119,7 @@
     <div class="hint" id="repoStatusDesc" data-i18n="repo-status-desc">正在实时对比本地版本与 GitHub 官方仓库最新版本…（在线升级自动保留 <code>.env</code> 密钥与 <code>data/</code> 账号池及媒体数据）</div>
     <div id="repoCommitsBox" style="margin-top:10px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:10px 14px;font-size:12.5px"></div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <button onclick="upgradeNow()" id="btnRepoPull">⚡ 一键从 GitHub 在线更新并重启</button>
+      <button class="admin-only" onclick="upgradeNow()" id="btnRepoPull">⚡ 一键从 GitHub 在线更新并重启</button>
       <button class="ghost" onclick="loadRepoStatus(true)">🔍 立即重新检测更新</button>
       <a id="repoCommitsLink" href="https://github.com/HunterWangwei/muse2api/commits/main" target="_blank" rel="noopener noreferrer" class="btnlike ghostlike" style="padding:7px 13px;font-size:12.5px">查看 GitHub 完整提交记录 ↗</a>
     </div>
@@ -141,6 +150,8 @@
   <!-- @include partials/tab-tasks.html -->
 
   <!-- @include partials/tab-media.html -->
+
+  <!-- @include partials/tab-canvas.html -->
 
   <!-- @include partials/tab-play.html -->
 
@@ -212,11 +223,33 @@
     <div id="akModelsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px"></div>
     <label>绑定可用账号（不勾选 = 全部账号）</label>
     <div id="akAccountsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px;max-height:140px;overflow-y:auto"></div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
+    <label>绑定账号分组（按分组动态路由，不勾选 = 不按分组限制）</label>
+    <div id="akGroupsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 6px"></div>
+    <input id="akGroupsCustom" type="text" placeholder="或手动输入分组名（逗号分隔，如 vip, us-node）" autocomplete="off" style="margin-bottom:10px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px">
       <div><label for="akRpm">RPM 限流（0=不限）</label><input id="akRpm" type="number" min="0" max="100000" value="0"></div>
       <div><label for="akDaily">每日限额（0=不限）</label><input id="akDaily" type="number" min="0" max="10000000" value="0"></div>
       <div><label for="akExpires">过期日期（留空永久）</label><input id="akExpires" type="date"></div>
     </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px">
+      <div><label for="akMonthly">每月限额（0=不限）</label><input id="akMonthly" type="number" min="0" max="10000000" value="0"></div>
+      <div><label for="akTotal">总量上限（0=不限）</label><input id="akTotal" type="number" min="0" max="10000000" value="0"></div>
+      <div><label for="akMaxConc">并发上限（0=不限）</label><input id="akMaxConc" type="number" min="0" max="1000" value="0"></div>
+    </div>
+    <div style="margin-bottom:8px">
+      <label for="akCreditLimit">积分上限（0=不限，按权重扣减）</label>
+      <input id="akCreditLimit" type="number" min="0" max="100000000" value="0">
+    </div>
+    <label>允许端点类型（不勾选 = 全部端点）</label>
+    <div id="akEndpointsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px">
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="chat"><span>chat (对话)</span></label>
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="image"><span>image (生图)</span></label>
+      <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;cursor:pointer"><input type="checkbox" name="akEndpoint" value="video"><span>video (生视频)</span></label>
+    </div>
+    <label for="akAllowedIps">IP 白名单（可选，逗号分隔，支持 CIDR 如 1.2.3.4, 10.0.0.0/8）</label>
+    <input id="akAllowedIps" type="text" placeholder="留空表示不限制调用来源 IP" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
+    <label for="akDefaultCallback">默认任务回调 URL（可选，异步生图/生视频完成自动回调）</label>
+    <input id="akDefaultCallback" type="url" placeholder="https://your-app.example.com/callback" autocomplete="off" spellcheck="false" style="margin-bottom:8px">
     <label for="akNote">备注（可选）</label>
     <input id="akNote" type="text" placeholder="用途说明" maxlength="300" autocomplete="off">
     <div id="akError" role="alert" style="color:var(--bad);font-size:12px;margin-top:6px"></div>
@@ -227,12 +260,128 @@
   </form>
 </dialog>
 
+<dialog id="clientSnippetDialog" class="media-dialog" aria-labelledby="clientSnippetTitle" style="max-width:760px;width:92vw">
+  <header><h2 id="clientSnippetTitle">一键生成多客户端配置</h2><button class="btn" type="button" onclick="$('clientSnippetDialog').close()">关闭</button></header>
+  <div id="snippetTabs" class="media-seg" style="margin:0 0 10px;flex-wrap:wrap">
+    <button type="button" class="seg-btn active" data-snip="canvas" onclick="selectSnippetTab('canvas')">无限画布</button>
+    <button type="button" class="seg-btn" data-snip="canvas-video" onclick="selectSnippetTab('canvas-video')">无限画布 Video 2.0 脚本</button>
+    <button type="button" class="seg-btn" data-snip="python" onclick="selectSnippetTab('python')">OpenAI Python</button>
+    <button type="button" class="seg-btn" data-snip="node" onclick="selectSnippetTab('node')">OpenAI Node</button>
+    <button type="button" class="seg-btn" data-snip="claude" onclick="selectSnippetTab('claude')">Claude Code</button>
+    <button type="button" class="seg-btn" data-snip="lobechat" onclick="selectSnippetTab('lobechat')">LobeChat / New-API</button>
+    <button type="button" class="seg-btn" data-snip="mcp" onclick="selectSnippetTab('mcp')">MCP (Cursor / Claude)</button>
+    <button type="button" class="seg-btn" data-snip="curl" onclick="selectSnippetTab('curl')">cURL &amp; 用量查询</button>
+  </div>
+  <div id="snippetNote" class="hint" style="margin:0 0 8px"></div>
+  <pre id="snippetCode" class="out" style="max-height:52dvh;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap"></pre>
+  <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+    <button type="button" onclick="copyText($('snippetCode').textContent)">复制配置</button>
+  </div>
+</dialog>
+
+<dialog id="assignProxyDialog" class="proxy-dialog" aria-labelledby="assignProxyTitle">
+  <form id="assignProxyForm" onsubmit="event.preventDefault();submitAssignProxy()">
+    <h2 id="assignProxyTitle">分配代理到账号</h2>
+    <input type="hidden" id="apProxyId">
+    <label for="apMode">分配模式</label>
+    <select id="apMode">
+      <option value="single">将当前选定代理应用到目标账号</option>
+      <option value="round_robin">将代理池全部启用代理轮询分配到目标账号</option>
+    </select>
+    <label for="apGroup">按账号分组筛选（留空 = 下方勾选或全部账号）</label>
+    <input id="apGroup" type="text" placeholder="例如：vip（留空按全部/勾选分配）" autocomplete="off">
+    <label>选择目标账号（不勾选 = 该分组或全部账号）</label>
+    <div id="apAccountsBox" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px;max-height:150px;overflow-y:auto"></div>
+    <div class="hint" style="margin:0 0 8px">正在执行任务的账号会自动跳过，不会中断当前生成。</div>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="$('assignProxyDialog').close()">取消</button>
+      <button type="submit" id="apSubmitBtn">开始分配</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="accHealthDialog" class="proxy-dialog" aria-labelledby="accHealthTitle">
+  <form id="accHealthForm" onsubmit="event.preventDefault();saveAccRouting()">
+    <h2 id="accHealthTitle">账号健康详情与路由权重</h2>
+    <input type="hidden" id="ahAccountId">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label for="ahPriority">调度优先级（-10 至 100，越大越优先）</label>
+        <input id="ahPriority" type="number" min="-10" max="100" value="0">
+      </div>
+      <div>
+        <label>偏好任务类型（不勾 = 全部类型）</label>
+        <div id="ahKindsBox" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="chat">chat</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="image">image</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" name="ahKind" value="video">video</label>
+        </div>
+      </div>
+    </div>
+    <label>最近 10 次调用明细</label>
+    <div id="ahEventsList" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;background:var(--bg2);margin-bottom:10px"></div>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="$('accHealthDialog').close()">关闭</button>
+      <button type="submit" class="admin-only">保存路由设置</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cmdPaletteDialog" class="proxy-dialog" aria-labelledby="cmdPaletteTitle" style="max-width:520px;width:90vw">
+  <h2 id="cmdPaletteTitle" style="margin-top:0">快捷命令面板 (Ctrl+K)</h2>
+  <input id="cmdPaletteInput" type="search" placeholder="输入页面或操作关键字…" oninput="renderCmdPalette()" autocomplete="off" style="margin-bottom:10px">
+  <div id="cmdPaletteList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto"></div>
+  <div class="proxy-actions" style="margin-top:10px">
+    <button type="button" class="ghost" onclick="$('cmdPaletteDialog').close()">关闭</button>
+  </div>
+</dialog>
+
+<dialog id="cookieUpdateDialog" class="proxy-dialog" aria-labelledby="cuTitle">
+  <form id="cookieUpdateForm" onsubmit="event.preventDefault();saveCookieDialog()">
+    <h2 id="cuTitle">更新账号 Cookie</h2>
+    <input type="hidden" id="cuAccountId">
+    <p class="hint" style="margin:0 0 10px">目标账号：<b id="cuAccLabel"></b></p>
+    <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2)">
+      <button type="button" class="primary-lg" style="width:100%;font-size:13px;padding:9px 12px" onclick="startWebReloginFromCookieModal()">🌐 跳转 muse.ai 网页重登录（自动获取并原位更新）</button>
+    </div>
+    <label for="cuCookieInput">或手动粘贴该账号最新的 Cookie 字符串</label>
+    <textarea id="cuCookieInput" rows="4" placeholder="或手动粘贴该账号最新的 Cookie 字符串…" autocomplete="off" spellcheck="false"></textarea>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="closeCookieDialog()">取消</button>
+      <button type="submit">保存 Cookie</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="batchApiKeyDialog" class="proxy-dialog" aria-labelledby="batchAkTitle" style="max-width:520px;width:92vw">
+  <form id="batchAkForm" onsubmit="event.preventDefault();submitBatchApiKeys()">
+    <h2 id="batchAkTitle">批量生成子 API Key</h2>
+    <div style="display:grid;grid-template-columns:1fr 110px;gap:10px;margin-bottom:8px">
+      <div><label for="bakPrefix">名称前缀</label><input id="bakPrefix" type="text" value="team" maxlength="32" required></div>
+      <div><label for="bakCount">数量 (1–50)</label><input id="bakCount" type="number" min="1" max="50" value="5" required></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px">
+      <div><label for="bakDaily">每日限额（0=不限）</label><input id="bakDaily" type="number" min="0" value="0"></div>
+      <div><label for="bakCredit">积分上限（0=不限）</label><input id="bakCredit" type="number" min="0" value="0"></div>
+    </div>
+    <div id="bakModelsBox" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <textarea id="batchAkResult" rows="5" readonly placeholder="生成后的密钥列表会显示在此处（仅显示一次明文）" style="display:none;margin-bottom:8px;font-family:ui-monospace,monospace;font-size:12px"></textarea>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="copyEl('batchAkResult')" id="bakCopyBtn" style="display:none">复制全部</button>
+      <button type="button" class="ghost" onclick="$('batchApiKeyDialog').close()">关闭</button>
+      <button type="submit" id="bakSubmitBtn">立即生成</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- @script js/i18n.js -->
 <!-- @script js/core.js -->
 <!-- @script js/pool.js -->
 <!-- @script js/tasks.js -->
 <!-- @script js/media.js -->
+<!-- @script js/canvas.js -->
 <!-- @script js/playground.js -->
+<!-- @script js/weblogin.js -->
 <!-- @script js/updater.js -->
 </body>
 </html>

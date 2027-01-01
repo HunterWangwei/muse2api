@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.6.34-4f8cff)](https://github.com/HunterWangwei/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.24.0-4f8cff)](https://github.com/HunterWangwei/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -20,7 +20,7 @@
 
 MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态接口网关。它通过 Chromium 与 CDP 协议驱动 `muse.ai` 网页会话，对外暴露标准的 `/v1` HTTP 接口，让 OpenAI SDK、Codex 兼容客户端、LangChain、New API、One API 以及自研应用直接调用文本对话、图片生成/编辑和视频生成能力。
 
-服务内置完整的账号池、独立代理、Cookie 自动续签、额度冷却与故障转移、任务队列、媒体文件存储、缩略图管理和深色 Web 控制台，并提供 Chrome / Edge 扩展与油猴脚本两种一键导号方式。Docker 镜像与 Compose 配置同时适配国内服务器和飞牛 NAS（fnOS）网络环境。
+服务内置完整的账号池、独立代理、Cookie 自动续签、额度冷却与故障转移、任务队列、媒体文件存储、缩略图管理和深色 Web 控制台，并提供 Chrome / Edge 扩展、油猴脚本以及**零插件网页直接登录导入**（隔离 Chromium 实时画面）等多种导号方式。Docker 镜像与 Compose 配置同时适配国内服务器和飞牛 NAS（fnOS）网络环境。
 
 > **使用声明**
 > - MUSE2API 是独立的社区开源项目，与 Muse、Meta 没有任何隶属、授权或官方合作关系。
@@ -70,19 +70,223 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.6.34
+## 当前版本：v1.24.0
 
-### v1.6.34 第九轮全站体检、多租户安全闭环与存储/引擎性能止血
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.24.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.21.4`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
 
-- **多租户与安全闭环**：
-  - 修复受限子 API Key 可越权查询与下载管理员主密钥任务（`/v1/images/tasks/{id}`、`/v1/videos/{id}`、`/v1/videos/{id}/content`）的 IDOR 漏洞；子密钥 RPM 与每日配额改为在模型权限、参数校验及幂等命中检查之后扣减，避免 403/400/429/503 与幂等重放白扣额度；并发删除中的子密钥改为 Fail-Closed 拒绝。
-  - 移除 Chromium `--remote-allow-origins=*` 消除本地 CSWSH 风险；`_git_auth()` 改为线程隔离，不再修改全局 `os.environ`；`/v1/images/edits` 提前校验模型权限，无权子密钥不再触发大图上传编码。
-- **稳定性与 v1.6.33 边角修复**：
-  - `.gitignore` 补加根目录 `.installed_sha` 避免裸机热升级后工作区长期显示 `local_dirty`；tarball API 回退补齐网络异常处理返回 `502`；孤立缩略图清理补齐软链跳过。
-  - 修复 `thumbnails.py` 吞掉 `FileNotFoundError`、`_media_quota_exhausted()` 换行拆分失效、`_weekly_reset_ts()` 当日重置误冷却 7 天、Anthropic 多模态看图绕过 `role == "user"` 与 10 张上限、0 账号提交视频跳过 `503`，以及 `prune_ghcr_versions.py` 读取 manifest 失败时 Fail-Open 的风险。
-- **性能、前端与 CI 门禁**：
-  - `store.py` 按 `accounts` / `tasks` / `api_keys` 拆锁消除 `fsync` 全局互锁；`engine.py` 缓存聊天滚动容器消除 60ms 全 DOM 扫描、收窄 `_clear_attachments` 作用域、补齐 `extract_bytes` 重试异常捕获；新增 `GZipMiddleware` 与 `admin.html` ETag 缓存；`proxy.py` 改用 4 KiB 缓冲读头。
-  - 修复 `updater.js` 裸调 `localStorage`、`playground.js` 流式尾帧丢失与早停转圈、`i18n.js` 重复键、`build_admin.py` Windows 换行漂移；新增 `.github/workflows/ci.yml` 自动跑离线单测与 `build_admin.py --check`。
+### v1.24.0 动态并发上限热调整（默认 2）与三轮全站体检修复
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.24.0`（同步 `v1.24.0`、`latest`）
+- **新功能 · 在线热调整并发上限（默认 2，支持 1–32）**：`config.py` 将 `MUSE2API_CONCURRENCY` 默认值对齐为 `2`；`generation_timing.py` 的 `QueueSettings` 新增持久化 `max_concurrency`；`app.py` 将 `ConcurrencyLock` 升级为基于 `Condition` 的动态并发锁，调高立即唤醒排队任务、调低平滑等待现有任务完成，视频等待队列按 `max(16, limit * 4)` 自适应扩容；管理台「系统设置 → 并发上限与排队时限」支持免重启热调整并附「按当前可用账号数填充」按钮，账号池容量条同步展示实时并发占用。
+- **本机导号脚本修复（R1）**：`tools/get_muse_cookie.py` 修复倒计时混用 `time.monotonic()` 与 `time.time()` 导致的负数显示问题，并新增 `_parse_cookie_expires` 防护 `bool`/`NaN`/`Inf`/`OverflowError`。
+- **维护策略与备份恢复加固（R2）**：`store.py` 的 `get_maintenance` 改为深拷贝返回并消毒 `credit_weights`，`save_maintenance` 改用 `_safe_int`；`app.py` 的 `POST /admin/backup/import` 使用 `QueueSettings` 严格校验并拒收布尔值，导入后立即同步 `GEN_LOCK.set_limit`。
+- **静态双语覆盖补齐（R3）**：`web/js/i18n.js` 补齐 `web/index.html` 遗漏英文词条及全部新增并发设置文案，重建纯 LF `admin.html`。
+- **扩展与脚本**：浏览器扩展仍为 `1.0.4`，油猴脚本仍为 `1.1.3`（无需升级）。
+
+### v1.23.0 账号池一键网页重登录（方案 A）、账户指纹防重复/防串号与云端构建缓存
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.23.0`（同步 `v1.23.0`、`latest`）
+- **账号池一键网页重登录（方案 A）**：失效/过期/无 Cookie 的账号行内直接高亮显示「重登录」按钮，健康账号可在 `···` 更多菜单点「网页重登录」；顶部过期提醒条与「更新账号 Cookie」弹窗同样内置快捷入口。重登录自动继承原账号代理、标签与分组，进行中时在账号池顶部展示实时倒计时状态条（支持打开登录页、复制链接与取消）。
+- **账户指纹防重复与防串号**：`engine.py` 新增 `_extract_session_uid` 从 `/api/session` 生成 SHA-256 脱敏指纹（不存明文邮箱）；`store.py` 新增 `find_matching_account`；`app.py` 与 `login_import.py` 在重登录模式下若误登其他已有账号则拦截提示防串号，在普通新增模式下命中已有账户则自动原位更新避免重复入库。
+- **云端 Docker 构建加速**：`.github/workflows/docker-ghcr.yml` 启用 BuildKit GitHub Actions 缓存（`cache-from: type=gha` / `cache-to: type=gha,mode=max`），显著加速后续镜像构建推送。
+- **扩展与脚本**：浏览器扩展仍为 `1.0.4`，油猴脚本仍为 `1.1.3`（无需升级）。
+
+### v1.22.0 智能网页重登继承、实时账号池容量预测与三轮全站体检修复
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.22.0`（同步 `v1.22.0`、`latest`）
+- **新功能 · 智能网页重登继承与活跃会话面板**：`POST /admin/login-sessions` 传入 `account_id` 时自动继承目标账号的标签、分组与已绑定代理（支持 `proxy_mode: "direct"` 或显式 `proxy_id` 覆盖），返回 `target_account_id` 与 `inherited_proxy`；方式四新增「目标账号（可选，原位更新）」下拉与「活跃登录会话」管理列表（实时倒计时、单条取消与刷新）。
+- **新功能 · 实时账号池容量与 24h 视频槽位预测**：新增 `GET /admin/pool/capacity` 及账号池顶部容量条，实时展示对话/生图/视频可用账号数、24h 视频槽位余量、冷却/熔断数量、下次恢复时间及按分组容量分布。
+- **底层基础设施加固（R1）**：`proxy.py` 的 `normalize_server` 拒绝非字符串及畸形 IPv6/zone-id 地址并规范化 IPv6；`cdp.py` 新增 `_safe_timeout` 保护 `CDP.__init__` / `send` / `pump`（拦截布尔、`NaN`/`Inf` 与负值）；`thumbnails.py` 的 `generate_contact_sheet` 安全校验 `cols`/`rows`。
+- **接口与管理端防护（R2）**：`app.py` 在 `EstimateRequest` 中拒收布尔 `n`/`duration`（422）；`admin_analytics` 与 `export_analytics` 安全钳制 `days` 并拒绝未知 `format`（400）；`admin_summary` 与 `admin_self_check` 安全跳过损坏的 `expires_at`；`_contact_sheet_for_media` 与 `admin_media` 安全处理布尔与损坏时间戳。
+- **分析统计与工具脚本修复（R3）**：`store.py` 的 `get_analytics` 全面防护损坏计数字段与非有限延迟采样；`tools/mailtm_otp.py` 修复倒计时混用 `time.monotonic()` 与 `time.time()` 导致负数显示的问题，并钳制 `--timeout >= 1`。
+- **扩展与脚本**：浏览器扩展仍为 `1.0.4`，油猴脚本仍为 `1.1.3`（无需升级）。
+
+### v1.21.4 五轮全站深度体检与缺陷修复（登录与引擎解析、存储深拷贝、Pydantic/查询布尔防护与静态双语）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.21.4`（同步 `v1.21.4`、`latest`）
+- **登录导入与引擎数值加固（R1）**：`login_import.py` 新增 `_safe_bounded_int` 加固 `LoginImportSession`/`LoginImportManager` TTL 与会话上限参数，并在 `_extract_muse_cookies` 中拦截布尔值、`NaN`/`Inf` 与 `OverflowError` 避免误丢有效 Cookie；`engine.py` 新增 `_parse_login_wait` 安全解析 `cfg.login_wait`。
+- **存储深拷贝隔离与浏览器探测（R2）**：`store.py` 在 `add_api_key`、`update_api_key`、`reset_api_key_daily`、`topup_api_key_credits`、`public_proxy_item`（`status`）、`public_node`（`status`）及 `set_media_favorite` 中改为深拷贝，防止调用方修改嵌套集合污染内存状态；`config.py` 的 `_detect_chromium()` 补齐 64 位 Edge 与 `%LOCALAPPDATA%` Chrome 自动探测。
+- **Pydantic 请求模型布尔拒收（R3）**：`app.py` 在 `ImageRequest`（`n`/`timeout`）、`VideoRequest`（`timeout`）、`ChatRequest`（`max_tokens`/`timeout`）、`ResponsesRequest`（`max_output_tokens`/`timeout`）、`AccountPatch`（`priority`）和 `AnthropicMessagesRequest`（`max_tokens`/`timeout`）中拦截布尔值并返回 422。
+- **查询参数布尔防护与统一钳制（R4）**：`app.py` 新增 `_clamp_query_int` 并统一应用于 `get_v1_usage_history`、`_filter_tasks_for_principal`（`/v1/images/tasks`）、`_summarize_batches`（`/v1/batch/tasks`）、`admin_audit`、`admin_logs`、`list_webhook_deliveries`、`admin_tasks`、`export_tasks_report` 与 `admin_requests`，避免 `bool` 被强转成 `1`/`0`。
+- **静态 HTML 英文覆盖补齐（R5）**：`web/partials/tab-canvas.html` 为外接与未挂载提示块补齐 `data-i18n="canvas-external-hint"` / `"canvas-unavailable-hint"`；`tab-pool.html`、`tab-settings.html` 及 `web/js/i18n.js` 补齐全部未覆盖静态中文提示与富文本标签（1012 条整句 + 30 个 HTML 块 + 194 条规则，零重复），重建纯 LF `admin.html`。
+- **扩展与脚本**：浏览器扩展仍为 `1.0.4`，油猴脚本仍为 `1.1.3`（无需升级）。
+
+### v1.21.3 五轮全站深度体检与缺陷修复（引擎解析、存储防护、启动/WS 安全、管理校验、HTML 属性双语与工具链）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.21.3`（同步 `v1.21.3`、`latest`）
+- **引擎环境变量与 URL 解析（R1）**：新增 `_parse_first_nav_wait` 安全解析 `MUSE2API_FIRST_NAV_WAIT`（拦截空值、非法字符串、`NaN`/`Inf`、负数并限制 8–60 秒）；`_normalize_image` 与 `_pick_ext` 安全处理畸形 IPv6 URL。
+- **存储布尔与数值防护（R2）**：`store.py` 在 `add_account`/`update_account` 的 `priority`、`record_account_outcome` 的 `latency_ms`、`add_api_key` 各限额与 `expires_at`、`add_template`/`update_template` 的 `duration` 中全面拦截布尔值与非法/非有限数值。
+- **启动配置、WS Origin 与管理校验（R3–R4）**：`app.py` 新增 `_env_int_safe`/`_env_float_safe` 加固重试与竞速环境变量，`_seed_overload_from_tasks` 忽略 `NaN`/`Inf`/`bool` 时间戳，`_ws_origin_allowed` 拒绝控制字符/空白/畸形 Origin（关闭码 `4403`）；`_s3_validate_fields` 与 `_validate_node_base_url` 遇到畸形 IPv6 URL 返回 `400` 而非 `500`，`admin_requests` 安全处理布尔 `limit`。
+- **HTML 属性双语与工具加固（R5）**：`web/js/i18n.js` 补齐 18 条 `placeholder`/`title`/`aria-label` 英文翻译（含多行占位符逐行覆盖，996 条整句 + 194 条规则，零重复）并重建纯 LF `admin.html`；`tools/build_admin.py` 拒绝符号链接与缺失分片；`tools/prune_ghcr_versions.py` 加固 `parse_time`、修复 SemVer 标签按语义版本升序排序并钳制非负宽限期。
+
+### v1.21.2 三轮全站深度体检与缺陷修复（引擎 SSRF/Cookie、存储数值防护、URL 解析与弹窗双语）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.21.2`（同步 `v1.21.2`、`latest`）
+- **引擎、Cookie 与下载（R1）**：`_open_public_ref_image` 拒绝控制字符、空白、内嵌凭据、畸形 IPv6 与非法端口；`_harvest_response_cookies` 回退 CookieJar 路径正确处理空值、过期、`NaN`/`Inf` 与布尔 `expires`；`_download_fallback` 忽略子目录与符号链接。
+- **存储布尔与异常数值防护（R2）**：`store.py` 在 `update_api_key`、`topup_api_key_credits`、`save_maintenance`（含 `credit_weights`）、`list_tasks` 与 `clear_tasks` 中拦截布尔值与非法/溢出数值，避免 `True -> 1` 静默篡改或 500 崩溃。
+- **后端 URL 校验与弹窗英文翻译（R3）**：`app.py` 加固 `_safe_canvas_url`（控制字符/空白/凭据/端口/畸形 URL），`_s3_validate_endpoint` 与 `_validate_webhook_url` 遇到畸形 IPv6 URL 返回 `400` 而非 `500`，`_disable_expired_accounts_sync` 与 `admin_logs` 拦截布尔/非法值；`web/js/i18n.js` 补齐 15 条整句与 11 条模板 `confirm`/`prompt` 弹窗英文翻译（978 条整句 + 194 条规则，零重复），重新构建纯 LF `admin.html`。
+
+### v1.21.1 五轮全站深度体检与缺陷修复（网页登录导入、代理中继、存储配置、安全管理台、前端与工具链）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.21.1`（同步 `v1.21.1`、`latest`）
+- **网页登录导入、代理与媒体（R1）**：修复 `login_import.py` 校验期间取消仍会入库、CDP 意外断连卡在 `ready`、`refresh_frame` 受 0.8s 防抖限制、新标签抢占未立即唤醒旧连接及默认 TTL 未透传的问题；修复 `proxy.py` 明文 HTTP `POST`/`PUT` 响应头重写前同步阻塞导致的死锁（移入 `selectors` 双向循环并发转发并保留 `Connection: close`）；`thumbnails.py` 拒绝布尔型参数并增加 Windows 原子替换重试。
+- **配置、存储与计时（R2）**：`config.py` 支持 `.env` 中 `export KEY=VAL` 前缀并收口 `login_import_max_sessions` / `login_import_ttl` 边界；`store.py` 在备份恢复中原子拒绝非对象 `proxies.proxy` 并自动去除 `api_keys.key` 首尾空白，`record_usage_event` 防范非有限延迟并限制 `by_key`/`by_account` 基数（500），`get_analytics`/`get_daily_for_key` 与节点权重统一安全解析；`generation_timing.py` 限制 `last_error` 最大 500 字符。
+- **核心接口、WebSocket 与管理安全（R3–R4）**：`app.py` 接入 `CFG` 登录导入参数、拒绝已禁用代理（400）、修复 `login_import_ws` 事件丢失唤醒竞态（`ev.clear()` 前置）、旧标签页被抢占时主动返回 WS `4409` 并阻止双端重连乒乓、`_ws_origin_allowed` 归一化默认端口（`:80`/`:443`）；登录页修复乱序帧覆盖、中文输入法组合键误发与 macOS `Cmd+V`；`/v1/videos/{task_id}/content` 补齐 `X-Content-Type-Options: nosniff`；加固 `_safe_external_media_url`（拦截控制字符、空白与内嵌凭据）；媒体 ZIP 临时文件迁入 `data/downloads`（兼容缺失回退）、外链经校验并强制 `no-store`/`nosniff`；分享链接严格校验布尔 `download`；诊断快照补充 `cancelled` 与活跃登录会话统计；扩展打包与列表跳过符号链接。
+- **前端、英文翻译与命令行工具（R5）**：`weblogin.js` 在 `401/403/404/410` 或连续失败后自动停止轮询、取消按钮防重入并补齐英文徽章；`i18n.js` 补齐 42 条整句与 26 条错误前缀英文翻译（覆盖全站 `toast(...)` 文案，共 963 条整句 + 183 条规则，零重复）；`get_muse_cookie.py` 与 `mailtm_otp.py` 轮询超时统一改为单调时钟 `time.monotonic()`；重新构建纯 LF `admin.html`。
+
+### v1.21.0 方式四：网页直接登录导入（零插件隔离 Chromium 实时画面）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.21.0`（同步 `v1.21.0`、`latest`）
+- **核心能力**：管理台「获取 Cookie」新增 **方式四：网页直接登录导入**。点击生成临时导入链接并在独立 `BrowserContext` 实时画面中登录 `muse.ai` 后，服务端自动抓取完整 `httpOnly` Cookie（含 `__Host-hatch_one_tap` 免密续签令牌）、校验会话并自动入库，完成后立即销毁临时会话。
+- **架构与交互**：新增 `login_import.py`，复用现有 Chromium + CDP Screencast 与原生 FastAPI WebSocket（零新增依赖），支持独立代理/账号分组绑定、快捷文本/粘贴输入栏、鼠标/键盘/触控转发、401 自动重试与待分配工作区自动入库；补齐 `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS`（1–4，默认 2）与 `MUSE2API_LOGIN_IMPORT_TTL`（60–900 秒，默认 300）配置。
+- **安全加固**：`POST /admin/login-sessions` 与 `DELETE /admin/login-sessions/{sid}` 仅限管理员主密钥调用；`/login-import/{token}` 零内联 `onclick=`、`Cache-Control: no-store`、`X-Frame-Options: DENY`；`/ws/login-import/{token}` 强制同源 `Origin` 与 IP 访问限制，日志自动脱敏临时令牌，接口与 WebSocket 均不回传明文 Cookie。
+
+### v1.20.1 五轮全站深度体检与缺陷修复（引擎、存储、核心接口、安全管理台、前端工具与部署）
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.20.1`（同步 `v1.20.1`、`latest`）
+- **引擎、CDP、代理与媒体（R1）**：CDP 异常路径主动释放连接并保持 `Session` 回环安全关闭；代理中继与 SOCKS5 握手补齐 15 秒累计超时、控制字符拒绝、`CONNECT` 校验、hop-by-hop 头部剥离与 `Connection: close`；`engine.py` 递归校验公网 IP（兼容 IPv4 映射 IPv6）、统一单调时钟、UTC Cookie 过期解析、HTTP 响应安全关闭与图像魔数校验；`thumbnails.py` 临时文件使用 `.tmp-` 前缀并增强 `ffprobe` 容错。
+- **存储、配置与计时（R2）**：`config.py` 空环境变量回退默认值、限制端口与缓存 TTL 范围，并支持 UTF-8 BOM / GB18030 `.env`；`generation_timing.py` 拦截布尔型配置、Clamp 非法数值并加锁防止终态任务回退；`store.py` 拦截非有限 JSON、补齐多处深拷贝隔离、备份原子预校验与 `replace` 清空空配置、修复闰日重置与分析模型基数上限、增加任务原子状态更新与积分退回防重。
+- **核心 `/v1/*` API、管理台与安全（R3–R4）**：流式对话/Responses/Messages 改为异步流与 `ExitStack` 预占额度；修复任务取消与后台线程间的状态竞态及节点回退空响应判定；子密钥创建/编辑禁止与观察者密钥冲突并统一常量时间比对；分享令牌升级为 v2 流加密并兼容旧版；`/metrics` 即使公开也执行 IP 访问控制并聚合清洗后冲突标签；补齐回调重放、S3/Webhook SSRF 与错误脱敏、批量代理预校验、SemVer 预发布排序及暂存目录防符号链接升级。
+- **前端、门户、扩展、工具链与部署（R5）**：`/portal` 增加 `_qSeq` 防乱序、按钮防重入、标题联动与 IndexedDB `onabort` 兜底；管理台 URL `?key` 优先、完善登出重置与 `_sessionGen` 守卫、SSE 支持 CRLF 分帧并释放响应体；`i18n.js` 清理 13 个重复词条与 3 条死规则并补齐英文翻译；补齐浅色主题变量与响应式栅格；修复扩展/油猴 `normBase`、工具脚本安全解析与重试、Nginx `Connection` map、Windows 脚本脱敏输出、Compose 健康检查绕过代理与 GHCR 工作流超时关闭。
+
+### v1.20.0 六轮全站深度体检、持久化幂等、批量 v2/MCP v2.5、自动巡检修复、门户 v3 与 Node 24 CI
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.20.0`（同步 `v1.20.0`、`latest`）
+- **安全、幂等与 CI 加固（R1–R2）**：视频任务 `Idempotency-Key` 持久化（防重启重复、不同参数 `409 Conflict`、取消/失败后可重提）；`_s3_validate_endpoint` 拦截控制字符/空白/内嵌凭据，`_s3_sigv4_put` 强制 `fail_on_dns=True` 并关闭连接；媒体删除接口显式拦截符号链接；画布静态文件补齐 `nosniff`；`BatchTaskItem` 拒绝布尔型数值；`POST /v1/batch/tasks` 支持 `Idempotency-Key` 与 `409`、新增 `GET /v1/batch/tasks`、`GET /admin/batches` 与 MCP v2.5 工具 `muse_list_batches`（共 13 个工具）；单任务回调支持瞬时故障重试、HMAC-SHA256 签名与投递记录；GitHub Actions 全部升级至 Node 24 原生版本。
+- **运维、门户 v3 与主题/UI（R3–R5）**：新增 `POST /admin/pool/advisor/auto-fix`（默认 `dry_run` 预览）与账号池「一键巡检修复」按钮；Prometheus `/metrics` v2 新增 `cancelled` 任务状态、巡检分、幂等缓存、对话缓存命中率与 Webhook 投递指标，`/admin/summary` 增加 `advisor` 摘要；`/portal` 升级至 v3（中英文切换、7 日 SVG 趋势、最近任务、费用预检、批次追踪、HTTP 剪贴板回退、`recommended_script` 保留与零内联 onclick）；补齐 `--surface-subtle*` 浅色主题变量与任务列表可点击 `batch_id` 徽章筛选。
+
+### v1.19.0 六轮全站深度体检、安全/协议/引擎加固与批量/巡检/重放/模板包新功能
+- **镜像标签**：`ghcr.io/hunterwangwei/muse2api:1.19.0`（同步 `v1.19.0`、`latest`）
+- **基线、跨平台与引擎加固（R1–R2）**：安装 `httpx2` 恢复 Starlette 1.10 测试基线，新增 `.gitattributes` 强制 LF 与 `build_admin.py --check` 字节级校验；清理 `tests/_browser_env.py` 死代码与过期 UI/签名断言；`engine.py` 对话流、查看器、关闭弹窗与下载回退超时循环全部改为 `time.monotonic()`；`/v1/media` 增加 `.xhtml` 强制下载与 `nosniff` + `sandbox` CSP；分享链接创建/访问统一拒绝符号链接；`/mcp` 严格拦截非对象/缺 `method`（`-32600`）与布尔型 `duration`/`at_sec`；`/v1/estimate` 补齐 `enabled_ok`/`expired`/`active_tasks`；联邦节点 URL 拦截控制字符/空白/内嵌凭据并处理非 JSON 200；`/admin/requests` 支持按 `request_id` 与 `method` 搜索；`store.import_backup` 硬化 `media_meta` 与 `templates` 校验。
+- **新功能（R3–R4）**：统一异步任务 `Idempotency-Key` 去重与 `X-Idempotency-Replayed: true`（失败/取消后支持重提）；新增 `POST /v1/batch/tasks`（原子预检并发/队列/积分）、`GET /v1/batch/tasks/{batch_id}`、`POST /v1/batch/tasks/{batch_id}/cancel` 与 MCP v2.4 工具 `muse_batch_status`（共 12 个工具）；新增调用方隔离 `GET /v1/usage/history?days=N`；新增 `GET /admin/pool/advisor` 智能巡检建议卡片、`POST /admin/webhook/deliveries/{id}/replay`（脱敏快照与重放 SSRF 复检）及 `GET /admin/templates/export` / `POST /admin/templates/import` 模板包导入导出。
+- **前端、i18n 与文档（R5）**：修复 `web/js/i18n.js` 中前置 `([✓✗] )(.*)` 通配符遮蔽 7 条 `✓` 翻译规则的缺陷并补齐 90+ 条英文文案；移除 `tasks.js` 动态内联 `copyText` onclick；登出重置 `_advisorInFlight`；同步 `tab-docs.html` 新接口文档并重新构建纯 LF `admin.html`。
+
+### v1.18.2 收官三轮全站深度体检与安全/引擎/前端细节收口
+- **安全与协议修复**：`_client_ip` / `_client_ip_from_scope` 优先按 `X-Forwarded-For` 右向左剥离信任代理（防 `CF-Connecting-IP` 伪造，若部署在 Cloudflare 后需将 Cloudflare 网段加入 `MUSE2API_TRUSTED_PROXIES`）；`_ip_in_networks` 同时兼容 IPv4 与 `::ffff:x.x.x.x` IPv6 网段；Webhook 3xx 重定向记为失败并保留 `events: []` 静音语义；`/v1/media/share` 拦截非 ASCII payload 返回 `403`；`/mcp` 无 `id` 通知返回 `202`、带 `id` 返回 JSON-RPC `-32601`；`_AUTH_FAIL_BUCKETS` / `_API_KEY_RPM_BUCKETS` 增加上限防内存增长；`_s3_sigv4_put` 规范化 `Host` 与默认端口并显式传递 `Host` 头，`/admin/storage/s3/test` 透传 `400`；GHCR 清理脚本与 CI 统一小写包名。
+- **引擎与媒体处理**：`_generate_attached()` 下载回退增加字节级 MIME 嗅探、非图片/非视频拒绝与共享 `_VIDEO_EXTS`（兼容 `.avi/.flv/.3gp/.ts`）；`_pick_ext()` 仅匹配 URL path 扩展名（修复 `*.ts.net`/`.tsx`/`.ts.png` 误判）；`reset_thread()` 视频灯箱关闭后复核页面状态并在未关闭时强制导航；`_media_quota_exhausted()` 支持英文句号与中英文分句否定（含“暂未达到恢复时间”）；`chat_stream()` 与上传阶段共享总超时预算。
+- **前端、主题与油猴脚本**：`testAllAccounts()` / `queryAllQuotas()` 及全站关键交互补齐 `_sessionGen` 中止与防重入守卫；`api()` 仅对 `GET /admin/status` 与 `GET /admin/accounts` 的 `403` 触发未登录（避免 viewer 误登出）；登出关闭所有 `<dialog>` 并重置 `_repoSeq`/`_repoInFlight`；补齐浅色主题 `--hover-bg` / `--zebra-bg`（消除全部硬编码白透明悬停）与截帧英文文案；油猴脚本补齐 `30s` 超时（含 `fetch` 回退 `AbortController`）、`responseText` 强转、剪贴板保护与 `_pushInFlight` 防重入。
+
+### v1.18.1 三轮全站深度体检与积分/备份/流式/媒体/前端全面加固
+- **积分计费与并发预占原子性**：全部非流式、流式、节点转发与提示词润色路径统一接入 `_reserve_credits()` / `_commit_reserved_credits()`（`_CREDITS_RESERVE_LOCK` 内原子校验并落账），消除高并发超额透支与失败/无号/畸形响应误扣费；批量生图/编辑按实际成功数 `len(results)` 计费且在 `b64_json` 文件校验读取成功后扣费。
+- **备份原子性、存储与参数校验**：`import_config_backup` / `Store.import_backup` 预校验 `accounts[].proxy`、`api_keys` 数值/计数器/模型列表与 `webhook`（`replace` 模式不回退旧 `url`，`api_keys` 异常不部分覆盖 `accounts.json`，新账号补齐 `priority`/`preferred_kinds` 归一化）；补齐 `import math` 与 `bool`/`NaN`/`Infinity`/负数拦截；停机与升级重启前补调 `flush_api_keys`/`flush_analytics`；保留清理保护 S3 `external_url` 元数据；异步生图补传 `allow_delete_local` 与 `external_url`。
+- **引擎、CDP、缩略图、工具链与 CI**：`_sniff_mime()` 补齐 AVI/FLV/MPEG-TS/Ogg-Theora 并增加 QuickTime atom 尺寸校验防文本误判；长视频（>180s）分镜拼图补齐 `trim=end_frame=1,setpts=PTS-STARTPTS`、每路独立 `-protocol_whitelist file -threads 1` 与 EOF 回退；`probe_video()` 补齐 `-f fmt`；被动 401 One-Tap 失效自动剔除死令牌；`cdp.py` 区分 `TimeoutError` 不误关连接；`tools/get_muse_cookie.py` 缓冲解析 WebSocket 帧并限制 64 MiB；`docker-ghcr.yml` 动态包名；油猴脚本拒绝空/纯空白核心 Cookie。
+- **管理台会话隔离与只读观察者加固**：补齐所有异步加载器 `_sessionGen` 守卫与 `_statusSeq`/`_statusInFlightGen` 轮询去重；登出重置 `btnLoadMoreTasks.disabled` 与统计图表 DOM；`/admin/events` 遇 `401`/`403` 停止重连；`runChat` 退出自动 `reader.cancel()`；`openCanvasRoute`/`openCanvasFullscreen` 补齐会话守卫与模式判断；`toggleAcc()` 失败自动回滚开关；补全 `.admin-only` 与 `isViewer` 隐藏并保留只读查看投递历史。
+
+### v1.18.0 两轮全站深度体检、视频分镜拼图、媒体查重清理、代理故障转移与临时签名分享
+- **新增功能**：
+  - **视频规格探测与分镜拼图**：新增 `GET /admin/media/{name}/probe`、`POST /admin/media/{name}/contact-sheet`、`POST /v1/videos/{task_id}/contact-sheet`（`fps`/`duration` `math.isfinite` 钳制，超 180s 长视频自动 `-ss` 分段跳帧）。
+  - **媒体库查重与安全清理**：新增 `GET /admin/media/duplicates`、`POST /admin/media/duplicates/clean`（按 SHA-256 分组，仅扫描媒体扩展名，保护收藏与 `external_url` 元数据，`_STORAGE_CLEANUP_LOCK` 与删前复核防 TOCTOU）。
+  - **代理连续失败自动禁用与故障转移**：新增 `proxy_auto_disable_threshold` 与 `fail_streak`（改配置/重新启用时自动重置），新增 `POST /admin/proxies/failover`（支持 `dry_run`、跳过繁忙账号、仅迁至 `ok is True` 健康代理并剔除同 `(server, username)` 避免自我迁移）。
+  - **临时签名媒体分享链接**：新增 `POST /admin/media/{name}/share` 与 `GET /v1/media/share/{token}`（HMAC-SHA256、过期 `410`、篡改/非 ASCII `403`、`Cache-Control: private, no-store`、CSP sandbox 与 `.xhtml` 强制下载，统一复用 `_safe_external_media_url()`）。
+- **安全、运行时与前端修复**：修复 `_chat_cache_key` 租户隔离与命中计费、`_authenticate_v1` 返回 `default_callback_url`、`X-Muse2api-Hop` 防节点转发环路、启用节点存在守卫与畸形 2xx 响应拒扣费、`_share_secret()` 二进制 `.strip()` 损坏与锁保护、`media_duplicates_clean` 未定义 `THUMBNAIL_DIR`、`_LOG_SECRET_RES` 脱敏补齐、`CDP` `RLock`、`extract_bytes()` 解码守卫、`prune_ghcr_versions.py` fail-closed 与 `Dockerfile` 环境变量展开；修复 `closeRowMenus` 事件参数卡死刷新、初始化及登录同步切换 `body.role-viewer`、补齐 `.admin-only` 与 `isViewer` 权限隐藏、`runImage()` `finally` `_sessionGen` 守卫、`media.js` 并发/断开 DOM/复制提示及英文 i18n。
+
+### v1.17.0 两轮全站深度体检、异步任务 SSE、模板变量与 MCP v2.3、免打扰时段与可观测性 v2
+- **新增功能**：
+  - **异步任务实时进度 SSE**：新增 `GET /v1/videos/{task_id}/events` 与 `GET /v1/images/tasks/{task_id}/events`（独立订阅池防打满 `/admin/events`、防漏唤醒竞态、严格子密钥隔离、终态自动关闭）。
+  - **提示词模板变量渲染与 MCP v2.3**：支持 `{{var}}` / `{{var|default}}` 占位符提取与渲染，新增 `POST /v1/templates/{tid}/render` 与 MCP 工具 `muse_render_template`（共 11 个工具），测试页选中带变量模板自动显示参数输入框。
+  - **子密钥默认回调与 Webhook 免打扰**：子密钥新建/编辑/批量生成支持 SSRF 校验的 `default_callback_url`；Webhook 支持跨夜免打扰时段（`quiet_start`–`quiet_end`）及保留账号异常告警开关。
+  - **可观测性 v2**：`analytics`、`GET /admin/summary` 与 Prometheus `/metrics` 新增 `P50 / P95 / P99` 延迟分位与失败原因分布（`muse2api_failures_by_reason_total`），管理台统计面板新增分位 KPI 与条形图。
+- **安全与后端修复**：修复 `/admin/*` 与 `/metrics` 绕过全局 IP 黑白名单、S3 `bucket`/`region` SSRF 注入与 `public_url_base` 校验、已删除子密钥 fail-open、积分在校验/幂等/无号/冷却/流式响应前误扣、`_enhance_prompt_sync` 误传 `allowed_ids`、`POST /v1/videos/{id}/frame` 与 MCP `muse_extract_frame` 权限/配额绕过、PATCH payload 白名单、任务取消竞态、批删账号繁忙保护、非阻塞 S3 同步、SSE 槽位泄漏、`_git_auth` 线程安全与 `import_backup` 覆盖/空 Cookie/免打扰时间校验。
+- **核心运行时与前端修复**：修复 `generate()`/`chat_stream()`/`ensure_page()` `CDPConnectionClosed` 资源泄漏与截止时间/取消传播、`CDP.js()` `undefined` 返回值、`HTTPProxyRelay.close()` 跨线程 fd 竞态、`thumbnails.py` 缺失源文件与缺失 `ffmpeg` 区分、Windows `os.replace` 重试、当日周额度重置误触 7 天冷却、`pick_account`/`get_account` 深拷贝与熔断器校验；修复启动 15 并发 401 误封 IP、登出轮询残留、viewer 只读隔离、浅色主题 `.spin`/按钮对比度、移动端表单溢出、80+ 英文文案、Windows `taskkill` 脚本及 Cookie 工具/扩展 `/v1`/`/admin` 后缀剥离。
+
+### v1.16.0 三轮全站深度体检与安全/稳定性全面加固
+- **安全、鉴权与并发隔离**：4 个 CSV 导出增加公式注入防护；`_parse_strict_int` 严格校验数值参数；`_check_task_key_access` 阻止子密钥越权访问缺少 `api_key_id` 的主任务；统一 `_check_apikey_queue_concurrency_locked` 锁序并修复 `create_image_task` 漏传 `principal` 及幂等重试误报 `429`；固定账号子密钥跳过联邦转发；`images_edits(async=True)` 仅扣 1 倍积分；`_safe_media_path` 拦截 Windows NTFS ADS（`:`）；Webhook/S3 SSRF 校验拦截 `100.100.100.200` / `169.254.169.254` / `fd00:ec2::254` / NAT64 与非法端口（统一返回 `400`），投递日志剥离 URL `user:pass@` 凭据。
+- **引擎、CDP、代理与工具链**：`chat_stream` 将 `CDPConnectionClosed` 关页转译为 `MuseGenerationError`（避免非流式对话返回 `500`）；One-Tap 续签后 `/api/session` 网络抖动不再被吞成 `401` `MuseAuthError`；修复多句额度耗尽误判、短气泡流式漏字、`_clear_attachments` 调用错误、过期 Cookie 删除、MIME 嗅探拦截伪装 `#EXTM3U`/HTML/SVG/XML、代理隧道半关闭与尾帧抽帧冲突；缺失 `ffmpeg` 正确返回 `503`，缺失文件返回 `404`。
+- **管理台、无限画布、浅色主题与扩展**：消除 5 处内联 `onclick` XSS 风险，修复 `openAccHealth` 重复解码；`currentRole` 从 `muse2api_role` 初始化避免 `viewer` 刷新竞态写入只读密钥；`resetSessionState()` 与失败分支彻底清理 Webhook/S3 表单、`_selectedMedia`、片段/批量框与 Canvas IDB；无鉴权模式自动启动 SSE；`canvas.js` 补齐 `tx.onabort` 与统一超时；修复浅色主题低对比度按钮/菜单/代码块样式，并对齐扩展 401/403 多语言提示。
+
+### v1.15.0 S3 兼容打包下载、Webhook 重试与新渠道、全量任务导出、会话去重与文档补全
+- **缺陷修复**：修复 `POST /admin/media/download-zip` 混合勾选 S3 已卸载外链文件时 404 中断（自动写入 `s3_links.txt` 并返回 `X-Muse2api-S3-Skipped` 计数，纯 S3 返回 400）；`_emit_webhook` 后台推送遇瞬态 502 自动延迟 `1.5s` 重试一次。
+- **Webhook 与任务导出**：新增企业微信（`wecom`）、钉钉（`dingtalk`）与 Discord（`discord`）机器人通知格式，新增 `POST /admin/webhook/deliveries/clear`；新增服务端全量任务导出接口 `GET /admin/tasks/export?format=csv|json` 及任务页「导出 CSV」按钮。
+- **会话去重与文档同步**：新增 `POST /admin/accounts/deduplicate`（支持 `disable`/`delete` 模式）及账号池「重复会话去重」按钮，全站体检 `hygiene` 新增重复 `hatch_sess` 告警；管理台「接入文档」补齐预检、模板、润色、抽帧、取消/删除、MCP v2.2 与监控快照说明。
+
+### v1.14.0 备份合并崩溃修复、多图计费修正、S3 媒体目录、任务删除/取消与综合运营快照
+- **关键缺陷修复**：修复 `import_backup(mode="merge")` 合并联邦节点时 `KeyError: 'nodes'` 崩溃；修正 `/v1/images/generations` 与 `/v1/images/edits` 同步多图请求的积分倍增计费（异步单图保持 1 倍）；媒体库补齐 S3 `delete_local` 外链展示与 `S3` 标识并支持直接清理元数据；存储清理新增孤立 `media_meta` 自动回收（保留 S3 外链记录）。
+- **任务生命周期与 MCP v2.2**：新增 `POST /v1/images/tasks/{task_id}/cancel`、`DELETE /v1/videos/{task_id}` 与 `DELETE /v1/images/tasks/{task_id}`（严格子密钥隔离，运行中拒绝删除返回 409）；`GET /mcp` 与 `POST /mcp` 扩展至 10 个工具（新增 `muse_cancel_task`）。
+- **运营总览与批量治理**：新增只读综合快照 `GET /admin/summary` 与 `GET /readyz?detail=1`；新增 `POST /admin/accounts/delete-disabled` 及账号池「清理已禁用」按钮；设置页子密钥表新增多选框与批量启用/禁用/重置/删除工具栏。
+
+### v1.13.0 深度审计修复、公开视频抽帧 API、批量重试、子密钥充值与集群测速
+- **6 项缺陷修复**：S3 启用 `delete_local` 后 `/v1/media/{name}` 与 `/v1/videos/{task_id}/content` 安全 302 跳转外链并防自跳转回环；`/v1/media/{name}` 与 `/thumbnail` 补齐 `HEAD` 支持；`MUSE2API_VIEWER_KEY` 放行 `/admin/update/check` 与 `/admin/repo/status` 只读检查；统一 `/v1/videos/{task_id}/content` 子密钥归属校验；`/v1/estimate` 补全模型、端点及日/月/总配额预检并返回 `reason`；任务重试保留 `n`、`enhance_prompt`、`callback_url` 与 `api_key_id`。
+- **视频抽帧与 MCP v2.1**：新增公开接口 `POST /v1/videos/{task_id}/frame`；`GET /mcp` 与 `POST /mcp` 扩展至 9 个工具（新增 `muse_extract_frame`），支持智能体直接抽取尾帧串联续拍。
+- **运营与集群增强**：新增 `POST /admin/tasks/retry-failed` 批量重试失败任务、`POST /admin/apikeys/{kid}/topup` 子密钥积分充值与延期、`POST /admin/apikeys/batch-action` 批量启停删与重置、`POST /admin/nodes/test-all` 联邦节点并发测速、`GET /admin/self-check` 第 9 项「密钥与缓存卫生」体检及测试页容量预检按钮；`deploy/nginx.example.conf` 补充 `MUSE2API_TRUST_PROXY`、SSE/MCP 与画布 `/config.js` 示例配置。
+
+### v1.12.0 深度审计修复、MCP v2（8 工具）、全站体检评分、S3 补传与分析导出
+- **6 项缺陷修复**：修复 `import_backup(merge)` 丢失账号 `priority`/`preferred_kinds` 与子密钥 `credit_limit`；`/v1/images/edits` 补齐 `enhance_prompt`、`callback_url` 与联邦节点溢出转发；任务重试保留 `callback_url`；超期媒体清理同步移除过期 `media_meta`；门户跳转画布等待 IndexedDB 写入完成；管理台切换/清除/轮换密钥时通过 `stopAdminEventStream()` 安全重连 SSE。
+- **MCP v2 与运维增强**：新增 `GET /mcp` 发现接口，扩展 `POST /mcp` 至 8 个工具（新增 `muse_enhance_prompt`、`muse_list_templates`、`muse_estimate`、`muse_list_tasks`）；新增 `GET /admin/self-check` 八维实时体检与管理台评分面板；新增 `POST /admin/storage/s3/sync-all` 存量媒体补传、`POST /admin/accounts/groups-batch` 批量分组、`GET /admin/analytics/export?format=csv|json` 统计报表导出及媒体预览「存为模板」。
+
+### v1.11.0 修复内置画布 iframe 拦截、全链路追踪、实时 SSE、Webhook 历史与预检 API
+- **关键修复**：修复内置无限画布 iframe 被 `X-Frame-Options: DENY` 拦截的问题（`/canvas`、`/create`、`/prompts`、`/assets`、`/extensions/*` 改为 `SAMEORIGIN` + `frame-ancestors 'self'`，其余页面维持 `DENY`）；Request Inspector 支持可信反代真实 IP 与 `X-Request-Id` 关联；`/v1/messages` 补齐可选 LRU 缓存与联邦节点溢出转发；普通媒体文件返回 `Cache-Control: public, max-age=604800`。
+- **可观测与实时性**：管理台正式连接 `GET /admin/events` SSE（顶部徽章切换「实时连接」，任务/账号/审计变更即时刷新）；新增 Webhook 投递历史（`GET /admin/webhook/deliveries`，脱敏域名与耗时）；诊断快照支持 `GET /admin/diagnostics?download=1` 下载。
+- **预检与导出**：新增免配额费用与容量预检接口 `POST /v1/estimate`；新增脱敏子密钥报表导出 `GET /admin/apikeys/export?format=csv|json`；提示词模板管理表新增「试用」与「编辑」按钮。
+
+### v1.10.0 全站审计修复、画布素材同步、门户 v2、批量子密钥、SSE 与模板管理
+- **审计修复**：修复 `/portal` 错误 `openai-chat` 脚本 ID（改为 `openai-text` / `openai-multimodal-video`）；补齐 4 个只读管理 `GET` 接口对 `MUSE2API_VIEWER_KEY` 的放行；主密钥轮换/自定义自动同步画布桥接；`loadApiKeys()` 联动刷新画布密钥下拉框；内置画布默认优先选中 `muse-image-2.0` 与 `muse-video-2.0`。
+- **联动与生态**：媒体库新增单条/批量「发到画布」（直写 `infinite-canvas-v1` IndexedDB 素材库）；`/v1/models` 透出 `recommended_script`；`/portal` 新增积分单价展示、一键以该密钥打开无限画布与 `curl` 验证命令。
+- **接口与运维**：新增调用方隔离的 `GET /v1/videos` 与 `GET /v1/images/tasks`；`/v1/responses` 补齐可选 LRU 缓存与联邦节点溢出转发；新增 `POST /admin/apikeys/batch` 批量生成子密钥、`POST /admin/accounts/recover-errors` 异常账号恢复探测、`GET /admin/events` SSE 实时事件流与设置页提示词模板库管理面板。
+
+### v1.9.0 里程碑版本：内置完整版无限画布（infinite-canvas）同源工作台与多模态兼容修复
+- **内置无限画布**：Docker 镜像（`ghcr.io/hunterwangwei/muse2api:1.9.0`）通过多阶段构建直接内置 `ghcr.io/hetun925/infinite-canvas:v1.1.2` 静态前端产物至 `/app/canvas`；源码部署自动探测 `./canvas` 或 `../infinite-canvas/apps/web/dist`，亦支持 `MUSE2API_CANVAS_DIR` / `MUSE2API_CANVAS_URL`。
+- **一键自动同步与无缝体验**：管理台新增「无限画布」导航与顶部快捷按钮，支持选择主密钥或子密钥后一键同源写入浏览器 IndexedDB（`infinite-canvas-v1`）并加载 `/canvas`、`/create`、`/prompts`、`/assets` 及全屏模式（全屏模式左下角附带返回管理台按钮）；`/config.js` 不包含任何服务端密钥。
+- **多模态兼容修复**：`_parse_video_request` 完整支持无限画布 `openai-multimodal-video` 协议（`first_frame` / `last_frame` / `video[]` / `audio[]`，自动去重 `images` 副本）；`build_image_prompt` 支持任意 `WxH` 像素尺寸自动映射至最接近标准画幅比例。
+
+### v1.8.0 深度审计修复、模板库、缓存、标签治理、只读观察者与测试页多轮续拍
+- **6 项深度审计与安全修复**：`POST /mcp` 生成工具强制执行子密钥 RPM/配额校验；备份导入补全 S3 `endpoint_url` 与联邦节点 `base_url` SSRF 校验；`external_url` 原子持久化至 `media_meta.json` 且取消收藏不丢失；修复 `b64_json` + S3 `delete_local=True` 的 404 问题；非流式 `/v1/chat/completions` 支持联邦节点溢出转发；multipart `POST /v1/videos` 补齐 `enhance_prompt` 与 `callback_url`。
+- **提示词模板库与 LRU 缓存**：内置 6 套精选模板并支持自定义 CRUD（`GET /v1/templates`、`/admin/templates`、备份导入导出）；可选纯文本对话/润色 LRU 缓存（`MUSE2API_CHAT_CACHE_TTL` 或维护面板动态配置，响应头 `X-Muse2api-Cache: HIT/MISS`、`POST /admin/cache/clear` 与 Prometheus 指标）。
+- **媒体治理、账号过期与额度预警**：媒体库支持标签筛选、标签胶囊与批量收藏/打标（`/admin/media/tags`、`/admin/media/favorite-batch`）；支持一键/保活自动禁用已过期账号（`POST /admin/accounts/disable-expired`）与脱敏报表导出（`GET /admin/accounts/export?format=csv|json`）；新增 `subkey_quota_low` 80%/100% 每日去重 Webhook 预警。
+- **只读观察者、动态积分与体验升级**：新增 `MUSE2API_VIEWER_KEY` 只读管理密钥（修改与密钥查询返回 403）；`/v1/models` 动态透出 `credit_cost`；`/healthz?detail=1` 返回详细运行遥测；测试页新增多轮上下文对话与视频尾帧一键续拍快捷按钮。
+
+### v1.7.0 里程碑版本：创作闭环、S3/R2 存储、多节点联邦、自助门户、积分计费与原生 MCP
+- **创作闭环与生态**：视频首帧/尾帧/指定秒抽帧（`POST /admin/media/{name}/frame`）、媒体库一键送入测试页作参考图、AI 提示词润色（`POST /v1/prompts/enhance` & `enhance_prompt: true`）、独立子密钥自助查询门户（`GET /portal`）、原生轻量 MCP Server（`POST /mcp`）。
+- **对象存储与集群扩展**：纯标准库 SigV4 同步至 S3 / Cloudflare R2 / MinIO（`GET/PUT /admin/storage/s3`、`POST /admin/storage/s3/test`）；多节点集群联邦转发（`/admin/nodes`）；加权积分制扣减（`credit_weights` + `credit_limit`）；单任务级回调 `callback_url`；失败/取消任务一键重试（`POST /admin/tasks/{tid}/retry`）。
+- **运维与体验**：账号临期提前预警 Webhook（`account_expiring`）；账号健康详情弹窗（近 10 次明细）与调度优先级 `priority` / 偏好类型 `preferred_kinds`；脱敏 API 请求链路追踪（`GET /admin/requests`）；亮色/暗色主题切换与 `Ctrl+K` 快捷命令面板。
+
+### v1.6.41 全站体检、安全加固、任务取消与体验完善
+- **反向代理真实 IP 解析**：新增 `MUSE2API_TRUST_PROXY` 与 `MUSE2API_TRUSTED_PROXIES`，仅在直连来源属于可信代理网段时解析 `CF-Connecting-IP` / `X-Real-IP` / `X-Forwarded-For`（防伪造请求头绕过 IP 黑白名单与防爆破限流）。
+- **备份导入安全加固**：导入前校验 Webhook URL（防 SSRF）、代理格式与子密钥 `allowed_ips` / `allowed_endpoints`；禁止脱敏备份（`include_secrets: false`）使用覆盖模式 `replace` 以防误清账号与密钥。
+- **任务主动取消**：新增 `POST /admin/tasks/{tid}/cancel`（管理台任务列表「取消」按钮）与 `POST /v1/videos/{tid}/cancel`（带子密钥归属校验），支持协作终止排队/执行/双路并行任务且不计入失败或熔断。
+- **媒体元数据持久化与参数容错**：同步生图接口与异步任务统一将提示词、模型、耗时持久化至 `media_meta.json`（取消收藏或清理任务后不丢失）；`VideoRequest` 的 `duration` / `seconds` 兼容 `"5s"` / `"6.0"` 等字符串。
+- **维护与界面完善**：接入每日定时自动刷新额度开关（`daily_quota_refresh`）、账号池「熔断中」筛选、一键复制「无限画布 Video 2.0 自定义多素材脚本」、月配额一键重置，并补齐 v1.6.40–v1.6.41 全部新增文案的英文翻译。
+
+### v1.6.40 全量功能增强与无限画布深度适配
+- **无限画布（`hetun925/infinite-canvas`）无缝兼容**：`POST /v1/videos` 与 `/v1/videos/generations` 支持 `multipart/form-data`（`input_reference`）与 JSON（`ratio` / `resolution_name` / `reference_images`）并返回 `request_id`；`POST /v1/images/generations` 与 `/v1/images/edits` 支持 `n=1..4` 并发多图与 `size: "auto"`；内置一键生成多客户端配置弹窗（无限画布 / OpenAI Python & Node / Claude Code / LobeChat / cURL）。
+- **精细化子密钥与 IP 访问控制**：新增全局 `MUSE2API_IP_ALLOWLIST` / `MUSE2API_IP_DENYLIST` 与子密钥 `allowed_ips`（CIDR）；子密钥新增并发上限 `max_concurrency`、月/总量限额与端点权限 `allowed_endpoints`，并新增自助查询端点 `GET /v1/usage` 与 `/v1/dashboard/billing/usage`。
+- **高可用、代理池与运维监控**：新增账号健康分与智能熔断器（连续失败自动熔断冷却、择优调度）；新增代理池管理（批量导入、出口 IP 与延迟检测、批量/轮询分配）；新增零依赖 SVG 用量统计仪表盘（`GET /admin/analytics`）、Prometheus `/metrics` 端点、配置备份与合并/覆盖恢复、定时保活周期与每日日报 Webhook。
+- **媒体库与测试页升级**：媒体库关联任务提示词/模型并支持搜索与收藏保护（防过期自动清理误删）；接口测试页新增多图并发/多行批量出图，以及视频编辑/续拍（`video_mode`）与视频/音频参考素材上传。
+
+### v1.6.39 Webhook 通知、媒体库打包 ZIP、账号分组路由与测试页升级
+
+- **Webhook 消息通知引擎**：新增 `GET/PUT /admin/webhook` 与 `POST /admin/webhook/test`，支持 **飞书群机器人**、**Telegram Bot**、**通用 JSON（可选 HMAC-SHA256 签名）**；订阅 `task_completed`、`task_failed`、`account_error` 事件，默认拦截内网/回环地址防 SSRF（可设 `MUSE2API_WEBHOOK_ALLOW_PRIVATE=1` 放开）。
+- **媒体库批量打包下载 ZIP**：新增 `POST /admin/media/download-zip`（`ZIP_STORED` 零重压开销，最多 100 文件 / 512 MiB，自动清理临时文件）及媒体库多选 **打包下载 ZIP** 按钮。
+- **账号分组与动态子密钥路由**：账号支持多分组标签（`groups`），账号池新增分组筛选与 **设置分组**；子 API Key 支持绑定 `allowed_groups` 实现按分组动态调度账号池。
+- **接口测试页全面升级**：流式对话测试支持上传看图图片（最多 5 张多模态视觉输入）；对话/生图/生视频新增快捷预设与本地测试历史记录（支持一键回填与清空）。
+
+### v1.6.38 实时脱敏运行日志、测试页参考图上传、审计筛选与账号备注/批量启用
+
+- **实时脱敏运行日志**：系统设置页新增 **实时运行日志** 面板与 `GET /admin/logs` 接口（内存环形缓冲最近 300 条，自动脱敏 `m2a_*`、`Bearer`、`hatch_sess` / `hatch_vml` / `__Host-hatch_one_tap` 与代理账密，支持级别筛选、关键字搜索与一键复制）。
+- **接口测试页升级**：在线生图与生视频测试新增 **参考图上传**（最多 10 张，支持图生图/编辑与图生视频）。
+- **审计日志升级**：`GET /admin/audit` 新增 `category`（`security` / `account` / `system`）与 `q` 筛选参数；前端审计面板新增分类下拉框、彩色徽章与 **导出 JSON** 按钮。
+- **账号池效率升级**：`PATCH /admin/accounts/{aid}` 支持更新 `note` 备注字段（行内 `···` 菜单新增 **编辑备注**）；新增 `POST /admin/accounts/enable-all` 接口与 **启用全部** 按钮（仅启用含 Cookie 的禁用账号）。
+
+### v1.6.37 存储清理预览与媒体库稳定性
+
+- 系统设置 → **预览存储清理**：确认前显示候选数量，默认只清理超期临时下载和孤立缩略图。勾选 **同时清理超期媒体原件** 才应用服务器保留天数；已有后台自动保留策略不变。
+- 管理 API：`GET /admin/storage/cleanup/preview` 只读预览。可传 `?include_media=true` 纳入超期原件；旧的 `POST /admin/storage/cleanup` 保持兼容，如需仅清缓存请传 `?include_media=false`。
+- 活跃浏览器下载目录不参与回收，删除失败时单独计数。媒体文件在扫描期间消失不再导致整个媒体列表失败。
+
+### v1.6.36 任务历史拓展与误删保护
+
+- 任务页默认加载最近 200 条，可点 **加载更早记录** 逐步扩大到 5000 条；搜索和 JSON 导出以已加载范围为准。
+- 运行中的任务记录不允许删除。调用清理接口时显式传 `{"keep":0}` 清理已结束记录，或传 `{"only_failed":true}` 仅清理失败记录；无效或缺失参数返回 400。
+- 修复无全局截止时间时的结果下载回退异常，已超时的任务不再触发回退下载。
+
+### v1.6.35 第十轮全站安全加固、防爆破限流与操作审计日志
+
+- **安全加固**：
+  - 全局安全响应头中间件：`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`、`Permissions-Policy: camera=(), microphone=(), geolocation=()`，`/admin/*` 附加 `Cache-Control: no-store`。
+  - 媒体文件隔离：`/v1/media/*` 附加 `Content-Security-Policy: default-src 'none'; sandbox`，`.svg/.html/.htm/.xml` 强制以 `application/octet-stream` 附件下载。
+  - `store.py` 在 POSIX 系统落盘 JSON 时强制 `chmod 0600`，保护 `accounts.json` 与 `api_keys.json`。
+- **防爆破与审计日志**：
+  - 新增 `MUSE2API_AUTH_FAIL_LIMIT`（默认 `30` 次/分钟/IP，`0` 关闭），超限返回 `429` + `Retry-After` 并记录审计事件。
+  - 新增脱敏审计日志接口 `GET /admin/audit`（内存环形缓冲最近 200 条）与系统设置页 **安全与操作审计日志** 面板。
+
+### v1.6.34 第九轮全站体检、CDP/代理加固、密钥轮换与异常账号一键禁用
+
+- **底层修复与加固**：
+  - `CDP.send()` 捕获 `WebSocketConnectionClosedException` 与 `(ConnectionError, OSError)` 统一转换为 `CDPConnectionClosed`。
+  - `HTTPProxyRelay` 启用 `allow_reuse_address = True`，代理账密编码由 `latin-1` 改为 `utf-8`，避免非拉丁字符报 `UnicodeEncodeError`。
+  - `/v1/responses` 与 `/v1/messages` 调整为在下载参考图片前优先校验子 API Key 模型权限（无权限直接返回 `403`）。
+- **新增管理功能**：
+  - 新增 `POST /admin/apikeys/{kid}/rotate` 及子密钥列表 **轮换** 按钮（原地更换 `m2a_` 密钥，保留原有模型/账号范围与配额，并尝试自动复制到剪贴板）。
+  - 新增 `POST /admin/accounts/disable-error` 及账号池 **禁用异常** 按钮（自动跳过繁忙账号）。
 
 ### v1.6.33 修复远端版本读取失败并默认开启 Docker 一键在线升级
 
@@ -233,9 +437,9 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hunterwangwei/muse2api:1.6.34`（配置 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` Secret 后也会自动同步推送到 Docker Hub，如 `43551096/muse2api:1.6.34`）
+默认镜像：`ghcr.io/hunterwangwei/muse2api:1.24.0`
 
-> **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u HunterWangwei`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release；在仓库 `Settings → Secrets and variables → Actions` 配置 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN` 后，工作流会同步推送相同标签到 Docker Hub。
+> **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u HunterWangwei`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release；在仓库 `Settings → Secrets and variables → Actions` 配置 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN` 后，工作流会同步推送相同标签到 Docker Hub（如 `43551096/muse2api:1.24.0`）。
 >
 > **镜像自动保留最新 2 个版本**：每次镜像构建并推送成功后，工作流会自动运行 `tools/prune_ghcr_versions.py --keep-releases 2`，只保留最新两个正式版本（如 `1.6.27`、`1.6.26`）以及 `latest` 指向的镜像（连同它们引用的子层），自动清理其余旧版本标签、多余的 `sha-*` 标签（默认 60 分钟宽限期只保护未打标签的子层，防止并发构建被中断）。若工作流提示 `token lacks delete:packages`，请在仓库 `Settings → Secrets and variables → Actions` 中把 `GHCR_TOKEN` 换成具备 `write:packages` 和 `delete:packages` 权限的 PAT。
 
@@ -282,7 +486,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hunterwangwei/muse2api:1.6.34}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hunterwangwei/muse2api:1.24.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-HunterWangwei/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -309,7 +513,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hunterwangwei/muse2api:1.6.34
+MUSE2API_IMAGE=ghcr.io/hunterwangwei/muse2api:1.24.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -472,6 +676,17 @@ deploy\windows\muse2api.bat stop
 <https://raw.githubusercontent.com/HunterWangwei/muse2api/main/tools/muse2api_cookie_importer.user.js>
 
 安装后打开已登录的 `muse.ai` 页面，点击页面悬浮按钮打开面板，填入服务地址和 API Key 后导入。必需的会话 Cookie 是 `hatch_sess`；缺少它时请先完成官网登录。
+
+### 方式 C：网页直接登录导入（管理台「方式四」，零插件）
+
+适合不想安装浏览器扩展或本机脚本的环境（移动端、无插件浏览器、远程服务器）：
+
+1. 在管理台进入 **获取 Cookie → 方式四：网页直接登录导入**，可选填写账号标签、代理与分组。
+2. 点击 **生成导入链接并打开登录页**（仅管理员主密钥可用；链接默认 300 秒有效）。
+3. 在打开的临时登录页面中直接完成 `muse.ai` 登录（推荐使用邮箱验证码登录，可通过底部快捷输入栏粘贴）。
+4. 登录成功后服务端自动抓取完整 `httpOnly` Cookie、校验并入库，随后立即销毁临时浏览器会话。
+
+> 并发会话数与链接有效期可通过 `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS`（默认 `2`，范围 `1–4`）和 `MUSE2API_LOGIN_IMPORT_TTL`（默认 `300`，范围 `60–900`）调整。
 
 ### 常见账号状态与排查
 
@@ -679,14 +894,14 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hunterwangwei/muse2api:1.6.34` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hunterwangwei/muse2api:1.24.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |
 | `MUSE2API_CHROMIUM` | 自动探测 | Chromium / Chrome / Edge 可执行文件路径；Docker 内为 `/usr/bin/chromium` |
 | `MUSE2API_CDP_PORT` | `19210` | Chromium 远程调试端口，多实例运行时需错开 |
 | `MUSE2API_PROFILE_ROOT` | `~/muse2api-profiles` | 浏览器 Profile 根目录；Docker 默认挂载在 `/root/muse2api-profiles` |
-| `MUSE2API_CONCURRENCY` | 代码 `8`（`.env.example` 示例为 `2`） | 最大并发任务槽位数，应按可用账号数与内存大小设置 |
+| `MUSE2API_CONCURRENCY` | `2`（支持管理台热调整 `1–32`） | 默认最大并发任务槽位数，保存于 `data/generation-queue.json` 后可免重启生效 |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 单张图片生成超时秒数（请求 `timeout` 可指定 1–600 秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 视频基础超时秒数；未显式传请求 `timeout` 时还会受 420/600/840 分级下限保护 |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 对话超时秒数 |
@@ -703,6 +918,8 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | `MUSE2API_REF_IMAGE_PRIVATE_FETCH` | `0` | 设为 `1` 允许抓取内网/本机参考 URL（高风险，仅可信环境） |
 | `MUSE2API_ESTIMATE_USAGE` | `0` | 设为 `1` 对对话接口按字符粗估 `usage` 并加 `X-Muse2api-Usage: estimated` 响应头 |
 | `MUSE2API_TOOL_PROTOCOL` | `0` | 设为 `1` 开启工具调用协议适配注入与解析（默认关闭，避免模型拒绝伪工具调用） |
+| `MUSE2API_LOGIN_IMPORT_MAX_SESSIONS` | `2` | 网页直接登录导入最大并发临时会话数（范围 `1–4`） |
+| `MUSE2API_LOGIN_IMPORT_TTL` | `300` | 网页直接登录导入链接有效期秒数（范围 `60–900`） |
 | `MUSE2API_CORS_ORIGINS` | `*` | 跨域允许来源，多个用英文逗号分隔；如需限制网页跨域来源可显式配置 |
 | `MUSE2API_DOWNLOAD_TEMP_TTL` | `7200` | 下载临时目录保留秒数（最小 600 秒） |
 | `MUSE2API_MEDIA_RETENTION_DAYS` | `0` | 媒体自动清理天数，`0` 表示永不自动删除 |
@@ -782,6 +999,8 @@ python tests/test_async_images.py
 
 node tests/test_admin_api_error_messages.mjs
 node tests/test_extension_cookie_store.mjs
+node tests/test_task_history.mjs
+node tests/test_storage_cleanup_ui.mjs
 ```
 
 部分涉及真实浏览器界面、图片原图查看器或 FFmpeg 缩略图的测试（如 `test_admin_layout.py`、`test_media_selection.py`、`test_media_thumbnails.py`）需要本机已安装 Chrome/Chromium 和 FFmpeg。修改 `web/` 目录下的源码后，请重新生成单文件 `admin.html`：
@@ -796,6 +1015,7 @@ python tools/build_admin.py --check
 ```text
 app.py                      FastAPI 入口、OpenAI/Anthropic 接口、账号池调度、管理 API 与更新器
 engine.py                   Chromium CDP 引擎、页面交互、One-Tap 续签、素材上传与媒体提取
+login_import.py             隔离 Chromium CDP Screencast 网页直接登录导入会话管理器
 store.py                    账号、Cookie 快照、任务记录与配额冷却持久化（带锁保护）
 config.py                   环境变量加载、默认配置、浏览器路径自动探测与目录初始化
 proxy.py                    账号独立 HTTP / SOCKS5 / SOCKS5h 代理支持

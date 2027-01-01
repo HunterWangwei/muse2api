@@ -9,9 +9,15 @@
     python3 mailtm_otp.py --addr a@b.c --pass xxx   # 复用已有地址
     python3 mailtm_otp.py --timeout 600  # 轮询时长（秒），默认 900
 """
+from __future__ import annotations
+
 import argparse, json, re, secrets, string, sys, time, urllib.request, urllib.error
 
 API = "https://api.mail.tm"
+
+
+class AuthError(RuntimeError):
+    pass
 
 
 def req(path, method="GET", token=None, body=None):
@@ -24,10 +30,15 @@ def req(path, method="GET", token=None, body=None):
         r.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(r, timeout=20) as resp:
-            raw = resp.read().decode()
+            raw = resp.read().decode("utf-8", "replace")
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
-        detail = e.read().decode()[:300]
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        finally:
+            e.close()
+        if e.code in (401, 403):
+            raise AuthError(f"[!] {method} {path} -> HTTP {e.code}: {detail}") from None
         raise SystemExit(f"[!] {method} {path} -> HTTP {e.code}: {detail}")
 
 
@@ -67,12 +78,16 @@ def extract_otp_code(text: str) -> str | None:
 
 def poll(token, timeout):
     """轮询新邮件，发现验证码就打印。返回验证码或 None。"""
-    seen, deadline = set(), time.time() + timeout
+    timeout = max(1, int(timeout))
+    seen, deadline = set(), time.monotonic() + timeout
     print(f"[*] 开始轮询收件箱（最多 {timeout}s，Ctrl-C 可停）\n")
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             r = req("/messages?page=1", token=token)
             msgs = r["hydra:member"] if isinstance(r, dict) else r
+        except AuthError as exc:
+            print(f"\n{exc}")
+            return None
         except (SystemExit, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
             time.sleep(3); continue
         for m in msgs:
@@ -80,12 +95,19 @@ def poll(token, timeout):
                 continue
             try:
                 full = req(f"/messages/{m['id']}", token=token)
+            except AuthError as exc:
+                print(f"\n{exc}")
+                return None
             except (SystemExit, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
                 time.sleep(2); continue
             seen.add(m["id"])
             frm = (full.get("from") or {}).get("address", "?")
             subj = full.get("subject", "")
             body = full.get("text") or full.get("intro") or ""
+            if not body:
+                html_val = full.get("html")
+                html_raw = " ".join(str(x) for x in html_val) if isinstance(html_val, list) else str(html_val or "")
+                body = re.sub(r"<[^>]+>", " ", html_raw)
             print(f"[+] 新邮件  来自 {frm}\n    主题：{subj}")
             code = extract_otp_code(f"{subj}\n{body}")
             print(f"    正文：{body.strip()[:500]}")
@@ -93,7 +115,7 @@ def poll(token, timeout):
                 print(f"\n>>> 验证码：{code}\n")
                 return code
             print("    （未识别到验证码，继续等待…）\n")
-        left = int(deadline - time.time())
+        left = max(0, int(deadline - time.monotonic()))
         print(f"    等待中… 剩余 {left}s", end="\r", flush=True)
         time.sleep(3)
     print("\n[!] 超时，未收到验证码。")
@@ -105,6 +127,8 @@ def main():
     ap.add_argument("--addr"); ap.add_argument("--pass", dest="pwd")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
+    if bool(a.addr) != bool(a.pwd):
+        ap.error("--addr and --pass must be provided together")
     if a.addr and a.pwd:
         addr, pwd, token = a.addr, a.pwd, login(a.addr, a.pwd)
         print(f"[*] 复用已有地址：{addr}")
@@ -112,7 +136,7 @@ def main():
         addr, pwd, token = new_account()
         print(f"[*] 已申请新地址：{addr}\n    密码：{pwd}（复用需带上）")
     print(f"\n=== 把下面这个地址填进 muse.ai 登录页 ===\n    {addr}\n")
-    code = poll(token, a.timeout)
+    code = poll(token, max(1, a.timeout))
     sys.exit(0 if code else 1)
 
 

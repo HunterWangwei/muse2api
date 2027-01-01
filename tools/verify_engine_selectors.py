@@ -42,6 +42,8 @@ class FakeEngine:
         self.cfg = SimpleNamespace(media_dir="/tmp", profile_dir="/tmp")
 
     # 借用真方法
+    _ATT_JS = E.MuseEngine._ATT_JS
+    _COMPOSER_ROOTS_JS = E.MuseEngine._COMPOSER_ROOTS_JS
     attachments = E.MuseEngine.attachments
     _clear_attachments = E.MuseEngine._clear_attachments
 
@@ -89,9 +91,9 @@ def main():
             old = c.js("""(function(){return Boolean(document.querySelector('button[aria-label*="Remove attachment" i]'));})()""")
             zh = c.js("""(function(){return Boolean(document.querySelector('button[aria-label*="移除附件"]'));})()""")
             img = c.js("""(function(){var ov=document.querySelector('[data-testid="hatch-composer-placeholder-overlay"]');
-                var comp=ov?ov.closest('form')||ov.parentElement.parentElement.parentElement:null;
+                var comp=ov?.closest('form')||ov?.parentElement?.parentElement?.parentElement||null;
                 return comp?comp.querySelectorAll('img').length:-1;})()""")
-            if old or zh or img:
+            if old or zh or (isinstance(img, int) and img > 0):
                 print(f"  [t={i*0.5+0.5}s] OLD(Remove attachment EN)={old}  NEW(移除附件 ZH)={zh}  composerImgs={img}")
                 if old or zh:
                     break

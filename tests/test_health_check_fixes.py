@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,11 +36,13 @@ async def _asgi_request(method: str, path: str, headers: dict[str, str] | None =
                         body: bytes = b"") -> tuple[int, dict[str, str], bytes]:
     hdrs = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()]
     sent = False
+    done_ev = asyncio.Event()
 
     async def receive():
         nonlocal sent
         if sent:
-            return {"type": "http.request", "body": b"", "more_body": False}
+            await done_ev.wait()
+            return {"type": "http.disconnect"}
         sent = True
         return {"type": "http.request", "body": body, "more_body": False}
 
@@ -54,15 +58,18 @@ async def _asgi_request(method: str, path: str, headers: dict[str, str] | None =
                 resp_headers[k.decode("latin-1").lower()] = v.decode("latin-1")
         elif msg["type"] == "http.response.body":
             chunks.append(msg.get("body", b""))
+            if not msg.get("more_body", False):
+                done_ev.set()
 
+    raw_path, _, qs = path.partition("?")
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
         "method": method,
-        "path": path,
-        "raw_path": path.encode("ascii"),
-        "query_string": b"",
+        "path": raw_path,
+        "raw_path": raw_path.encode("ascii"),
+        "query_string": qs.encode("ascii"),
         "headers": hdrs,
         "client": ("127.0.0.1", 12345),
         "server": ("127.0.0.1", 18610),
@@ -270,10 +277,10 @@ class HealthCheckRegressionTests(unittest.TestCase):
         self.assertTrue(data["truncated"])
         self.assertEqual(len(data["tasks"]), 1)
 
-    def test_version_json_is_1_6_34(self):
+    def test_runtime_version_matches_metadata(self):
         ver = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual(ver, "1.6.34")
-        self.assertEqual(app._runtime_app_version(), "1.6.34")
+        self.assertRegex(ver, r"^[0-9]+[.][0-9]+[.][0-9]+$")
+        self.assertEqual(app._runtime_app_version(), ver)
 
     def test_clear_all_video_cooldowns_endpoint(self):
         with tempfile.TemporaryDirectory() as td:
@@ -302,7 +309,7 @@ class HealthCheckRegressionTests(unittest.TestCase):
         ))
         self.assertEqual(status, 200)
         data = json.loads(body)
-        self.assertEqual(data["version"], "1.6.34")
+        self.assertEqual(data["version"], app._runtime_app_version())
         self.assertIn("uptime_sec", data)
         self.assertIn("concurrency", data)
         self.assertIn("active_tasks", data)
@@ -389,13 +396,90 @@ class HealthCheckRegressionTests(unittest.TestCase):
             self.assertIn(t_run["id"], st.tasks)
 
     def test_storage_cleanup_endpoint(self):
-        with patch.object(app, "_cleanup_storage_sync", return_value={"removed_temp": 2, "removed_media": 1}):
+        with patch.object(app, "_cleanup_storage_sync", return_value={"removed_temp": 2, "removed_media": 1}) as cleanup:
             status, _, body = asyncio.run(_asgi_request(
-                "POST", "/admin/storage/cleanup",
-                headers={"Authorization": "Bearer hc-test-key"},
+                "POST", "/admin/storage/cleanup?include_media=false",
+                headers={"x-api-key": os.environ["MUSE2API_KEY"]},
             ))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"ok": True, "removed_temp": 2, "removed_media": 1})
+        cleanup.assert_called_once_with(include_media=False)
+
+    def test_storage_preview_auth_and_read_only_mode(self):
+        route = "/admin/storage/cleanup/preview?include_media=true"
+        with patch.object(app, "_cleanup_storage_sync", return_value={"eligible_media": 1}) as cleanup:
+            self.assertEqual(asyncio.run(_asgi_request("GET", route))[0], 401)
+            cleanup.assert_not_called()
+            status, _, body = asyncio.run(_asgi_request(
+                "GET", route, headers={"x-api-key": os.environ["MUSE2API_KEY"]},
+            ))
+        self.assertEqual((status, json.loads(body)), (200, {"eligible_media": 1}))
+        cleanup.assert_called_once_with(preview=True, include_media=True)
+
+    def test_storage_cleanup_preserves_active_downloads_and_counts_real_removals(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            downloads, media, thumbs = (root / name for name in ("downloads", "media", "thumbnails"))
+            for path in (downloads, media, thumbs):
+                path.mkdir()
+            cfg = SimpleNamespace(download_dir=str(downloads), media_dir=str(media), data_dir=td,
+                                  download_temp_ttl=7200, media_retention_days=1)
+            old = time.time() - 3 * 86400
+            active = downloads / "context-active"
+            abandoned = downloads / "context-abandoned"
+            blocked = downloads / "context-blocked"
+            for path in (active, abandoned, blocked):
+                path.mkdir()
+                os.utime(path, (old, old))
+            original = media / "老视频.mp4"
+            hidden = media / ".metadata"
+            recent = media / "recent.mp4"
+            linked = thumbs / (hashlib.sha256(original.name.encode()).hexdigest() + "-1-2-3.jpg")
+            orphan = thumbs / ("a" * 64 + "-1-2-3.jpg")
+            loose = thumbs / ("b" * 64 + "-unrelated.jpg")
+            for path in (original, hidden, recent, linked, orphan, loose):
+                path.write_bytes(b"fixture")
+                if path != recent:
+                    os.utime(path, (old, old))
+            rmtree = app.shutil.rmtree
+
+            def remove(path):
+                if Path(path) == blocked:
+                    raise PermissionError("fixture access denied")
+                return rmtree(path)
+
+            with patch.object(app, "CFG", cfg), patch.object(app.engine, "active_download_dirs", return_value={str(active)}):
+                scoped = app._cleanup_storage_sync(preview=True, include_media=False)
+                self.assertEqual((scoped["eligible_temp"], scoped["eligible_media"], scoped["eligible_thumbs"]), (2, 0, 1))
+                preview = app._cleanup_storage_sync(preview=True)
+                self.assertEqual(preview["eligible_media"], 1)
+                self.assertTrue(all(path.exists() for path in (abandoned, original, orphan)))
+                with patch.object(app.shutil, "rmtree", side_effect=remove):
+                    result = app._cleanup_storage_sync(include_media=False)
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 0, "removed_thumbs": 1, "protected_favorites": 0, "failures": 1})
+                self.assertTrue(all(path.exists() for path in (active, blocked, original, linked, hidden, recent, loose)))
+                result = app._cleanup_storage_sync()
+                self.assertEqual(result, {"removed_temp": 1, "removed_media": 1, "removed_thumbs": 0, "protected_favorites": 0, "failures": 0})
+                self.assertTrue(all(path.exists() for path in (active, hidden, recent, loose)))
+                self.assertFalse(any(path.exists() for path in (abandoned, blocked, original, linked, orphan)))
+
+    def test_storage_listing_tolerates_files_removed_during_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "keep.mp4")
+            path.write_bytes(b"fixture")
+            vanished = SimpleNamespace(name="gone.mp4", path=str(Path(td, "gone.mp4")),
+                                      stat=unittest.mock.Mock(side_effect=FileNotFoundError))
+            with os.scandir(td) as entries:
+                kept = next(entries)
+                scan = unittest.mock.MagicMock()
+                scan.__enter__.return_value = iter([vanished, kept])
+                cfg = SimpleNamespace(media_dir=td, api_key=app.CFG.api_key, public_base="")
+                with patch.object(app, "CFG", cfg), patch.object(app.os, "scandir", return_value=scan):
+                    status, _, body = asyncio.run(_asgi_request(
+                        "GET", "/admin/media", headers={"x-api-key": os.environ["MUSE2API_KEY"]},
+                    ))
+            self.assertEqual(status, 200)
+            self.assertEqual([item["name"] for item in json.loads(body)["media"]], [path.name])
 
     def test_delete_busy_account_returns_409(self):
         with tempfile.TemporaryDirectory() as td:
@@ -439,6 +523,30 @@ class HealthCheckRegressionTests(unittest.TestCase):
             self.assertIn(t_queue["id"], st.tasks)
             self.assertIn(t_run["id"], st.tasks)
 
+    def test_delete_task_never_removes_active_records(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+            })()
+            st = Store(cfg)
+            with patch.object(app, "store", st), patch.object(app, "_record_audit") as audit:
+                for task_status in ("queued", "processing", "pending", "running", "completed"):
+                    tid = st.create_task("video", "test")["id"]
+                    st.update_task(tid, status=task_status)
+                    path = f"/admin/tasks/{tid}"
+                    headers = {"x-api-key": os.environ["MUSE2API_KEY"]}
+                    status, _, _ = asyncio.run(_asgi_request("DELETE", path, headers=headers))
+                    if task_status != "completed":
+                        self.assertEqual(status, 409)
+                        self.assertEqual(Store(cfg).get_task(tid)["status"], task_status)
+                    else:
+                        self.assertEqual(status, 200)
+                        self.assertIsNone(Store(cfg).get_task(tid))
+                        status, _, _ = asyncio.run(_asgi_request("DELETE", path, headers=headers))
+                        self.assertEqual(status, 404)
+                        audit.assert_called_once_with("task_deleted", "删除任务记录", target=tid)
+
     def test_round5_ui_features_present(self):
         admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
         for needle in (
@@ -453,7 +561,7 @@ class HealthCheckRegressionTests(unittest.TestCase):
 
     def test_safe_media_path_allows_double_dot_and_blocks_traversal(self):
         with tempfile.TemporaryDirectory() as td:
-            fake_cfg = type("Cfg", (), {"media_dir": td})()
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
             with patch.object(app, "CFG", fake_cfg):
                 ok_path = app._safe_media_path("clip..final.mp4")
                 self.assertTrue(ok_path.endswith("clip..final.mp4"))
@@ -589,6 +697,335 @@ class HealthCheckRegressionTests(unittest.TestCase):
             "btnTestAll",
             "btnCopyDiag",
             "copyDiagnostics",
+        ):
+            self.assertIn(needle, admin_html)
+
+    def test_cdp_send_wraps_closed_socket_error(self):
+        import cdp
+        import threading
+        fake = object.__new__(cdp.CDP)
+        fake._id = 0
+        fake._lock = threading.Lock()
+        fake.timeout = 5.0
+        class BrokenWS:
+            def send(self, _):
+                raise OSError("broken pipe")
+        fake.ws = BrokenWS()
+        with self.assertRaises(cdp.CDPConnectionClosed):
+            fake.send("Runtime.evaluate", {"expression": "1"})
+
+    def test_proxy_relay_accepts_utf8_credentials(self):
+        from proxy import HTTPProxyRelay
+        relay = HTTPProxyRelay({"server": "http://127.0.0.1:8080", "username": "用户", "password": "密码"})
+        try:
+            self.assertEqual(relay.username, "用户".encode("utf-8"))
+            self.assertEqual(relay.password, "密码".encode("utf-8"))
+            self.assertTrue(relay.url.startswith("http://127.0.0.1:"))
+        finally:
+            relay.close()
+
+    def test_responses_and_messages_check_model_before_image_download(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+                "api_keys_file": os.path.join(td, "api_keys.json"),
+            })()
+            st = Store(cfg)
+            st.add_api_key("img-only", "img-only-r10-9999", allowed_models=["muse-image"])
+            resp_payload = {
+                "model": "muse-spark",
+                "input": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "hi"},
+                        {"type": "input_image", "image_url": "https://example.com/a.png"},
+                    ],
+                }],
+            }
+            msg_payload = {
+                "model": "muse-spark",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "hi"},
+                        {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}},
+                    ],
+                }],
+            }
+            with patch.object(app, "store", st), patch.object(app, "_prepare_reference_images") as mock_prep:
+                st_r, _, _ = asyncio.run(_asgi_request(
+                    "POST", "/v1/responses",
+                    headers={"Authorization": "Bearer img-only-r10-9999", "Content-Type": "application/json"},
+                    body=json.dumps(resp_payload).encode(),
+                ))
+                st_m, _, _ = asyncio.run(_asgi_request(
+                    "POST", "/v1/messages",
+                    headers={"Authorization": "Bearer img-only-r10-9999", "Content-Type": "application/json"},
+                    body=json.dumps(msg_payload).encode(),
+                ))
+                mock_prep.assert_not_called()
+            self.assertEqual(st_r, 403)
+            self.assertEqual(st_m, 403)
+
+    def test_disable_error_accounts_endpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+            })()
+            st = Store(cfg)
+            a_ok = st.add_account({"hatch_sess": "s1"}, "ok-acc")
+            st.mark(a_ok["id"], True, "ok")
+            a_bad = st.add_account({"hatch_sess": "s2"}, "bad-acc")
+            st.mark(a_bad["id"], False, "expired")
+            with patch.object(app, "store", st):
+                status, _, body = asyncio.run(_asgi_request(
+                    "POST", "/admin/accounts/disable-error",
+                    headers={"Authorization": "Bearer hc-test-key"},
+                ))
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"ok": True, "disabled": 1})
+            self.assertTrue(st.get_account(a_ok["id"])["enabled"])
+            self.assertFalse(st.get_account(a_bad["id"])["enabled"])
+
+    def test_round10_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in ("rotateApiKey", "btnDisableErrorAccs", "disableErrorAccounts"):
+            self.assertIn(needle, admin_html)
+
+    def test_security_headers_and_media_svg_sandbox(self):
+        status, headers, _ = asyncio.run(_asgi_request(
+            "GET", "/admin/status",
+            headers={"Authorization": "Bearer hc-test-key"},
+        ))
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(headers.get("x-frame-options"), "DENY")
+        self.assertEqual(headers.get("referrer-policy"), "no-referrer")
+        self.assertEqual(headers.get("cache-control"), "no-store")
+
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "evil.svg").write_text("<svg><script>alert(1)</script></svg>", encoding="utf-8")
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
+            with patch.object(app, "CFG", fake_cfg):
+                st_m, hdr_m, _ = asyncio.run(_asgi_request("GET", "/v1/media/evil.svg"))
+            self.assertEqual(st_m, 200)
+            self.assertEqual(hdr_m.get("content-security-policy"), "default-src 'none'; sandbox")
+            self.assertIn("application/octet-stream", hdr_m.get("content-type", ""))
+
+    def test_auth_bruteforce_rate_limit_returns_429(self):
+        orig_limit = app.CFG.auth_fail_limit
+        app._AUTH_FAIL_BUCKETS.clear()
+        try:
+            with patch.object(app.CFG, "auth_fail_limit", 2):
+                st1, _, _ = asyncio.run(_asgi_request("GET", "/admin/status", headers={"Authorization": "Bearer bad-1"}))
+                st2, _, _ = asyncio.run(_asgi_request("GET", "/admin/status", headers={"Authorization": "Bearer bad-2"}))
+                st3, hdr3, _ = asyncio.run(_asgi_request("GET", "/admin/status", headers={"Authorization": "Bearer bad-3"}))
+                self.assertEqual(st1, 401)
+                self.assertEqual(st2, 401)
+                self.assertEqual(st3, 429)
+                self.assertTrue(hdr3.get("retry-after"))
+        finally:
+            app._AUTH_FAIL_BUCKETS.clear()
+            app.CFG.auth_fail_limit = orig_limit
+
+    def test_admin_audit_log_records_events_without_secrets(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+                "api_keys_file": os.path.join(td, "api_keys.json"),
+            })()
+            st = Store(cfg)
+            app._AUDIT_LOG.clear()
+            with patch.object(app, "store", st):
+                st_c, _, body_c = asyncio.run(_asgi_request(
+                    "POST", "/admin/apikeys",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"name": "AuditKey", "key": "audit-secret-xyz-123"}).encode(),
+                ))
+                self.assertEqual(st_c, 200)
+                kid = json.loads(body_c)["api_key"]["id"]
+                st_r, _, _ = asyncio.run(_asgi_request(
+                    "POST", f"/admin/apikeys/{kid}/rotate",
+                    headers={"Authorization": "Bearer hc-test-key"},
+                ))
+                self.assertEqual(st_r, 200)
+                st_a, _, body_a = asyncio.run(_asgi_request(
+                    "GET", "/admin/audit?limit=10",
+                    headers={"Authorization": "Bearer hc-test-key"},
+                ))
+            self.assertEqual(st_a, 200)
+            text = body_a.decode("utf-8")
+            self.assertNotIn("audit-secret-xyz-123", text)
+            events = [e["event"] for e in json.loads(text)["events"]]
+            self.assertIn("subkey_created", events)
+            self.assertIn("subkey_rotated", events)
+
+    def test_round11_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in ("auditLogPanel", "loadAuditLog", "auditBody"):
+            self.assertIn(needle, admin_html)
+
+    def test_server_logs_endpoint_redacts_secrets_and_filters(self):
+        with app._LOG_BUFFER_LOCK:
+            app._LOG_BUFFER.clear()
+        try:
+            app.log.info("token=m2a_secretkey123456789 Bearer abcdefghijkl hatch_sess=sess_secret_999 http://user:pass@proxy:8080")
+            app.log.warning("warning marker alpha")
+            app.log.error("error marker beta")
+            st, _, body = asyncio.run(_asgi_request(
+                "GET", "/admin/logs?limit=20",
+                headers={"Authorization": "Bearer hc-test-key"},
+            ))
+            self.assertEqual(st, 200)
+            text = body.decode("utf-8")
+            for secret in ("m2a_secretkey123456789", "abcdefghijkl", "sess_secret_999", "user:pass@"):
+                self.assertNotIn(secret, text)
+            st_w, _, body_w = asyncio.run(_asgi_request(
+                "GET", "/admin/logs?level=WARNING&q=alpha",
+                headers={"Authorization": "Bearer hc-test-key"},
+            ))
+            self.assertEqual(st_w, 200)
+            logs_w = json.loads(body_w)["logs"]
+            self.assertEqual(len(logs_w), 1)
+            self.assertIn("alpha", logs_w[0]["message"])
+        finally:
+            with app._LOG_BUFFER_LOCK:
+                app._LOG_BUFFER.clear()
+
+    def test_account_note_patch_and_enable_all_endpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+            })()
+            st = Store(cfg)
+            a1 = st.add_account({"hatch_sess": "s1"}, "a1")
+            a2 = st.add_account({}, "empty")
+            st.update_account(a1["id"], enabled=False)
+            st.update_account(a2["id"], enabled=False)
+            with patch.object(app, "store", st):
+                st_p, _, body_p = asyncio.run(_asgi_request(
+                    "PATCH", f"/admin/accounts/{a1['id']}",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"note": "US proxy node 1"}).encode(),
+                ))
+                self.assertEqual(st_p, 200)
+                self.assertEqual(json.loads(body_p)["note"], "US proxy node 1")
+                st_e, _, body_e = asyncio.run(_asgi_request(
+                    "POST", "/admin/accounts/enable-all",
+                    headers={"Authorization": "Bearer hc-test-key"},
+                ))
+                self.assertEqual(st_e, 200)
+                self.assertEqual(json.loads(body_e), {"ok": True, "enabled": 1})
+                self.assertTrue(st.get_account(a1["id"])["enabled"])
+                self.assertFalse(st.get_account(a2["id"])["enabled"])
+
+    def test_round12_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in (
+            "serverLogPanel",
+            "loadServerLogs",
+            "imgRefs",
+            "vidRefs",
+            "auditCategoryFilter",
+            "btnEnableAllAccs",
+            "editNote",
+        ):
+            self.assertIn(needle, admin_html)
+
+    def test_webhook_config_ssrf_guard_and_test_delivery(self):
+        import socket
+        import types
+        with tempfile.TemporaryDirectory() as td:
+            cfg = type("Cfg", (), {
+                "accounts_file": os.path.join(td, "accounts.json"),
+                "tasks_file": os.path.join(td, "tasks.json"),
+                "api_keys_file": os.path.join(td, "api_keys.json"),
+                "webhook_file": os.path.join(td, "webhook.json"),
+            })()
+            st = Store(cfg)
+            with patch.object(app, "store", st), patch.object(app.CFG, "webhook_allow_private", False):
+                # Loopback URL blocked
+                with patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]):
+                    st_bad, _, _ = asyncio.run(_asgi_request(
+                        "PUT", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                        body=json.dumps({"enabled": True, "url": "https://evil.test/hook"}).encode(),
+                    ))
+                self.assertEqual(st_bad, 400)
+
+                # Public URL saves cleanly and secret is redacted
+                pub_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+                with patch.object(socket, "getaddrinfo", return_value=pub_info):
+                    st_ok, _, body_ok = asyncio.run(_asgi_request(
+                        "PUT", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                        body=json.dumps({
+                            "enabled": True,
+                            "format": "feishu",
+                            "url": "https://open.feishu.cn/hook/abc",
+                            "secret": "wh-secret-do-not-echo",
+                            "events": ["task_completed", "account_error"],
+                        }).encode(),
+                    ))
+                    self.assertEqual(st_ok, 200)
+                    self.assertNotIn("wh-secret-do-not-echo", body_ok.decode("utf-8"))
+                    st_get, _, body_get = asyncio.run(_asgi_request(
+                        "GET", "/admin/webhook",
+                        headers={"Authorization": "Bearer hc-test-key"},
+                    ))
+                    self.assertEqual(st_get, 200)
+                    self.assertNotIn("wh-secret-do-not-echo", body_get.decode("utf-8"))
+                    self.assertTrue(json.loads(body_get)["has_secret"])
+
+                    with patch("requests.post", return_value=types.SimpleNamespace(status_code=200)) as mock_post:
+                        st_t, _, body_t = asyncio.run(_asgi_request(
+                            "POST", "/admin/webhook/test",
+                            headers={"Authorization": "Bearer hc-test-key"},
+                        ))
+                        self.assertEqual(st_t, 200)
+                        self.assertEqual(json.loads(body_t), {"ok": True, "status_code": 200})
+                        sent_payload = json.loads(mock_post.call_args.kwargs["data"].decode("utf-8"))
+                        self.assertEqual(sent_payload["msg_type"], "text")
+
+    def test_media_download_zip_endpoint_and_traversal_guard(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "a.png").write_bytes(b"PNGDATA1")
+            Path(td, "b.mp4").write_bytes(b"MP4DATA2")
+            fake_cfg = type("Cfg", (), {"media_dir": td, "api_key": "hc-test-key"})()
+            with patch.object(app, "CFG", fake_cfg):
+                st_bad, _, _ = asyncio.run(_asgi_request(
+                    "POST", "/admin/media/download-zip",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"names": ["../secret.txt"]}).encode(),
+                ))
+                self.assertEqual(st_bad, 400)
+
+                st_ok, hdrs, body = asyncio.run(_asgi_request(
+                    "POST", "/admin/media/download-zip",
+                    headers={"Authorization": "Bearer hc-test-key", "Content-Type": "application/json"},
+                    body=json.dumps({"names": ["a.png", "b.mp4"]}).encode(),
+                ))
+                self.assertEqual(st_ok, 200)
+                self.assertIn("application/zip", hdrs.get("content-type", ""))
+                with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+                    self.assertEqual(sorted(zf.namelist()), ["a.png", "b.mp4"])
+                    self.assertEqual(zf.read("a.png"), b"PNGDATA1")
+                    self.assertEqual(zf.read("b.mp4"), b"MP4DATA2")
+
+    def test_round13_ui_features_present(self):
+        admin_html = (ROOT / "admin.html").read_text(encoding="utf-8")
+        for needle in (
+            "webhookPanel",
+            "btnDownloadZipMedia",
+            "poolGroupFilter",
+            "akGroupsBox",
+            "chatRefs",
+            "playHistoryList",
         ):
             self.assertIn(needle, admin_html)
 

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 ROOT = Path(__file__).resolve().parents[1]
 tree = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
@@ -58,6 +58,9 @@ with tempfile.TemporaryDirectory() as media:
     namespace = {
         "store": Store(), "CFG": CFG, "os": os,
         "Depends": Depends, "HTTPException": HTTPException, "FileResponse": FileResponse,
+        "RedirectResponse": RedirectResponse,
+        "_check_task_key_access": lambda *a, **k: None,
+        "_safe_external_media_url": lambda *a, **k: None,
         "auth": lambda: True,
         "api_auth": lambda: True,
         "api_auth_readonly": lambda: True,

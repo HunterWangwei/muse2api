@@ -1,16 +1,25 @@
 """Independent queue budget and generation task timing."""
 from __future__ import annotations
+import math
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import threading
 import time
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 class QueueSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     queue_timeout: int = Field(default=3600, ge=0, le=86400)
+    max_concurrency: int | None = Field(default=None, ge=1, le=32)
+
+    @field_validator("queue_timeout", "max_concurrency", mode="before")
+    @classmethod
+    def _reject_bool(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("value must be an integer, not bool")
+        return v
 
 class QueuePolicy:
     def __init__(self, path):
@@ -43,16 +52,35 @@ class QueuePolicy:
             value = QueueSettings.model_validate(value)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".queue-", dir=self.path.parent)
+            f_obj = None
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(value.model_dump_json())
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, self.path)
+                f_obj = os.fdopen(fd, "w", encoding="utf-8")
+                with f_obj:
+                    f_obj.write(value.model_dump_json(exclude_none=True))
+                    f_obj.flush()
+                    os.fsync(f_obj.fileno())
+                for _attempt in range(5):
+                    try:
+                        os.replace(tmp, self.path)
+                        break
+                    except PermissionError:
+                        if os.name != "nt" or _attempt == 4:
+                            raise
+                        time.sleep(0.02 * (_attempt + 1))
                 self.value = value.model_copy(deep=True)
+            except Exception:
+                if f_obj is None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                raise
             finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
+                try:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                except OSError:
+                    pass
 
 class TaskTiming:
     """Store queue, generation and total durations with consistent meanings."""
@@ -61,22 +89,52 @@ class TaskTiming:
         self.created = time.monotonic()
         self.queue_elapsed = 0.0
         self.started = False
+        self._lock = threading.RLock()
+        self._finished = False
+
+    def _update(self, **kw):
+        with self._lock:
+            if self._finished:
+                return None
+            updater = getattr(self.store, "update_task_if_active", None)
+            if callable(updater):
+                return updater(self.task_id, **kw)
+            return self.store.update_task(self.task_id, **kw)
 
     def queued(self, seconds):
-        self.queue_elapsed = seconds
-        self.store.update_task(self.task_id, queue_elapsed=round(seconds, 1))
+        if isinstance(seconds, bool):
+            return
+        try:
+            sec = float(seconds)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if not math.isfinite(sec):
+            return
+        sec = max(0.0, sec)
+        with self._lock:
+            if self._finished:
+                return
+            self.queue_elapsed = sec
+            self._update(queue_elapsed=round(sec, 1))
 
     def acquired(self):
-        self.started = True
-        self.store.update_task(self.task_id, status="processing", started_at=time.time())
+        with self._lock:
+            if self._finished:
+                return
+            res = self._update(status="processing", started_at=time.time())
+            if res is not None:
+                self.started = True
 
     def account(self, aid, attempt):
-        self.store.update_task(self.task_id, account=aid, attempt=attempt)
+        self._update(account=aid, attempt=attempt)
 
     def error(self, message):
-        self.store.update_task(self.task_id, last_error=message)
+        self._update(last_error=str(message or "")[:500])
 
     def finish(self):
-        total = time.monotonic() - self.created
-        return {"elapsed": round(max(0, total - self.queue_elapsed), 1) if self.started else 0,
-                "queue_elapsed": round(self.queue_elapsed, 1), "total_elapsed": round(total, 1)}
+        with self._lock:
+            self._finished = True
+            total = max(0.0, time.monotonic() - self.created)
+            q = min(max(0.0, self.queue_elapsed), total)
+            return {"elapsed": round(max(0.0, total - q), 1) if self.started else 0.0,
+                    "queue_elapsed": round(q, 1), "total_elapsed": round(total, 1)}

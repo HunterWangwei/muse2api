@@ -3,12 +3,17 @@ let allTasks = [];
 let taskPage = 1;
 let taskPageSize = 20;
 let taskSortDesc = true;
+const MAX_TASK_HISTORY = 5000;
+let taskHistoryLimit = 200;
+let taskHistoryTotal = 0;
+let taskLoadSequence = 0;
 
 function _normTaskStatus(st){
   if (st === 'completed' || st === 'succeeded') return 'succeeded';
   if (st === 'processing' || st === 'running') return 'processing';
   if (st === 'queued' || st === 'pending') return 'queued';
   if (st === 'failed' || st === 'error') return 'failed';
+  if (st === 'cancelled' || st === 'canceled') return 'cancelled';
   return st || '';
 }
 
@@ -49,7 +54,7 @@ function getFilteredTasks(){
       const accountLabel = accounts.find(a => a.id === item.account)?.label || '';
       const akName = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
         ? (_apiKeys.find(k => k.id === item.api_key_id)?.name || '') : '';
-      const hay = `${item.id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
+      const hay = `${item.id || ''} ${item.batch_id || ''} ${item.prompt || ''} ${item.account || ''} ${accountLabel} ${item.api_key_id || ''} ${akName} ${item.error || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -103,27 +108,32 @@ function renderTasks(){
 
   $('taskBody').innerHTML = slice.map(item => {
     const norm = _normTaskStatus(item.status);
+    const active = norm === 'queued' || norm === 'processing';
     const cls = norm === 'succeeded' ? 'ok' : norm === 'failed' ? 'bad'
-              : norm === 'processing' ? 'info' : 'warn';
+              : norm === 'processing' ? 'info' : norm === 'cancelled' ? 'mute' : 'warn';
     const accountLabel = accounts.find(a => a.id === item.account)?.label;
     const accountText = accountLabel ? accountLabel + ' (' + item.account + ')' : item.account;
     const akObj = (item.api_key_id && typeof _apiKeys !== 'undefined' && Array.isArray(_apiKeys))
       ? _apiKeys.find(k => k.id === item.api_key_id) : null;
     const akBadge = item.api_key_id
       ? ` <span class="badge mute" title="API Key">${esc(akObj ? akObj.name : item.api_key_id)}</span>` : '';
+    const batchBadge = item.batch_id
+      ? ` <button type="button" class="badge info mono" style="margin-left:4px;cursor:pointer;border:0;padding:1px 6px" data-filter-batch="${esc(encodeURIComponent(String(item.batch_id)))}" title="点击按批次筛选">${esc(item.batch_id)}</button>` : '';
     let out = '—';
+    const resBytes = item.result ? (item.result.bytes ?? item.result.size) : null;
     if (item.result && item.result.url){
       const rawUrl = String(item.result.url);
       const safeHref = ((rawUrl.startsWith('/') && !rawUrl.startsWith('//')) || /^https?:\/\//i.test(rawUrl)) ? rawUrl : '#';
-      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}`;
+      out = `<a class="task-res-link" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">查看结果 ↗</a>${resBytes ? ` <span class="mono">${fmtBytes(resBytes)}</span>` : ''}`;
     } else if (item.error){
       out = `<span style="color:var(--bad)">${esc(String(item.error).slice(0,120))}</span>`;
     }
+    const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
     const kindBadge = item.kind === 'video'
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
     return `<tr>
-      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
+      <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${akBadge}${batchBadge}${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
       <td>${kindBadge}</td>
       <td><span class="ellip" title="${esc(item.prompt)}">${esc(item.prompt)}</span></td>
       <td><span class="badge ${cls}">${esc(item.status)}</span></td>
@@ -133,7 +143,8 @@ function renderTasks(){
       <td style="white-space:nowrap">
         <button class="ghost mini" data-detail-task="${esc(encodeURIComponent(String(item.id)))}" title="详情" aria-label="详情">详情</button>
         <button class="ghost mini" data-reuse-task="${esc(encodeURIComponent(String(item.id)))}" title="复用提示词" aria-label="复用提示词">复用</button>
-        <button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+        ${(!isViewer && (norm === 'failed' || norm === 'cancelled')) ? `<button class="ghost mini" data-retry-task="${esc(encodeURIComponent(String(item.id)))}" title="重试任务" aria-label="重试任务">重试</button>` : ''}
+        ${isViewer ? '' : (active ? `<button class="danger mini" data-cancel-task="${esc(encodeURIComponent(String(item.id)))}" title="取消任务" aria-label="取消任务">取消</button>` : `<button class="danger mini icon-btn" data-del-task="${esc(encodeURIComponent(String(item.id)))}" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`)}
       </td>
     </tr>`;
   }).join('');
@@ -154,6 +165,7 @@ function openTaskDetail(tid){
   body.innerHTML = `
     <div style="display:grid;grid-template-columns:110px 1fr;gap:8px 12px;font-size:13px;align-items:start">
       <div style="color:var(--muted)">任务 ID</div><div class="mono">${esc(item.id)}</div>
+      ${item.batch_id ? `<div style="color:var(--muted)">批次 ID</div><div class="mono">${esc(item.batch_id)}</div>` : ''}
       <div style="color:var(--muted)">类型 / 状态</div><div>${esc(item.kind || '—')} · ${esc(item.status || '—')}</div>
       <div style="color:var(--muted)">账号 / 重试</div><div class="mono">${esc(accountText)} · #${esc(item.attempt || 1)}</div>
       <div style="color:var(--muted)">来源密钥</div><div class="mono">${esc(akText)}</div>
@@ -162,11 +174,13 @@ function openTaskDetail(tid){
       <div style="color:var(--muted)">提示词</div>
       <div>
         <pre id="${copyId}" class="out" style="white-space:pre-wrap;margin:0 0 6px">${esc(item.prompt || '')}</pre>
-        <button type="button" class="ghost mini" onclick="copyText($( '${copyId}' ).textContent)">复制</button>
+        <button type="button" class="ghost mini" data-copy-target="${copyId}">复制</button>
       </div>
       ${item.error ? `<div style="color:var(--muted)">错误信息</div><pre class="out" style="white-space:pre-wrap;margin:0;color:var(--bad)">${esc(item.error)}</pre>` : ''}
-      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${item.result.bytes ? ` <span class="mono">${fmtBytes(item.result.bytes)}</span>` : ''}</div>` : ''}
+      ${resUrl ? `<div style="color:var(--muted)">结果</div><div><a class="task-res-link" href="${esc(resUrl)}" target="_blank" rel="noopener noreferrer">${esc(resUrl)} ↗</a>${(item.result.bytes ?? item.result.size) ? ` <span class="mono">${fmtBytes(item.result.bytes ?? item.result.size)}</span>` : ''}</div>` : ''}
     </div>`;
+  const copyBtn = body.querySelector(`[data-copy-target="${copyId}"]`);
+  if (copyBtn) copyBtn.addEventListener('click', () => copyText($(copyId)?.textContent || ''));
   if (!dlg.open) dlg.showModal();
 }
 
@@ -186,7 +200,36 @@ function exportTasksJson(){
   toast(`已导出 ${list.length} 条任务记录`, 'ok');
 }
 
+async function exportTasksCsv(){
+  const st = $('taskStatusFilter')?.value || '';
+  const kind = $('taskKindFilter')?.value || '';
+  const qs = new URLSearchParams({format: 'csv'});
+  if (st) qs.set('status', st);
+  if (kind) qs.set('kind', kind);
+  try{
+    const headers = {};
+    if (KEY) headers['Authorization'] = 'Bearer ' + KEY;
+    const res = await fetch('/admin/tasks/export?' + qs.toString(), {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `muse2api-tasks-${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    toast('已导出服务端完整任务 CSV', 'ok');
+  }catch(e){ toast('导出 CSV 失败：' + e.message, 'bad'); }
+}
+
 $('taskBody')?.addEventListener('click', (e) => {
+  const batchBtn = e.target.closest('button[data-filter-batch]');
+  if (batchBtn) {
+    let bid = batchBtn.dataset.filterBatch || '';
+    try { bid = decodeURIComponent(bid); } catch(_) {}
+    if ($('taskSearch')) { $('taskSearch').value = bid; onTaskFilterChange(); }
+    return;
+  }
   const detailBtn = e.target.closest('button[data-detail-task]');
   if (detailBtn) {
     let tid = detailBtn.dataset.detailTask;
@@ -209,6 +252,20 @@ $('taskBody')?.addEventListener('click', (e) => {
         toast('已填入接口测试页', 'ok');
       }
     }
+    return;
+  }
+  const retryBtn = e.target.closest('button[data-retry-task]');
+  if (retryBtn) {
+    let tid = retryBtn.dataset.retryTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    retryTask(tid);
+    return;
+  }
+  const cancelBtn = e.target.closest('button[data-cancel-task]');
+  if (cancelBtn) {
+    let tid = cancelBtn.dataset.cancelTask;
+    try { tid = decodeURIComponent(tid); } catch(_) {}
+    cancelTask(tid);
     return;
   }
   const btn = e.target.closest('button[data-del-task]');
@@ -235,23 +292,71 @@ function onTaskPageSizeChange(){
   renderTasks();
 }
 
-async function loadTasks(){
+function renderTaskHistoryScope(){
+  const truncated = taskHistoryTotal > allTasks.length;
+  if ($('btnLoadMoreTasks')) $('btnLoadMoreTasks').hidden = !truncated || taskHistoryLimit >= MAX_TASK_HISTORY;
+  if ($('taskHistoryScope')) {
+    $('taskHistoryScope').hidden = !truncated;
+    $('taskHistoryScope').textContent = LANG === 'en'
+      ? `Loaded ${allTasks.length} of ${taskHistoryTotal} records. Search and export use loaded records.`
+      : `已加载 ${allTasks.length} / ${taskHistoryTotal} 条记录，搜索和导出仅包含已加载记录。`;
+  }
+}
+function loadMoreTasks(){
+  return loadTasks(Math.min(taskHistoryLimit * 2, MAX_TASK_HISTORY));
+}
+async function loadTasks(limit = taskHistoryLimit){
+  const seq = ++taskLoadSequence;
+  const more = $('btnLoadMoreTasks');
+  more.disabled = true;
   try{
-    const d = await api('/admin/tasks?limit=200');
+    const d = await api('/admin/tasks?limit=' + limit);
+    if (seq !== taskLoadSequence) return;
+    taskHistoryLimit = limit;
     allTasks = d.tasks || [];
-    const total = typeof d.total === 'number' ? d.total : allTasks.length;
-    $('taskCount').textContent = (d.truncated && total > allTasks.length)
-      ? `${allTasks.length} / ${total}`
+    taskHistoryTotal = typeof d.total === 'number' ? d.total : allTasks.length;
+    $('taskCount').textContent = taskHistoryTotal > allTasks.length
+      ? `${allTasks.length} / ${taskHistoryTotal}`
       : allTasks.length;
     updateTaskStats(allTasks);
     renderTasks();
+    renderTaskHistoryScope();
   }catch(e){
-    $('taskBody').innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    if (seq !== taskLoadSequence) return;
+    if (allTasks.length) toast((LANG === 'en' ? 'Could not load tasks: ' : '加载任务失败：') + e.message, 'bad');
+    else $('taskBody').innerHTML = `<tr><td colspan="8" class="empty">${LANG === 'en' ? 'Could not load tasks: ' : '加载任务失败：'}${esc(e.message)}</td></tr>`;
+  }finally{
+    if (seq === taskLoadSequence) more.disabled = false;
   }
+}
+async function retryTask(id){
+  try{
+    const r = await api('/admin/tasks/' + encodeURIComponent(id) + '/retry', {method:'POST'});
+    toast(`已重新提交新任务：${r.new_task_id || ''}`, 'ok');
+    loadTasks();
+  }catch(e){ toast('重试失败：' + e.message, 'bad'); }
+}
+async function cancelTask(id){
+  if (!confirm(LANG === 'en' ? `Cancel active task ${id}?` : `确定取消正在排队/处理中的任务 ${id}？`)) return;
+  try{
+    await api('/admin/tasks/' + encodeURIComponent(id) + '/cancel', {method:'POST'});
+    toast(LANG === 'en' ? 'Task cancelled' : '已发送取消信号并标记为 cancelled', 'ok');
+    loadTasks();
+  }catch(e){ toast('取消失败：' + e.message, 'bad'); }
 }
 async function delTask(id){
   try{ await api('/admin/tasks/' + encodeURIComponent(id), {method:'DELETE'}); loadTasks(); }
   catch(e){ toast('删除失败：' + e.message, 'bad'); }
+}
+async function retryFailedTasks(){
+  if (!confirm(LANG === 'en' ? 'Retry up to 10 recent failed/cancelled tasks?' : '确定批量重试最近最多 10 条失败或已取消的任务？')) return;
+  try{
+    const r = await api('/admin/tasks/retry-failed', {method:'POST', body: JSON.stringify({limit: 10})});
+    toast(LANG === 'en'
+      ? `Retried ${r.retried || 0} task(s), skipped ${r.skipped || 0}`
+      : `已批量重试 ${r.retried || 0} 条任务，跳过 ${r.skipped || 0} 条`, 'ok');
+    loadTasks();
+  }catch(e){ toast('批量重试失败：' + e.message, 'bad'); }
 }
 async function clearFailedTasks(){
   if (!confirm(LANG === 'en' ? 'Remove all failed task records?' : '确定清理所有失败的任务记录？（排队、处理中及已完成记录会保留）')) return;
@@ -262,7 +367,7 @@ async function clearFailedTasks(){
   }catch(e){ toast('清理失败：' + e.message, 'bad'); }
 }
 async function clearTasks(){
-  if (!confirm('确定清空全部任务记录？（已生成的媒体文件不会被删除）')) return;
+  if (!confirm(LANG === 'en' ? 'Clear finished task records? Active tasks and generated media will be kept.' : '确定清理已结束的任务记录？排队、处理中任务和已生成的媒体文件会保留。')) return;
   try{
     const r = await api('/admin/tasks/clear', {method:'POST', body: JSON.stringify({keep: 0})});
     toast(`已清空 ${r.removed} 条记录`, 'ok'); loadTasks();

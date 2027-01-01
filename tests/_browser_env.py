@@ -65,12 +65,6 @@ def stop_process_tree(proc, timeout=10):
         return
     if proc.poll() is not None:
         return
-        try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:

@@ -32,7 +32,9 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
+import re
 import shutil
 import socket
 import struct
@@ -78,25 +80,33 @@ class WS:
         host_hdr = f"[{host}]" if ":" in host else host
 
         self.sock = socket.create_connection((host, port), timeout=timeout)
-        self.sock.settimeout(timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        req = (f"GET {path} HTTP/1.1\r\n"
-               f"Host: {host_hdr}:{port}\r\n"
-               "Upgrade: websocket\r\n"
-               "Connection: Upgrade\r\n"
-               f"Sec-WebSocket-Key: {key}\r\n"
-               "Sec-WebSocket-Version: 13\r\n\r\n")
-        self.sock.sendall(req.encode())
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("WebSocket 握手被断开")
-            buf += chunk
-        status = buf.split(b"\r\n", 1)[0]
-        if b" 101" not in status:
-            raise ConnectionError(f"WebSocket 握手失败: {status!r}")
-        self._id = 0
+        try:
+            self.sock.settimeout(timeout)
+            key = base64.b64encode(os.urandom(16)).decode()
+            req = (f"GET {path} HTTP/1.1\r\n"
+                   f"Host: {host_hdr}:{port}\r\n"
+                   "Upgrade: websocket\r\n"
+                   "Connection: Upgrade\r\n"
+                   f"Sec-WebSocket-Key: {key}\r\n"
+                   "Sec-WebSocket-Version: 13\r\n\r\n")
+            self.sock.sendall(req.encode())
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("WebSocket 握手被断开")
+                buf += chunk
+                if len(buf) > 65536 and b"\r\n\r\n" not in buf:
+                    raise ConnectionError("WebSocket 握手响应头超过安全上限 (64 KiB)")
+            head_bytes, _, remainder = buf.partition(b"\r\n\r\n")
+            status = head_bytes.split(b"\r\n", 1)[0]
+            if b" 101" not in status:
+                raise ConnectionError(f"WebSocket 握手失败: {status!r}")
+            self._recv_buf = remainder
+            self._id = 0
+        except Exception:
+            self.close()
+            raise
 
     # --- 发送 ---
     def _frame(self, opcode: int, payload: bytes):
@@ -119,36 +129,80 @@ class WS:
         self._frame(0x1, text.encode("utf-8"))
 
     # --- 接收 ---
-    def _read(self, n: int) -> bytes:
-        out = b""
-        while len(out) < n:
-            chunk = self.sock.recv(n - len(out))
-            if not chunk:
-                raise ConnectionError("连接已关闭")
-            out += chunk
-        return out
+    _MAX_FRAME_BYTES = 64 * 1024 * 1024
+
+    def _try_parse_frame(self) -> tuple[bool, bool, int, bytes] | None:
+        buf = getattr(self, "_recv_buf", b"")
+        if len(buf) < 2:
+            return None
+        pos = 2
+        fin = bool(buf[0] & 0x80)
+        opcode = buf[0] & 0x0F
+        masked = bool(buf[1] & 0x80)
+        ln = buf[1] & 0x7F
+        if ln == 126:
+            if len(buf) < pos + 2:
+                return None
+            ln = struct.unpack(">H", buf[pos:pos + 2])[0]
+            pos += 2
+        elif ln == 127:
+            if len(buf) < pos + 8:
+                return None
+            ln = struct.unpack(">Q", buf[pos:pos + 8])[0]
+            if ln & (1 << 63):
+                raise ConnectionError("WebSocket 帧长度非法")
+            pos += 8
+        if ln > self._MAX_FRAME_BYTES:
+            raise ConnectionError(f"WebSocket 帧超过安全上限 ({ln} bytes)")
+        mask_len = 4 if masked else 0
+        if len(buf) < pos + mask_len + ln:
+            return None
+        mk = bytes(buf[pos:pos + 4]) if masked else None
+        pos += mask_len
+        data = bytes(buf[pos:pos + ln]) if ln else b""
+        pos += ln
+        # Consume frame only after the entire header + payload has arrived.
+        self._recv_buf = bytearray(buf[pos:])
+        if mk:
+            data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
+        return fin, masked, opcode, data
 
     def recv_text(self) -> str:
+        if not isinstance(getattr(self, "_frag_buf", None), bytearray):
+            self._frag_buf = bytearray()
+        if not hasattr(self, "_in_text_frag"):
+            self._in_text_frag = False
         while True:
-            h = self._read(2)
-            opcode = h[0] & 0x0F
-            masked = h[1] & 0x80
-            ln = h[1] & 0x7F
-            if ln == 126:
-                ln = struct.unpack(">H", self._read(2))[0]
-            elif ln == 127:
-                ln = struct.unpack(">Q", self._read(8))[0]
-            mk = self._read(4) if masked else None
-            data = self._read(ln) if ln else b""
-            if mk:
-                data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
-            if opcode == 0x1:
-                return data.decode("utf-8", "replace")
+            frame = self._try_parse_frame()
+            while frame is None:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("连接已关闭")
+                if not isinstance(getattr(self, "_recv_buf", None), bytearray):
+                    self._recv_buf = bytearray(getattr(self, "_recv_buf", b""))
+                self._recv_buf.extend(chunk)
+                frame = self._try_parse_frame()
+            fin, _masked, opcode, data = frame
             if opcode == 0x9:                       # ping -> pong
                 self._frame(0xA, data)
             elif opcode == 0x8:
                 raise ConnectionError("服务端关闭了连接")
-            # 其它（pong / 二进制 / 分片）直接忽略
+            elif opcode == 0x1:
+                if self._in_text_frag:
+                    raise ConnectionError("WebSocket 分片序列非法")
+                if fin:
+                    return data.decode("utf-8", "replace")
+                self._frag_buf = bytearray(data)
+                self._in_text_frag = True
+            elif opcode == 0x0 and self._in_text_frag:
+                if len(self._frag_buf) + len(data) > self._MAX_FRAME_BYTES:
+                    raise ConnectionError("WebSocket 分片消息超过安全上限")
+                self._frag_buf.extend(data)
+                if fin:
+                    self._in_text_frag = False
+                    out = bytes(self._frag_buf).decode("utf-8", "replace")
+                    self._frag_buf = bytearray()
+                    return out
 
     def call(self, method: str, params: dict | None = None,
              timeout: float = 20.0) -> dict:
@@ -156,20 +210,33 @@ class WS:
         mid = self._id
         self.send_text(json.dumps({"id": mid, "method": method,
                                    "params": params or {}}))
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                msg = json.loads(self.recv_text())
-            except socket.timeout:
-                continue
-            except json.JSONDecodeError:
-                continue
-            except ConnectionError:
-                raise
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise RuntimeError(f"{method}: {msg['error']}")
-                return msg.get("result", {})
+        deadline = time.monotonic() + timeout
+        orig_timeout = self.sock.gettimeout() if hasattr(self.sock, "gettimeout") else None
+        try:
+            while time.monotonic() < deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if hasattr(self.sock, "settimeout"):
+                    self.sock.settimeout(max(0.1, min(1.0, remaining)))
+                try:
+                    msg = json.loads(self.recv_text())
+                except socket.timeout:
+                    continue
+                except json.JSONDecodeError:
+                    continue
+                except ConnectionError:
+                    raise
+                if msg.get("id") == mid:
+                    if "error" in msg:
+                        raise RuntimeError(f"{method}: {msg['error']}")
+                    return msg.get("result", {})
+        finally:
+            if hasattr(self.sock, "settimeout"):
+                try:
+                    self.sock.settimeout(orig_timeout)
+                except OSError:
+                    pass
         raise TimeoutError(f"CDP {method} 超时")
 
     def close(self):
@@ -250,12 +317,13 @@ def find_chrome() -> str | None:
 
 def wait_cdp(port: int, timeout: float = 30.0) -> str:
     """等 DevTools 端口起来，返回浏览器级 WebSocket 地址。"""
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     url = f"http://127.0.0.1:{port}/json/version"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as r:
+            with opener.open(url, timeout=2) as r:
                 return json.load(r)["webSocketDebuggerUrl"]
         except Exception as exc:                       # noqa: BLE001
             last = exc
@@ -264,38 +332,69 @@ def wait_cdp(port: int, timeout: float = 30.0) -> str:
 
 
 # ---------------------------------------------------------------- 读 cookie
+def _parse_cookie_expires(raw) -> int:
+    if raw is None or isinstance(raw, bool):
+        return -1
+    try:
+        fv = float(raw)
+        return int(fv) if math.isfinite(fv) else -1
+    except (TypeError, ValueError, OverflowError):
+        return -1
+
+
 def read_cookies(ws: WS) -> dict[str, dict]:
-    """用浏览器级 Storage.getCookies 拿全部 cookie，再筛 muse.ai。
+    """用浏览器级 Storage.getCookies 拿全部 cookie，再严格筛 muse.ai /api/session。
 
     这是关键：CDP 能读到 httpOnly 的 cookie，网页 JS 读不到。
     """
     res = ws.call("Storage.getCookies", {}, timeout=20)
-    out: dict[str, dict] = {}
-    for c in res.get("cookies", []):
-        domain = (c.get("domain") or "").lstrip(".")
-        if DOMAIN_HINT not in domain:
+    now = time.time()
+    target_path = "/api/session"
+    matched: list[tuple[int, int, dict]] = []
+    for idx, c in enumerate(res.get("cookies", [])):
+        domain = (c.get("domain") or "").lstrip(".").lower()
+        if domain != DOMAIN_HINT:
             continue
         name = c.get("name")
         if not name:
             continue
-        try:
-            exp = int(float(c.get("expires", -1)))
-        except (TypeError, ValueError):
-            exp = -1
+        raw_path = str(c.get("path") or "/")
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+        norm_path = raw_path.rstrip("/") or "/"
+        if not (norm_path == "/" or target_path == norm_path or target_path.startswith(norm_path + "/")):
+            continue
+        exp = _parse_cookie_expires(c.get("expires", -1))
+        if exp > 0 and exp <= now:
+            continue
+        matched.append((-len(raw_path), idx, c))
+    matched.sort(key=lambda item: (item[0], item[1]))
+    out: dict[str, dict] = {}
+    for _, _, c in matched:
+        name = c["name"]
+        if name in out:
+            continue
+        exp = _parse_cookie_expires(c.get("expires", -1))
         out[name] = {"value": c.get("value", ""), "expires": exp,
                      "httpOnly": bool(c.get("httpOnly"))}
     return out
 
 
 # ---------------------------------------------------------------- 上传
+def _normalize_base(base: str) -> str:
+    clean = str(base or "").strip().split("?", 1)[0].split("#", 1)[0]
+    return re.sub(r"/(?:v1|admin)/?$", "", clean.rstrip("/"), flags=re.IGNORECASE)
+
+
 def upload(base: str, key: str, label: str, cookies: dict[str, dict]) -> dict:
+    clean_base = _normalize_base(base)
     payload = {
         "label": label,
         "cookies": {k: v["value"] for k, v in cookies.items()},
         "expires": {k: v["expires"] for k, v in cookies.items() if v["expires"] > 0},
     }
     req = urllib.request.Request(
-        base.rstrip("/") + "/admin/accounts",
+        clean_base + "/admin/accounts",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Authorization": f"Bearer {key}",
                  "Content-Type": "application/json"},
@@ -304,7 +403,10 @@ def upload(base: str, key: str, label: str, cookies: dict[str, dict]) -> dict:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300]
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        finally:
+            e.close()
         raise RuntimeError(f"上传失败 HTTP {e.code}: {detail}") from None
     except urllib.error.URLError as e:
         raise RuntimeError(f"连不上 {base}：{e.reason}") from None
@@ -372,11 +474,11 @@ def main() -> int:
         "--new-window", SITE,
     ]
     say("正在打开一个独立的浏览器窗口（不会动你日常用的浏览器）…")
-    proc = subprocess.Popen(args_cmd, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-
+    proc = None
     ws = None
     try:
+        proc = subprocess.Popen(args_cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
         try:
             ws_url = wait_cdp(args.port, 30)
         except RuntimeError as exc:
@@ -393,25 +495,31 @@ def main() -> int:
         say("└" + "─" * 64 + "┘")
         say()
 
-        deadline = time.time() + args.timeout
+        deadline = time.monotonic() + args.timeout
         got: dict[str, dict] = {}
         last_note = 0.0
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                say("\n✗ 浏览器已提前退出。")
+                return 4
             try:
                 got = read_cookies(ws)
+            except ConnectionError:
+                say("\n✗ 浏览器调试连接已断开。")
+                return 4
             except Exception as exc:                    # noqa: BLE001
                 say(f"  读取 cookie 出错，重试中…（{exc}）")
                 time.sleep(2)
                 continue
 
-            have = [n for n in ESSENTIAL if n in got]
+            have = [n for n in ESSENTIAL if got.get(n, {}).get("value")]
             if len(have) == len(ESSENTIAL):
                 break
 
-            now = time.time()
-            if now - last_note > 5:
-                last_note = now
-                left = int(deadline - now)
+            now_m = time.monotonic()
+            if now_m - last_note > 5:
+                last_note = now_m
+                left = max(0, int(deadline - now_m))
                 say(f"  等待登录… 已拿到 {len(have)}/{len(ESSENTIAL)} 条核心 cookie"
                     f"（{', '.join(have) or '无'}）剩余 {left}s")
             time.sleep(2)
@@ -444,31 +552,39 @@ def main() -> int:
             say("  " + "; ".join(f"{k}={v['value']}" for k, v in got.items()))
             return 6
 
+        added_item = (r.get("added") or [{}])[0] if isinstance(r, dict) else {}
         say()
         say("=" * 66)
-        say(f"✓ 导入成功！账号标签：{r['added'][0]['label']}")
-        say(f"  账号 ID：{r['added'][0]['id']}")
-        say(f"  共 {r['added'][0]['cookie_count']} 条 cookie")
+        say(f"✓ 导入成功！账号标签：{added_item.get('label', args.label)}")
+        say(f"  账号 ID：{added_item.get('id', '?')}")
+        say(f"  共 {added_item.get('cookie_count', len(got))} 条 cookie")
         if r.get("warning"):
             say(f"  ⚠ {r['warning']}")
         say()
-        say(f"  打开 {args.base.rstrip('/')}/ 就能在账号池里看到它。")
+        clean_show_base = _normalize_base(args.base)
+        say(f"  打开 {clean_show_base}/ 就能在账号池里看到它。")
         say("=" * 66)
         return 0
 
     finally:
+        if ws and not args.keep_open:
+            try:
+                ws.call("Browser.close", {}, timeout=3)
+            except Exception:
+                pass
         if ws:
             ws.close()
         if not args.keep_open:
-            try:
-                proc.terminate()
-                proc.wait(timeout=10)
-            except Exception:                           # noqa: BLE001
+            if proc is not None:
                 try:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                except Exception:                       # noqa: BLE001
-                    pass
+                    proc.terminate()
+                    proc.wait(timeout=10)
+                except Exception:                           # noqa: BLE001
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    except Exception:                       # noqa: BLE001
+                        pass
             shutil.rmtree(profile, ignore_errors=True)
 
 

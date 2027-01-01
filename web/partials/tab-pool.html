@@ -48,7 +48,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card admin-only">
       <h3>
         <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
         添加账号 <span class="tag">支持批量</span>
@@ -76,6 +76,19 @@
       </div>
     </div>
 
+    <div class="card" id="poolAdvisorCard" style="margin-bottom:14px">
+      <div class="card-bar">
+        <div class="card-bar-left">
+          <h3 style="margin:0">智能巡检建议 <span class="badge ok mono" id="poolAdvisorScore">—</span></h3>
+        </div>
+        <div class="card-bar-right" style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="ghost mini admin-only" id="btnAdvisorAutofix" data-advisor-autofix>一键巡检修复</button>
+          <button type="button" class="ghost mini" id="btnAdvisorRefresh" data-advisor-refresh>刷新巡检</button>
+        </div>
+      </div>
+      <div id="poolAdvisorBody" style="font-size:12.5px;color:var(--muted)">正在分析账号池健康状态…</div>
+    </div>
+
     <div class="card">
       <div class="card-bar">
         <div class="card-bar-left">
@@ -92,21 +105,71 @@
             <option value="healthy">可用</option>
             <option value="error">异常</option>
             <option value="cooling">冷却中</option>
+            <option value="circuit">熔断中</option>
             <option value="disabled">已禁用</option>
           </select>
-          <button class="ghost" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
-          <button class="ghost" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
-          <button class="ghost" id="btnQuotaAll" onclick="queryAllQuotas()" style="font-size:12px;padding:6px 12px">批量查额度</button>
-          <button class="secondary" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
+          <select id="poolGroupFilter" onchange="renderPool()" style="padding:6px 8px;font-size:12px">
+            <option value="">全部分组</option>
+          </select>
+          <button class="ghost admin-only" id="btnEnableAllAccs" onclick="enableAllAccounts()" style="display:none;font-size:12px;padding:6px 12px">启用全部</button>
+          <button class="ghost admin-only" id="btnRecoverErrorAccs" onclick="recoverErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">尝试恢复异常</button>
+          <button class="ghost admin-only" id="btnDisableErrorAccs" onclick="disableErrorAccounts()" style="display:none;font-size:12px;padding:6px 12px">禁用异常</button>
+          <button class="ghost admin-only" id="btnDisableExpiredAccs" onclick="disableExpiredAccounts()" style="font-size:12px;padding:6px 12px">禁用已过期</button>
+          <button class="ghost admin-only" id="btnDeleteDisabledAccs" onclick="deleteDisabledAccounts()" style="font-size:12px;padding:6px 12px">清理已禁用</button>
+          <button class="ghost admin-only" id="btnDeduplicateAccs" onclick="deduplicateAccounts()" style="font-size:12px;padding:6px 12px">重复会话去重</button>
+          <button class="ghost" id="btnExportAccountsCsv" onclick="exportAccountsCsv()" style="font-size:12px;padding:6px 12px">导出 CSV</button>
+          <button class="ghost admin-only" id="btnBatchGroupAccs" onclick="batchGroupFilteredAccounts()" style="font-size:12px;padding:6px 12px">批量分组</button>
+          <button class="ghost admin-only" id="btnClearAllCircuits" onclick="clearAllCircuits()" style="display:none;font-size:12px;padding:6px 12px">解除全部熔断</button>
+          <button class="ghost admin-only" id="btnClearAllCooldowns" onclick="clearAllCooldowns()" style="display:none;font-size:12px;padding:6px 12px">解除全部冷却</button>
+          <button class="ghost admin-only" id="btnTestAll" onclick="testAllAccounts()" style="font-size:12px;padding:6px 12px">批量测试</button>
+          <button class="ghost admin-only" id="btnQuotaAll" onclick="queryAllQuotas()" style="font-size:12px;padding:6px 12px">批量查额度</button>
+          <button class="secondary admin-only" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
+      <div id="poolReloginStrip" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;background:var(--bg2);font-size:12px"></div>
+      <div id="poolCapacityStrip" style="display:none;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:12px;gap:10px;flex-wrap:wrap;align-items:center"></div>
       <div class="tblwrap"><table>
         <thead><tr>
           <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
           <th>最后使用</th><th>备注</th><th>操作</th>
         </tr></thead>
         <tbody id="poolBody"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+      </table></div>
+    </div>
+
+    <div class="card" id="proxyPoolCard">
+      <div class="card-bar">
+        <div class="card-bar-left">
+          <h3 style="margin:0">
+            <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            代理池管理 <span class="tag" id="proxyPoolCount">0</span>
+          </h3>
+        </div>
+        <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="ghost mini admin-only" id="btnTestAllProxies" onclick="testAllProxies()">批量测试代理</button>
+          <button type="button" class="ghost mini admin-only" onclick="failoverDeadProxies()">故障转移</button>
+          <button type="button" class="ghost mini admin-only" onclick="openAssignProxy('', 'round_robin')">轮询分配到账号</button>
+          <button type="button" class="ghost mini" onclick="loadProxies()">刷新</button>
+        </div>
+      </div>
+      <div class="hint">集中管理 HTTP / SOCKS5 / SOCKS5h 代理，支持批量导入、出口 IP 与延迟检测，并一键分配到指定账号或分组。</div>
+      <div class="proxy-add-grid admin-only">
+        <div>
+          <label for="pxNewBatch" data-i18n="pool-add-proxy-label">添加代理（单条 URL 或批量每行 <code>名称 | 代理链接</code>）</label>
+          <textarea id="pxNewBatch" rows="2" placeholder="us-01 | socks5h://user:pass@host:1080&#10;jp-01 | http://host:8080"></textarea>
+        </div>
+        <div>
+          <label for="pxNewTags">标签（可选）</label>
+          <input id="pxNewTags" type="text" placeholder="us, video">
+        </div>
+        <div>
+          <button type="button" onclick="addProxies()">导入代理</button>
+        </div>
+      </div>
+      <div class="tblwrap"><table>
+        <thead><tr><th>名称</th><th>地址</th><th>标签</th><th>状态 / 出口 IP / 延迟</th><th>操作</th></tr></thead>
+        <tbody id="proxyPoolBody"><tr><td colspan="5" class="empty">暂无代理</td></tr></tbody>
       </table></div>
     </div>
   </section>
