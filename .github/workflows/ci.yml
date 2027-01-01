@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -r requirements.txt
+          pip install -r requirements.txt httpx httpx2
 
       - name: Check admin.html bundle is in sync
         run: python3 tools/build_admin.py --check

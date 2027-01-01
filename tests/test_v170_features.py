@@ -98,7 +98,8 @@ def test_s3_config_sigv4_and_metadata_block():
     assert saved["s3"]["has_secret_key"] is True and "secret_key" not in saved["s3"]
 
     mock_put = MagicMock(status_code=200)
-    with patch("requests.put", return_value=mock_put) as p:
+    fake_addr = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    with patch("socket.getaddrinfo", return_value=fake_addr), patch("requests.put", return_value=mock_put) as p:
         url = app._s3_sigv4_put(app.store.get_s3(), "m2a/test.png", b"img", "image/png")
         assert url == "https://cdn.example.com/m2a/test.png"
         auth_hdr = p.call_args.kwargs["headers"]["Authorization"]
