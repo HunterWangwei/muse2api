@@ -10,6 +10,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import threading
@@ -97,10 +98,15 @@ def _extract_muse_cookies(
         norm_path = raw_path.rstrip("/") or "/"
         if not (norm_path == "/" or t_path == norm_path or t_path.startswith(norm_path + "/")):
             continue
-        try:
-            exp = int(float(c.get("expires", -1)))
-        except (TypeError, ValueError):
+        raw_exp = c.get("expires", -1)
+        if raw_exp is None or isinstance(raw_exp, bool):
             exp = -1
+        else:
+            try:
+                exp_f = float(raw_exp)
+                exp = int(exp_f) if math.isfinite(exp_f) else -1
+            except (TypeError, ValueError, OverflowError):
+                exp = -1
         if exp > 0 and exp <= cur:
             continue
         matched.append((-len(raw_path), idx, name, val, exp))
@@ -138,6 +144,19 @@ def _clamp_int(val: Any, lo: int, hi: int, default: int = 0) -> int:
     return max(lo, min(hi, iv))
 
 
+def _safe_bounded_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        fv = float(val)
+        if not math.isfinite(fv):
+            return default
+        iv = int(fv)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(lo, min(hi, iv))
+
+
 class LoginImportSession:
     """One isolated interactive Chromium login session backed by multiplexed CDP."""
 
@@ -170,7 +189,7 @@ class LoginImportSession:
         self._domain_hint = (parsed_site.hostname or "muse.ai").lower().lstrip(".")
         self._session_url = f"{parsed_site.scheme or 'https'}://{parsed_site.netloc or 'muse.ai'}/api/session"
 
-        safe_ttl = max(60, min(900, int(ttl_sec or DEFAULT_TTL_SEC)))
+        safe_ttl = _safe_bounded_int(ttl_sec, DEFAULT_TTL_SEC, 60, 900)
         now_u = int(time.time())
         self.ttl_sec = safe_ttl
         self.created_at = now_u
@@ -802,8 +821,8 @@ class LoginImportManager:
         import_fn: Callable[[LoginImportSession, dict, dict, bool | None, str], dict] | None = None,
     ):
         self._engine = engine
-        self.max_sessions = max(1, min(4, int(max_sessions or DEFAULT_MAX_SESSIONS)))
-        self.default_ttl_sec = max(60, min(900, int(default_ttl_sec or DEFAULT_TTL_SEC)))
+        self.max_sessions = _safe_bounded_int(max_sessions, DEFAULT_MAX_SESSIONS, 1, 4)
+        self.default_ttl_sec = _safe_bounded_int(default_ttl_sec, DEFAULT_TTL_SEC, 60, 900)
         self._verify_fn = verify_fn
         self._import_fn = import_fn
         self._lock = threading.Lock()

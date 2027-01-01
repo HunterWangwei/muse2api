@@ -1016,6 +1016,22 @@ const I18N_EN = {
   "开始日期": "Start date",
   "结束日期": "End date",
   "每页条数": "Rows per page",
+  "共 0 个文件": "0 files total",
+  "共 0 条任务": "0 tasks total",
+  "可切换为子 API Key，直接验证其模型/账号范围与配额是否生效。": "Switch to a sub API key to verify its model/account scope and quota limits directly.",
+  "仅保存在当前浏览器本地（最多 15 条），点击可一键回填提示词与参数。": "Saved locally in this browser only (up to 15 items). Click to refill prompt and parameters.",
+  "集中管理 HTTP / SOCKS5 / SOCKS5h 代理，支持批量导入、出口 IP 与延迟检测，并一键分配到指定账号或分组。": "Manage HTTP / SOCKS5 / SOCKS5h proxies centrally with batch import, egress IP and latency checks, and one-click assignment to accounts or groups.",
+  "暂无代理": "No proxies yet",
+  "已选": "Selected",
+  "个子密钥：": "sub-keys:",
+  "当异步生图/生视频完成、失败或账号认证异常时，主动推送到飞书群机器人、Telegram 或自定义 HTTP JSON 接口（默认拦截内网地址防 SSRF）。": "Push notifications to Feishu bots, Telegram, or custom HTTP JSON endpoints when async image/video tasks complete, fail, or account auth errors occur (private/internal addresses are blocked by default to prevent SSRF).",
+  "订阅事件：": "Subscribed events:",
+  "自定义后台保活巡检间隔，并在每天指定小时通过 Webhook 自动推送账号健康与当日调用汇总。": "Customize the background keep-alive check interval and push a daily account health and usage digest via Webhook at the scheduled hour.",
+  "导出/导入账号、子 API Key、代理池、Webhook、维护策略、排队设置与收藏元数据。含密钥的完整备份请妥善离线保管。": "Export/import accounts, sub API keys, proxy pool, Webhook, maintenance policy, queue settings, and favorite metadata. Store full backups containing secrets securely offline.",
+  "生图/生视频后自动使用 SigV4 上传至对象存储并返回加速外链（无限画布跨区加载更快，可选上传后删除本地原件省磁盘）。": "Automatically upload generated images/videos to object storage using SigV4 and return accelerated external URLs (faster cross-region loading in Infinite Canvas; optionally delete local originals to save disk).",
+  "当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。": "When the local account pool is exhausted or all video slots are cooling down, automatically forward requests to healthy remote muse2api nodes.",
+  "记录密钥轮换、子密钥变更、账号增删、任务/缓存清理、在线升级与防爆破限流事件（仅内存脱敏保留最近 200 条，不含任何密钥或 Cookie）。": "Records key rotations, sub-key changes, account additions/deletions, task/cache cleanups, online upgrades, and rate-limit events (last 200 redacted entries in memory only, no secrets or cookies).",
+  "自动脱敏 API Key、Cookie 与代理密码，仅内存保留最近 300 条服务日志，便于在线排障。": "Automatically redacts API keys, cookies, and proxy passwords; keeps the latest 300 service logs in memory for online troubleshooting.",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -1043,6 +1059,12 @@ const I18N_EN_HTML = {
   "col-enabled": "Enabled",
   "weblogin-hint": "No browser extension or local script needed: the server starts an isolated browser session and generates a temporary login link. Open the link and sign in to <code>muse.ai</code>; full cookies (including <code>httpOnly</code> sessions and One-Tap renewal tokens) are captured, verified, and imported automatically, and the temporary session is closed afterward.",
   "weblogin-tip": "<b>Email OTP login</b> is recommended (use the quick text/paste bar at the bottom). If a CAPTCHA appears, click through it directly on the screen. If a proxy is selected, login traffic uses that proxy egress.",
+  "canvas-external-hint": "This service mounts an external Infinite Canvas URL via <code>MUSE2API_CANVAS_URL</code>. For security, the API key is not appended to URL parameters when opening; enter your <code>BASE URL</code> and key in the new page's channel settings.",
+  "canvas-unavailable-hint": "Built-in Infinite Canvas static assets (<code>index.html</code>) were not detected.<br>• <b>Docker deployment (recommended)</b>: use <code>ghcr.io/hetun925/muse2api:latest</code>, which bundles Infinite Canvas via multi-stage build and auto-injects all 5 models and your key.<br>• <b>Source deployment</b>: set <code>MUSE2API_CANVAS_DIR</code> to <code>infinite-canvas/apps/web/dist</code>, or place the build output in <code>canvas/</code>.<br>• <b>External canvas</b>: set <code>MUSE2API_CANVAS_URL</code> to your standalone Infinite Canvas URL for one-click access.",
+  "pool-add-proxy-label": "Add proxies (single URL or batch, one per line: <code>name | proxy URL</code>)",
+  "settings-apikeys-hint": "Create multiple custom keys for Infinite Canvas or downstream apps and restrict each key to specific <b>models</b> and <b>accounts</b> (leave unchecked for unlimited). Sub-keys can only call <code>/v1/*</code> endpoints and cannot access the admin console.",
+  "settings-templates-hint": "Manage built-in and custom prompt templates (supports <code>{{var}}</code> and <code>{{var|default}}</code> variables, renderable from the Playground and <code>POST /v1/templates/{id}/render</code>).",
+  "settings-requests-hint": "Keeps the latest 100 <code>/v1/*</code> calls in memory (redacted key prefix and latency) to help debug Infinite Canvas or third-party client integration.",
 };
 /* 含变量的文案：[正则源码, 替换串]，按顺序匹配整段文本 */
 const I18N_EN_PATTERNS = ([

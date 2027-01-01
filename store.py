@@ -1441,7 +1441,7 @@ class Store:
             }
             self.api_keys.append(item)
             _write(self._api_keys_file, self.api_keys)
-            return dict(item)
+            return copy.deepcopy(item)
 
     def update_api_key(self, kid: str, **kw) -> dict | None:
         with _LOCK:
@@ -1497,7 +1497,7 @@ class Store:
                     k["note"] = str(kw["note"]).strip()[:300]
                 k["updated_at"] = int(time.time())
                 _write(self._api_keys_file, self.api_keys)
-                return dict(k)
+                return copy.deepcopy(k)
             return None
 
     def delete_api_key(self, kid: str) -> bool:
@@ -1528,7 +1528,7 @@ class Store:
                         k["credits_used"] = 0
                     k["updated_at"] = now
                     _write(self._api_keys_file, self.api_keys)
-                    return dict(k)
+                    return copy.deepcopy(k)
             return None
 
     def topup_api_key_credits(self, kid: str, add_credits: int = 0,
@@ -1546,7 +1546,7 @@ class Store:
                         k["expires_at"] = base_ts + ext_d * 86400
                     k["updated_at"] = now
                     _write(self._api_keys_file, self.api_keys)
-                    return dict(k)
+                    return copy.deepcopy(k)
             return None
 
     def consume_api_key_credits(self, kid: str, cost: int) -> tuple[bool, str]:
@@ -1725,7 +1725,7 @@ class Store:
             "proxy": px,
             "tags": list(item.get("tags") or []),
             "enabled": bool(item.get("enabled", True)),
-            "status": dict(item.get("status") or {}),
+            "status": copy.deepcopy(item.get("status") or {}),
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
         }
@@ -2202,7 +2202,7 @@ class Store:
 
     def set_media_favorite(self, name: str, favorite: bool) -> dict:
         with _LOCK:
-            rec = dict(self.media_meta.get(name) or {})
+            rec = copy.deepcopy(self.media_meta.get(name) or {})
             rec["favorite"] = bool(favorite)
             rec["updated_at"] = int(time.time())
             if rec["favorite"] or self._has_media_info(rec):
@@ -2807,7 +2807,7 @@ class Store:
             "has_api_key": bool(raw),
             "enabled": bool(node.get("enabled", True)),
             "weight": _safe_int(node.get("weight"), 1, min_val=1, max_val=100),
-            "status": dict(node.get("status") or {}),
+            "status": copy.deepcopy(node.get("status") or {}),
             "created_at": node.get("created_at"),
             "updated_at": node.get("updated_at"),
         }

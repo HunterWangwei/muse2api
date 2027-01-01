@@ -82,6 +82,7 @@ def _detect_chromium() -> str:
     configured = os.environ.get("MUSE2API_CHROMIUM", "").strip()
     if configured and (os.path.isfile(configured) or shutil.which(configured)):
         return configured
+    local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
     candidates = [
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
@@ -94,9 +95,15 @@ def _detect_chromium() -> str:
         "chrome",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     ]
+    if local_appdata:
+        candidates.insert(
+            candidates.index(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+            os.path.join(local_appdata, "Google", "Chrome", "Application", "chrome.exe"),
+        )
     for c in candidates:
         if os.path.isfile(c) or shutil.which(c):
             return c

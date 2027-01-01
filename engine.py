@@ -458,6 +458,18 @@ def _parse_first_nav_wait(raw) -> float:
     return max(8.0, min(60.0, val))
 
 
+def _parse_login_wait(raw, default: float = 60.0) -> float:
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(val) or val < 0:
+        return default
+    return val
+
+
 def _open_public_ref_image(url: str):
     """Open one public HTTP(S) URL with DNS rebinding and redirect checks."""
     for _ in range(11):
@@ -1592,8 +1604,7 @@ class MuseEngine:
         try:
             self._apply_cookies(page, cookies, expires)
             page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
-            _raw_lw = getattr(self.cfg, "login_wait", None)
-            login_wait = 60.0 if _raw_lw is None else float(_raw_lw)
+            login_wait = _parse_login_wait(getattr(self.cfg, "login_wait", None), 60.0)
             first_nav_cap = _parse_first_nav_wait(os.environ.get("MUSE2API_FIRST_NAV_WAIT", "12"))
             if login_wait > 20.0:
                 first_wait = min(first_nav_cap, login_wait * 0.5)

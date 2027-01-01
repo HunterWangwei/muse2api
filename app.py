@@ -154,6 +154,16 @@ def _env_float_safe(name: str, default: float, *, min_val: float = 0.0) -> float
     return max(min_val, val)
 
 
+def _clamp_query_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        iv = int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(lo, min(hi, iv))
+
+
 # Muse media-backend outages ("视频服务过载（503）") are retried; see _run_generation_locked.
 BUSY_RETRIES = _env_int_safe("MUSE2API_BUSY_RETRIES", 3, min_val=0)
 QUOTA_RETRIES = _env_int_safe("MUSE2API_QUOTA_RETRIES", 4, min_val=1)
@@ -223,9 +233,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.21.3")
+            return str(json.load(handle).get("version") or "1.21.4")
     except Exception:
-        return "1.21.3"
+        return "1.21.4"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -2146,11 +2156,11 @@ class ImageRequest(BaseModel):
     callback_url: str | None = None
     async_: bool = Field(False, alias="async")
 
-    @field_validator("n", mode="before")
+    @field_validator("n", "timeout", mode="before")
     @classmethod
     def _reject_bool_n(cls, value):
         if isinstance(value, bool):
-            raise ValueError("n must be an integer between 1 and 4")
+            raise ValueError("must be an integer, not a boolean")
         return value
 
 
@@ -2179,6 +2189,13 @@ class VideoRequest(BaseModel):
     reference_image: str | None = None
     enhance_prompt: bool = False
     callback_url: str | None = None
+
+    @field_validator("timeout", mode="before")
+    @classmethod
+    def _reject_bool_timeout(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("timeout must be an integer, not a boolean")
+        return value
 
     @field_validator("duration", "seconds", mode="before")
     @classmethod
@@ -2235,6 +2252,13 @@ class ChatRequest(BaseModel):
     response_format: object | None = None
     stream_options: object | None = None
 
+    @field_validator("max_tokens", "timeout", mode="before")
+    @classmethod
+    def _reject_bool_ints(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must be an integer, not a boolean")
+        return value
+
 
 class ResponsesRequest(BaseModel):
     """OpenAI Responses API（新版 Codex 默认走这个）。"""
@@ -2246,6 +2270,13 @@ class ResponsesRequest(BaseModel):
     timeout: int | None = Field(default=None, ge=1, le=1800)
     tools: list | None = None
     store: bool | None = None
+
+    @field_validator("max_output_tokens", "timeout", mode="before")
+    @classmethod
+    def _reject_bool_ints(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must be an integer, not a boolean")
+        return value
 
 
 class AccountProxy(BaseModel):
@@ -2315,6 +2346,13 @@ class AccountPatch(BaseModel):
     priority: int | None = None
     preferred_kinds: list[str] | None = None
     proxy: AccountProxy | None = None
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def _reject_bool_priority(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("priority must be an integer, not a boolean")
+        return value
 
 
 class ProxyTestRequest(BaseModel):
@@ -3696,7 +3734,7 @@ def get_v1_usage(principal: dict = Depends(api_auth_readonly)):
 @app.get("/v1/usage/history")
 def get_v1_usage_history(days: Annotated[int, Query(ge=1, le=30)] = 7, principal: dict = Depends(api_auth_readonly)):
     """Caller-scoped daily usage breakdown, recent tasks, and current quota summary."""
-    safe_days = max(1, min(int(days), 30))
+    safe_days = _clamp_query_int(days, 7, 1, 30)
     is_master = (not isinstance(principal, dict)) or bool(principal.get("is_master"))
     kid = "" if is_master else str(principal.get("id") or "")
     scope_id = "master" if is_master else kid
@@ -4518,7 +4556,7 @@ def create_image_task(req: ImageRequest,
 
 
 def _filter_tasks_for_principal(kind: str, principal: dict, limit: int = 20, status: str = "") -> list[dict]:
-    safe_limit = max(1, min(int(limit or 20), 100))
+    safe_limit = _clamp_query_int(limit, 20, 1, 100)
     st_want = str(status or "").strip().lower()
     if st_want in ("succeeded", "success", "done"):
         st_want = "completed"
@@ -5341,7 +5379,7 @@ def _batch_idem_set(scope: str, key: str, bid: str, req_hash: str) -> None:
 
 
 def _summarize_batches(tasks: list[dict], limit: int = 20, *, include_owner: bool = False) -> list[dict]:
-    safe_limit = max(1, min(int(limit or 20), 100))
+    safe_limit = _clamp_query_int(limit, 20, 1, 100)
     groups: dict[str, dict[str, Any]] = {}
     key_names: dict[str, str] = {"master": "主密钥"}
     if include_owner and hasattr(store, "list_api_keys"):
@@ -6469,6 +6507,13 @@ class AnthropicMessagesRequest(BaseModel):
     timeout: int | None = Field(default=None, ge=1, le=1800)
     tools: list[dict] | None = None
 
+    @field_validator("max_tokens", "timeout", mode="before")
+    @classmethod
+    def _reject_bool_ints(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must be an integer, not a boolean")
+        return value
+
 
 _MEDIA_TYPE_RE = re.compile(r"^[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+$")
 
@@ -6908,7 +6953,7 @@ _AUDIT_CATEGORIES = {
 
 @app.get("/admin/audit")
 def admin_audit(limit: int = 50, category: str = "", q: str = "", _=Depends(auth_readonly)):
-    safe_limit = max(1, min(int(limit or 50), 200))
+    safe_limit = _clamp_query_int(limit, 50, 1, 200)
     cat = (category or "").strip().lower()
     allowed_events = _AUDIT_CATEGORIES.get(cat)
     kw = (q or "").strip().lower()
@@ -6928,7 +6973,7 @@ def admin_audit(limit: int = 50, category: str = "", q: str = "", _=Depends(auth
 
 @app.get("/admin/logs")
 def admin_logs(limit: int = 100, level: str = "", q: str = "", _=Depends(auth_readonly)):
-    safe_limit = 100 if isinstance(limit, bool) else max(1, min(int(limit or 100), 300))
+    safe_limit = _clamp_query_int(limit, 100, 1, 300)
     lvl = (level or "").strip().upper()
     if lvl in ("", "ALL"):
         lvl = ""
@@ -7380,7 +7425,7 @@ def _record_webhook_delivery(event: str, fmt: str, target_host: str, status_code
 
 @app.get("/admin/webhook/deliveries")
 def list_webhook_deliveries(limit: int = 20, _=Depends(auth_readonly)):
-    safe_limit = max(1, min(int(limit or 20), 50))
+    safe_limit = _clamp_query_int(limit, 20, 1, 50)
     with _WEBHOOK_DELIVERIES_LOCK:
         items = [
             {k: v for k, v in entry.items() if not k.startswith("_")}
@@ -9647,7 +9692,7 @@ def extension_files():
 # ------------------------- 管理：任务 / 媒体 -------------------------
 @app.get("/admin/tasks")
 def admin_tasks(limit: int = 50, _=Depends(auth_readonly)):
-    tasks = store.list_tasks(max(0, min(int(limit), 5000)))
+    tasks = store.list_tasks(_clamp_query_int(limit, 50, 0, 5000))
     total = store.task_count()
     return {"tasks": tasks, "total": total, "truncated": total > len(tasks)}
 
@@ -9658,7 +9703,7 @@ def export_tasks_report(format: str = "csv", status: str = "", kind: str = "",
     fmt = str(format or "csv").strip().lower()
     if fmt not in ("csv", "json"):
         raise HTTPException(400, "format 仅支持 csv 或 json")
-    safe_limit = max(1, min(int(limit or 5000), 5000))
+    safe_limit = _clamp_query_int(limit, 5000, 1, 5000)
     st_want = str(status or "").strip().lower()
     if st_want in ("succeeded", "success", "done"):
         st_want = "completed"
@@ -10182,7 +10227,7 @@ def serve_media_share_link(token: str, request: Request = None):
 
 @app.get("/admin/requests")
 def admin_requests(limit: int = 50, status: str = "", q: str = "", _=Depends(auth_readonly)):
-    safe_limit = 50 if isinstance(limit, bool) else max(1, min(int(limit or 50), 100))
+    safe_limit = _clamp_query_int(limit, 50, 1, 100)
     st_filter = str(status or "").strip()
     kw = str(q or "").strip().lower()
     with _REQ_TRACE_LOCK:
