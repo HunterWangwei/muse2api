@@ -2135,7 +2135,7 @@ class Store:
             "credit_weights": {"chat": 1, "image": 5, "video": 20},
         }
         with _LOCK:
-            merged = dict(defaults)
+            merged = copy.deepcopy(defaults)
             if isinstance(self.maintenance, dict):
                 merged.update(self.maintenance)
             merged["keepalive_interval_min"] = _safe_int(merged.get("keepalive_interval_min"), 15, min_val=5, max_val=1440)
@@ -2187,11 +2187,8 @@ class Store:
             if isinstance(cfg_dict.get("credit_weights"), dict):
                 cw = dict(cur.get("credit_weights") or {"chat": 1, "image": 5, "video": 20})
                 for ck in ("chat", "image", "video"):
-                    if ck in cfg_dict["credit_weights"] and not isinstance(cfg_dict["credit_weights"][ck], bool):
-                        try:
-                            cw[ck] = max(0, min(10000, int(cfg_dict["credit_weights"][ck])))
-                        except (TypeError, ValueError, OverflowError):
-                            pass
+                    if ck in cfg_dict["credit_weights"]:
+                        cw[ck] = _safe_int(cfg_dict["credit_weights"][ck], cw[ck], min_val=0, max_val=10000)
                 cur["credit_weights"] = cw
             self.maintenance = cur
             _write(self._maintenance_file, self.maintenance)
@@ -2809,7 +2806,7 @@ class Store:
             "delete_local": False,
         }
         with _LOCK:
-            merged = dict(defaults)
+            merged = copy.deepcopy(defaults)
             if isinstance(self.s3, dict):
                 merged.update(self.s3)
             return merged

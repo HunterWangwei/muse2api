@@ -233,9 +233,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.23.0")
+            return str(json.load(handle).get("version") or "1.24.0")
     except Exception:
-        return "1.23.0"
+        return "1.24.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -469,41 +469,66 @@ engine.proxy_resolver = lambda aid: (store.get_account(aid) or {}).get("proxy")
 
 
 class ConcurrencyLock:
-    """多账号并发调度锁。
-    由 CFG.max_concurrency 限制最大并发槽位；
-    同时提供与标准 Lock 兼容的 acquire / release / locked 接口，
-    确保向下兼容历史单锁断言与管理端操作。"""
+    """多账号动态并发调度锁。
+    默认由 CFG.max_concurrency 或持久化队列配置限制最大并发槽位；
+    支持运行时 set_limit() 热调整，并兼容标准 Lock 的 acquire / release / locked 接口。"""
     def __init__(self, limit: int = 2):
-        self.limit = max(1, limit)
-        self._sem = threading.Semaphore(self.limit)
-        self._count_lock = threading.Lock()
+        self._limit = max(1, min(32, int(limit)))
+        self._cond = threading.Condition()
         self._active_count = 0
 
+    @property
+    def limit(self) -> int:
+        with self._cond:
+            return self._limit
+
+    @limit.setter
+    def limit(self, value: int) -> None:
+        self.set_limit(value)
+
+    def set_limit(self, new_limit: int) -> int:
+        if isinstance(new_limit, bool):
+            raise ValueError("max_concurrency must be an integer, not a boolean")
+        clamped = max(1, min(32, int(new_limit)))
+        with self._cond:
+            self._limit = clamped
+            self._cond.notify_all()
+        return clamped
+
     def acquire(self, blocking: bool = True, timeout: float | None = -1) -> bool:
-        if not blocking:
-            ok = self._sem.acquire(blocking=False)
-        elif timeout is None or timeout < 0:
-            ok = self._sem.acquire()
-        else:
-            ok = self._sem.acquire(timeout=timeout)
-        if ok:
-            with self._count_lock:
+        with self._cond:
+            if self._active_count < self._limit:
                 self._active_count += 1
-        return ok
+                return True
+            if not blocking:
+                return False
+            if timeout is None or timeout < 0:
+                while self._active_count >= self._limit:
+                    self._cond.wait()
+                self._active_count += 1
+                return True
+            deadline = time.monotonic() + timeout
+            while self._active_count >= self._limit:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self._cond.wait(timeout=rem)
+            self._active_count += 1
+            return True
 
     def release(self):
-        with self._count_lock:
+        with self._cond:
             if self._active_count > 0:
                 self._active_count -= 1
-        self._sem.release()
+            self._cond.notify_all()
 
     def locked(self) -> bool:
-        with self._count_lock:
+        with self._cond:
             return self._active_count > 0
 
     @property
     def in_use(self) -> int:
-        with self._count_lock:
+        with self._cond:
             return self._active_count
 
     def __enter__(self):
@@ -606,13 +631,19 @@ class AccountPoolManager:
             self.cond.notify_all()
 
 
-GEN_LOCK = ConcurrencyLock(limit=CFG.max_concurrency)
+MAX_VIDEO_QUEUE = 16
+QUEUE_POLICY = QueuePolicy(os.path.join(CFG.data_dir, "generation-queue.json"))
+_saved_max_conc = QUEUE_POLICY.settings().get("max_concurrency")
+_init_conc = _saved_max_conc if isinstance(_saved_max_conc, int) and not isinstance(_saved_max_conc, bool) else CFG.max_concurrency
+GEN_LOCK = ConcurrencyLock(limit=_init_conc)
 ACCOUNT_POOL = AccountPoolManager(store)
 IMAGE_TASK_LOCK = threading.Lock()
 VIDEO_TASK_LOCK = threading.Lock()
-MAX_VIDEO_QUEUE = 16
-QUEUE_POLICY = QueuePolicy(os.path.join(CFG.data_dir, "generation-queue.json"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _effective_video_queue_limit() -> int:
+    return max(MAX_VIDEO_QUEUE, GEN_LOCK.limit * 4)
 
 
 def _bind_account_proxy(account: dict):
@@ -5167,7 +5198,7 @@ async def create_video(req: VideoRequest, principal: dict | None = None,
                 t.get("kind") == "video" and t.get("status") in ("queued", "processing")
                 for t in all_v_tasks
             )
-            if active_videos >= MAX_VIDEO_QUEUE:
+            if active_videos >= _effective_video_queue_limit():
                 raise HTTPException(429, "Video queue is full; retry later")
             charged_vid_cost = 0
             if isinstance(principal, dict) and not principal.get("is_master"):
@@ -5565,7 +5596,7 @@ async def create_batch_tasks(req: BatchTaskRequest,
         active_videos = sum(t.get("kind") == "video" and t.get("status") in ("queued", "processing") for t in all_tasks)
         if img_count > 0 and active_images + img_count > 8:
             raise HTTPException(429, "Image queue capacity insufficient for batch; retry later")
-        if vid_count > 0 and active_videos + vid_count > MAX_VIDEO_QUEUE:
+        if vid_count > 0 and active_videos + vid_count > _effective_video_queue_limit():
             raise HTTPException(429, "Video queue capacity insufficient for batch; retry later")
 
         if isinstance(principal, dict) and not principal.get("is_master"):
@@ -6873,14 +6904,27 @@ def get_media(name: str, request: Request = None):
     return FileResponse(p, headers={**sec_headers, "Cache-Control": "public, max-age=604800"})
 
 
+def _generation_queue_payload() -> dict:
+    st = QUEUE_POLICY.settings()
+    return {
+        **st,
+        "effective_max_concurrency": GEN_LOCK.limit,
+        "in_use": GEN_LOCK.in_use,
+        "env_default_concurrency": CFG.max_concurrency,
+    }
+
+
 @app.get("/admin/generation-queue")
 def get_generation_queue(_=Depends(auth_readonly)):
-    return QUEUE_POLICY.settings()
+    return _generation_queue_payload()
 
 @app.put("/admin/generation-queue")
 def save_generation_queue(req: QueueSettings, _=Depends(auth)):
     QUEUE_POLICY.save(req)
-    return QUEUE_POLICY.settings()
+    target_conc = req.max_concurrency if req.max_concurrency is not None else CFG.max_concurrency
+    GEN_LOCK.set_limit(target_conc)
+    _record_audit("queue_settings_updated", f"timeout={req.queue_timeout},max_concurrency={GEN_LOCK.limit}")
+    return _generation_queue_payload()
 
 @app.get("/v1/media/{name}/thumbnail")
 @app.head("/v1/media/{name}/thumbnail")
@@ -7244,6 +7288,7 @@ def get_pool_capacity(_=Depends(auth_readonly)):
 
     return {
         "now": now_s,
+        "concurrency": {"limit": GEN_LOCK.limit, "in_use": GEN_LOCK.in_use},
         "total": total,
         "enabled": enabled,
         "busy": busy,
@@ -8596,9 +8641,13 @@ def import_config_backup(payload: dict = Body(...), _=Depends(auth)):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     qs = bundle.get("queue_settings")
-    if isinstance(qs, dict) and "queue_timeout" in qs:
+    if isinstance(qs, dict) and ("queue_timeout" in qs or "max_concurrency" in qs):
+        qs_clean = {k: qs[k] for k in ("queue_timeout", "max_concurrency") if k in qs}
         try:
-            QUEUE_POLICY.save(QueueSettings(queue_timeout=int(qs["queue_timeout"])))
+            parsed_qs = QueueSettings.model_validate(qs_clean)
+            QUEUE_POLICY.save(parsed_qs)
+            target_conc = parsed_qs.max_concurrency if parsed_qs.max_concurrency is not None else CFG.max_concurrency
+            GEN_LOCK.set_limit(target_conc)
         except Exception:
             pass
     _record_audit("backup_imported", f"mode={mode},counts={json.dumps(counts, ensure_ascii=False)}")

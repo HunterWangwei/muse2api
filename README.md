@@ -4,7 +4,7 @@
 
 **把 Muse 网页的多模态能力变成自托管的 OpenAI / Anthropic 兼容 API 服务**
 
-[![Version](https://img.shields.io/badge/version-1.23.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
+[![Version](https://img.shields.io/badge/version-1.24.0-4f8cff)](https://github.com/hetun925/muse2api/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
@@ -70,9 +70,17 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 - 版本与更新可控：管理页默认只读检查版本，需管理员确认后才执行在线更新，且保留 `.env` 与 `data/`；镜像托管模式下禁止面板覆盖源码，避免降级误覆盖。
 - **国内与飞牛 NAS 友好**：`Dockerfile` 默认使用阿里云 Debian apt 源和清华 PyPI 源（CI 构建时自动切回官方源），内置 GitHub Actions 自动构建 GHCR 镜像工作流，并提供 systemd、Nginx、Windows 控制脚本。
 
-## 当前版本：v1.23.0
+## 当前版本：v1.24.0
 
-> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.23.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.21.4`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+> 自 `v1.7.0` 起采用标准语义化版本号（SemVer `MAJOR.MINOR.PATCH`）：兼容新功能升 `MINOR`（如 `1.24.0`），缺陷修复与安全补丁升 `PATCH`（如 `1.21.4`），不兼容变更升 `MAJOR`（如 `2.0.0`）。
+
+### v1.24.0 动态并发上限热调整（默认 2）与三轮全站体检修复
+- **镜像标签**：`ghcr.io/hetun925/muse2api:1.24.0`（同步 `v1.24.0`、`latest`）
+- **新功能 · 在线热调整并发上限（默认 2，支持 1–32）**：`config.py` 将 `MUSE2API_CONCURRENCY` 默认值对齐为 `2`；`generation_timing.py` 的 `QueueSettings` 新增持久化 `max_concurrency`；`app.py` 将 `ConcurrencyLock` 升级为基于 `Condition` 的动态并发锁，调高立即唤醒排队任务、调低平滑等待现有任务完成，视频等待队列按 `max(16, limit * 4)` 自适应扩容；管理台「系统设置 → 并发上限与排队时限」支持免重启热调整并附「按当前可用账号数填充」按钮，账号池容量条同步展示实时并发占用。
+- **本机导号脚本修复（R1）**：`tools/get_muse_cookie.py` 修复倒计时混用 `time.monotonic()` 与 `time.time()` 导致的负数显示问题，并新增 `_parse_cookie_expires` 防护 `bool`/`NaN`/`Inf`/`OverflowError`。
+- **维护策略与备份恢复加固（R2）**：`store.py` 的 `get_maintenance` 改为深拷贝返回并消毒 `credit_weights`，`save_maintenance` 改用 `_safe_int`；`app.py` 的 `POST /admin/backup/import` 使用 `QueueSettings` 严格校验并拒收布尔值，导入后立即同步 `GEN_LOCK.set_limit`。
+- **静态双语覆盖补齐（R3）**：`web/js/i18n.js` 补齐 `web/index.html` 遗漏英文词条及全部新增并发设置文案，重建纯 LF `admin.html`。
+- **扩展与脚本**：浏览器扩展仍为 `1.0.4`，油猴脚本仍为 `1.1.3`（无需升级）。
 
 ### v1.23.0 账号池一键网页重登录（方案 A）、账户指纹防重复/防串号与云端构建缓存
 - **镜像标签**：`ghcr.io/hetun925/muse2api:1.23.0`（同步 `v1.23.0`、`latest`）
@@ -429,7 +437,7 @@ MUSE2API 是一个运行在本地服务器、NAS 或个人电脑上的多模态�
 
 适用平台：Linux 服务器、飞牛 NAS（fnOS）、群晖/威联通（支持 Compose v2）、Docker Desktop。
 
-默认镜像：`ghcr.io/hetun925/muse2api:1.23.0`
+默认镜像：`ghcr.io/hetun925/muse2api:1.24.0`
 
 > **镜像可见性说明**：如果拉取时提示 `unauthorized` 或 `denied`，说明 GHCR 包当前为私有状态，需先在服务器执行 `docker login ghcr.io -u hetun925`，或在 GitHub 的 `Packages → muse2api → Package settings` 中将包可见性改为 Public。关联仓库的 CI 已配置 `GHCR_TOKEN`：推送到 `main` 会更新 `latest` 与 `sha-<短哈希>`，推送 `v*` 标签（或手动运行）才会发布对应的固定版本镜像并自动创建/更新 GitHub Release。
 >
@@ -478,7 +486,7 @@ http://<服务器IP>:18610/admin
 
 `docker-compose.yml` 已为本项目预设以下参数：
 
-- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.23.0}`
+- 镜像：`${MUSE2API_IMAGE:-ghcr.io/hetun925/muse2api:1.24.0}`
 - 版本检查仓库：`MUSE2API_REPOSITORY=${MUSE2API_REPOSITORY:-hetun925/muse2api}`
 - 托管部署模式：`MUSE2API_MANAGED_DEPLOYMENT=${MUSE2API_MANAGED_DEPLOYMENT:-1}`（默认禁止管理页直接覆盖容器内源码）
 - 数据挂载：`./data:/app/data` 与 `./data/profiles:/root/muse2api-profiles`
@@ -505,7 +513,7 @@ docker compose up -d --force-recreate
 如需固定某个镜像版本，在 `.env` 中设置：
 
 ```dotenv
-MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.23.0
+MUSE2API_IMAGE=ghcr.io/hetun925/muse2api:1.24.0
 ```
 
 **不要**在 `docker compose down` 时加 `-v` 或手动删除 `./data`；备份时请完整备份整个 `./data` 目录（其中包含账号 Cookie、自动生成的 API Key、任务记录和生成的媒体）。
@@ -886,14 +894,14 @@ MUSE2API_REF_IMAGE_PRIVATE_FETCH=1
 | 变量 | 代码默认值 | 说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 空（自动生成） | 管理台与 API 密钥；生产环境强烈建议显式设置。Docker 留空时生成到 `data/muse2api.key`，源码模式写入 `.env` |
-| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.23.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
+| `MUSE2API_IMAGE` | `ghcr.io/hetun925/muse2api:1.24.0` | Compose 使用的镜像标签，仅在 Compose 中读取 |
 | `MUSE2API_HOST` | `0.0.0.0` | HTTP 服务监听地址（Windows 控制脚本未配置时默认 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | HTTP 服务监听端口（Compose 中映射宿主机 `${MUSE2API_PORT:-18610}` 到容器 `18610`） |
 | `MUSE2API_PUBLIC_BASE` | 空 | 对外公开 Base URL（如 `https://api.example.com`），用于生成媒体绝对链接与管理页接入地址；留空时媒体链接返回相对路径，管理页按当前访问来源展示 |
 | `MUSE2API_CHROMIUM` | 自动探测 | Chromium / Chrome / Edge 可执行文件路径；Docker 内为 `/usr/bin/chromium` |
 | `MUSE2API_CDP_PORT` | `19210` | Chromium 远程调试端口，多实例运行时需错开 |
 | `MUSE2API_PROFILE_ROOT` | `~/muse2api-profiles` | 浏览器 Profile 根目录；Docker 默认挂载在 `/root/muse2api-profiles` |
-| `MUSE2API_CONCURRENCY` | 代码 `8`（`.env.example` 示例为 `2`） | 最大并发任务槽位数，应按可用账号数与内存大小设置 |
+| `MUSE2API_CONCURRENCY` | `2`（支持管理台热调整 `1–32`） | 默认最大并发任务槽位数，保存于 `data/generation-queue.json` 后可免重启生效 |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 单张图片生成超时秒数（请求 `timeout` 可指定 1–600 秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 视频基础超时秒数；未显式传请求 `timeout` 时还会受 420/600/840 分级下限保护 |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 对话超时秒数 |

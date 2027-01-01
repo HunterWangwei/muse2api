@@ -14,6 +14,9 @@ function renderPoolCapacity(cap){
   if (!strip || !cap || typeof cap !== 'object') return;
   const isEn = LANG === 'en';
   const parts = [];
+  if (cap.concurrency && cap.concurrency.limit) {
+    parts.push(`<span class="badge info">${isEn ? 'Concurrency' : '并发'}: ${esc(cap.concurrency.in_use || 0)} / ${esc(cap.concurrency.limit)}</span>`);
+  }
   parts.push(`<span class="badge ${cap.chat_ready > 0 ? 'ok' : 'bad'}">${isEn ? 'Chat/Image ready' : '对话/生图可用'}: ${esc(cap.chat_ready || 0)}</span>`);
   parts.push(`<span class="badge ${cap.video_ready > 0 ? 'ok' : 'warn'}">${isEn ? 'Video ready' : '视频可用'}: ${esc(cap.video_ready || 0)}</span>`);
   parts.push(`<span class="badge info">${isEn ? '24h video slots' : '24h 视频余量'}: ${esc(cap.video_slots_remaining || 0)} / ${esc(cap.video_slots_total || 0)}</span>`);

@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
 import re
 import shutil
@@ -331,6 +332,16 @@ def wait_cdp(port: int, timeout: float = 30.0) -> str:
 
 
 # ---------------------------------------------------------------- 读 cookie
+def _parse_cookie_expires(raw) -> int:
+    if raw is None or isinstance(raw, bool):
+        return -1
+    try:
+        fv = float(raw)
+        return int(fv) if math.isfinite(fv) else -1
+    except (TypeError, ValueError, OverflowError):
+        return -1
+
+
 def read_cookies(ws: WS) -> dict[str, dict]:
     """用浏览器级 Storage.getCookies 拿全部 cookie，再严格筛 muse.ai /api/session。
 
@@ -353,10 +364,7 @@ def read_cookies(ws: WS) -> dict[str, dict]:
         norm_path = raw_path.rstrip("/") or "/"
         if not (norm_path == "/" or target_path == norm_path or target_path.startswith(norm_path + "/")):
             continue
-        try:
-            exp = int(float(c.get("expires", -1)))
-        except (TypeError, ValueError):
-            exp = -1
+        exp = _parse_cookie_expires(c.get("expires", -1))
         if exp > 0 and exp <= now:
             continue
         matched.append((-len(raw_path), idx, c))
@@ -366,10 +374,7 @@ def read_cookies(ws: WS) -> dict[str, dict]:
         name = c["name"]
         if name in out:
             continue
-        try:
-            exp = int(float(c.get("expires", -1)))
-        except (TypeError, ValueError):
-            exp = -1
+        exp = _parse_cookie_expires(c.get("expires", -1))
         out[name] = {"value": c.get("value", ""), "expires": exp,
                      "httpOnly": bool(c.get("httpOnly"))}
     return out
@@ -511,10 +516,10 @@ def main() -> int:
             if len(have) == len(ESSENTIAL):
                 break
 
-            now = time.time()
-            if now - last_note > 5:
-                last_note = now
-                left = int(deadline - now)
+            now_m = time.monotonic()
+            if now_m - last_note > 5:
+                last_note = now_m
+                left = max(0, int(deadline - now_m))
                 say(f"  等待登录… 已拿到 {len(have)}/{len(ESSENTIAL)} 条核心 cookie"
                     f"（{', '.join(have) or '无'}）剩余 {left}s")
             time.sleep(2)

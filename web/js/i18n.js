@@ -1055,6 +1055,18 @@ const I18N_EN = {
   "已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie": "Opened muse.ai re-login page; cookies will overwrite this account automatically",
   "网页重登录会话已过期，请重新点击「重登录」": "Web re-login session expired; click \"Re-login\" again",
   "已取消当前网页重登录会话": "Web re-login session cancelled",
+  "chat (对话)": "chat (Chat)",
+  "image (生图)": "image (Image)",
+  "video (生视频)": "video (Video)",
+  "例如：无限画布专用": "e.g. For Infinite Canvas",
+  "或手动输入分组名（逗号分隔，如 vip, us-node）": "Or type group names (comma-separated, e.g. vip, us-node)",
+  "例如：vip（留空按全部/勾选分配）": "e.g. vip (empty for all / checked accounts)",
+  "并发上限与排队时限": "Concurrency Limit & Queue Timeout",
+  "最大并发任务数（1–32，默认 2，热生效无需重启）": "Max concurrent tasks (1–32, default 2, hot-reloads without restart)",
+  "按当前可用账号数填充": "Fill from ready accounts",
+  "每多 1 个并发会多开 1 个隔离浏览器页面（约占 150–300 MB 内存）；手头有 3 个以上账号时可按账号数与机器内存调高。": "Each concurrent slot opens one isolated browser page (~150–300 MB RAM). Increase based on your available accounts and RAM when running 3+ accounts.",
+  "保存并发与排队设置": "Save Concurrency & Queue Settings",
+  "并发与排队设置已保存（已立即生效）": "Concurrency and queue settings saved (applied immediately)",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -1287,6 +1299,7 @@ const I18N_EN_PATTERNS = ([
   ["已识别为同一账户，已自动原位更新：(.*)", "Matched existing account; updated in place: $1"],
   ["网页重登录失败：(.*)", "Web re-login failed: $1"],
   ["启动网页重登录失败：(.*)", "Failed to start web re-login: $1"],
+  ["已按可用账号数填入并发：(\\d+)（点击保存立即生效）", "Filled concurrency: $1 (click Save to apply)"],
   ["检测到 (\\d+) 个账号绑定了失效/禁用代理（跳过繁忙 (\\d+) 个），将轮询迁移至 (\\d+) 个健康代理。确认继续？", "Detected $1 account(s) on failed/disabled proxies ($2 busy skipped); rebalance across $3 healthy proxy(ies)?"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);

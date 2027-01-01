@@ -12,12 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 class QueueSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     queue_timeout: int = Field(default=3600, ge=0, le=86400)
+    max_concurrency: int | None = Field(default=None, ge=1, le=32)
 
-    @field_validator("queue_timeout", mode="before")
+    @field_validator("queue_timeout", "max_concurrency", mode="before")
     @classmethod
     def _reject_bool(cls, v):
         if isinstance(v, bool):
-            raise ValueError("queue_timeout must be an integer, not bool")
+            raise ValueError("value must be an integer, not bool")
         return v
 
 class QueuePolicy:
@@ -55,7 +56,7 @@ class QueuePolicy:
             try:
                 f_obj = os.fdopen(fd, "w", encoding="utf-8")
                 with f_obj:
-                    f_obj.write(value.model_dump_json())
+                    f_obj.write(value.model_dump_json(exclude_none=True))
                     f_obj.flush()
                     os.fsync(f_obj.fileno())
                 for _attempt in range(5):

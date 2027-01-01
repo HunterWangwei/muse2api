@@ -133,17 +133,41 @@ async function upgradeNow(){
 }
 
 let generationQueueLoaded = false;
-function renderGenerationQueue(settings, config) {
+function renderGenerationQueue(settings, config, concurrency) {
   if (!settings || !config) return;
-  if (!generationQueueLoaded) { $('generationQueueTimeout').value = settings.queue_timeout; generationQueueLoaded = true; }
+  const effLimit = (concurrency && concurrency.limit) || settings.max_concurrency || 2;
+  const inUse = (concurrency && concurrency.in_use) || 0;
+  if (!generationQueueLoaded) {
+    $('generationQueueTimeout').value = settings.queue_timeout;
+    if ($('generationMaxConcurrency')) $('generationMaxConcurrency').value = settings.max_concurrency ?? effLimit;
+    generationQueueLoaded = true;
+  }
   $('generationQueueSummary').textContent = LANG === 'en'
-    ? `Execution budget: video ${config.video_timeout}s · image ${config.image_timeout}s`
-    : `实际生成时限：视频 ${config.video_timeout} 秒 · 图片 ${config.image_timeout} 秒`;
+    ? `Active concurrency: ${inUse} / ${effLimit} · Execution budget: video ${config.video_timeout}s · image ${config.image_timeout}s`
+    : `当前并发：${inUse} / ${effLimit} · 实际生成时限：视频 ${config.video_timeout} 秒 · 图片 ${config.image_timeout} 秒`;
+}
+function fillConcurrencyByAccounts() {
+  const inp = $('generationMaxConcurrency');
+  if (!inp) return;
+  const list = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
+  const now = Math.floor(Date.now() / 1000);
+  const ready = list.filter(a => a.enabled && a.ok !== false && (a.cookie_count || 0) > 0 && !(a.expires_at && a.expires_at <= now)).length;
+  const val = Math.max(1, Math.min(32, ready || 2));
+  inp.value = val;
+  toast(LANG === 'en' ? `Filled concurrency: ${val} (save to apply)` : `已按可用账号数填入并发：${val}（点击保存立即生效）`, 'ok');
 }
 async function saveGenerationQueue() {
   if (!$('generationQueueForm').reportValidity()) return;
   const button=$('generationQueueSave');button.disabled=true;
-  try { await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify({queue_timeout:Number($('generationQueueTimeout').value)})}); generationQueueLoaded=false;await loadStatus();toast('排队设置已保存','ok'); }
+  const payload = {queue_timeout:Number($('generationQueueTimeout').value)};
+  if ($('generationMaxConcurrency')) payload.max_concurrency = Number($('generationMaxConcurrency').value);
+  try {
+    await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify(payload)});
+    generationQueueLoaded=false;
+    await loadStatus();
+    if (typeof loadPoolCapacity === 'function') loadPoolCapacity();
+    toast('并发与排队设置已保存（已立即生效）','ok');
+  }
   catch(e){toast(e.message,'bad');}finally{button.disabled=false;}
 }
 function taskDuration(task) {
@@ -459,7 +483,7 @@ async function loadStatus(force = false){
   try{
     const d = await api('/admin/status');
     if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
-    renderGenerationQueue(d.generation_queue, d.config);
+    renderGenerationQueue(d.generation_queue, d.config, d.concurrency);
     $('pSvc').className = 'pill on';
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');

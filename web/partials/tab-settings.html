@@ -48,18 +48,26 @@
       <div class="card" id="generationQueuePanel">
         <h3>
           <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-          排队与生成时限
+          并发上限与排队时限
         </h3>
         <div class="hint">排队不占用生成时限。任务获得并发槽位和账号后开始计算生成时间；重试时等待账号也不计入。</div>
         <form id="generationQueueForm" onsubmit="event.preventDefault();saveGenerationQueue()">
           <div class="field-stack">
+            <div>
+              <label for="generationMaxConcurrency">最大并发任务数（1–32，默认 2，热生效无需重启）</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input id="generationMaxConcurrency" type="number" min="1" max="32" required value="2" style="max-width:160px">
+                <button type="button" class="ghost mini admin-only" onclick="fillConcurrencyByAccounts()">按当前可用账号数填充</button>
+              </div>
+              <div class="hint" style="margin:4px 0 0">每多 1 个并发会多开 1 个隔离浏览器页面（约占 150–300 MB 内存）；手头有 3 个以上账号时可按账号数与机器内存调高。</div>
+            </div>
             <div>
               <label for="generationQueueTimeout">独立排队时限（秒，0 为不限）</label>
               <input id="generationQueueTimeout" type="number" min="0" max="86400" required value="3600">
             </div>
             <div class="hint" id="generationQueueSummary" style="margin:0"></div>
             <div>
-              <button id="generationQueueSave" class="admin-only" type="submit">保存排队设置</button>
+              <button id="generationQueueSave" class="admin-only" type="submit">保存并发与排队设置</button>
             </div>
           </div>
         </form>

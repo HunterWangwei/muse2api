@@ -1955,18 +1955,26 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
       <div class="card" id="generationQueuePanel">
         <h3>
           <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-          排队与生成时限
+          并发上限与排队时限
         </h3>
         <div class="hint">排队不占用生成时限。任务获得并发槽位和账号后开始计算生成时间；重试时等待账号也不计入。</div>
         <form id="generationQueueForm" onsubmit="event.preventDefault();saveGenerationQueue()">
           <div class="field-stack">
+            <div>
+              <label for="generationMaxConcurrency">最大并发任务数（1–32，默认 2，热生效无需重启）</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input id="generationMaxConcurrency" type="number" min="1" max="32" required value="2" style="max-width:160px">
+                <button type="button" class="ghost mini admin-only" onclick="fillConcurrencyByAccounts()">按当前可用账号数填充</button>
+              </div>
+              <div class="hint" style="margin:4px 0 0">每多 1 个并发会多开 1 个隔离浏览器页面（约占 150–300 MB 内存）；手头有 3 个以上账号时可按账号数与机器内存调高。</div>
+            </div>
             <div>
               <label for="generationQueueTimeout">独立排队时限（秒，0 为不限）</label>
               <input id="generationQueueTimeout" type="number" min="0" max="86400" required value="3600">
             </div>
             <div class="hint" id="generationQueueSummary" style="margin:0"></div>
             <div>
-              <button id="generationQueueSave" class="admin-only" type="submit">保存排队设置</button>
+              <button id="generationQueueSave" class="admin-only" type="submit">保存并发与排队设置</button>
             </div>
           </div>
         </form>
@@ -3597,6 +3605,18 @@ const I18N_EN = {
   "已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie": "Opened muse.ai re-login page; cookies will overwrite this account automatically",
   "网页重登录会话已过期，请重新点击「重登录」": "Web re-login session expired; click \"Re-login\" again",
   "已取消当前网页重登录会话": "Web re-login session cancelled",
+  "chat (对话)": "chat (Chat)",
+  "image (生图)": "image (Image)",
+  "video (生视频)": "video (Video)",
+  "例如：无限画布专用": "e.g. For Infinite Canvas",
+  "或手动输入分组名（逗号分隔，如 vip, us-node）": "Or type group names (comma-separated, e.g. vip, us-node)",
+  "例如：vip（留空按全部/勾选分配）": "e.g. vip (empty for all / checked accounts)",
+  "并发上限与排队时限": "Concurrency Limit & Queue Timeout",
+  "最大并发任务数（1–32，默认 2，热生效无需重启）": "Max concurrent tasks (1–32, default 2, hot-reloads without restart)",
+  "按当前可用账号数填充": "Fill from ready accounts",
+  "每多 1 个并发会多开 1 个隔离浏览器页面（约占 150–300 MB 内存）；手头有 3 个以上账号时可按账号数与机器内存调高。": "Each concurrent slot opens one isolated browser page (~150–300 MB RAM). Increase based on your available accounts and RAM when running 3+ accounts.",
+  "保存并发与排队设置": "Save Concurrency & Queue Settings",
+  "并发与排队设置已保存（已立即生效）": "Concurrency and queue settings saved (applied immediately)",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3829,6 +3849,7 @@ const I18N_EN_PATTERNS = ([
   ["已识别为同一账户，已自动原位更新：(.*)", "Matched existing account; updated in place: $1"],
   ["网页重登录失败：(.*)", "Web re-login failed: $1"],
   ["启动网页重登录失败：(.*)", "Failed to start web re-login: $1"],
+  ["已按可用账号数填入并发：(\\d+)（点击保存立即生效）", "Filled concurrency: $1 (click Save to apply)"],
   ["检测到 (\\d+) 个账号绑定了失效/禁用代理（跳过繁忙 (\\d+) 个），将轮询迁移至 (\\d+) 个健康代理。确认继续？", "Detected $1 account(s) on failed/disabled proxies ($2 busy skipped); rebalance across $3 healthy proxy(ies)?"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
@@ -5125,6 +5146,9 @@ function renderPoolCapacity(cap){
   if (!strip || !cap || typeof cap !== 'object') return;
   const isEn = LANG === 'en';
   const parts = [];
+  if (cap.concurrency && cap.concurrency.limit) {
+    parts.push(`<span class="badge info">${isEn ? 'Concurrency' : '并发'}: ${esc(cap.concurrency.in_use || 0)} / ${esc(cap.concurrency.limit)}</span>`);
+  }
   parts.push(`<span class="badge ${cap.chat_ready > 0 ? 'ok' : 'bad'}">${isEn ? 'Chat/Image ready' : '对话/生图可用'}: ${esc(cap.chat_ready || 0)}</span>`);
   parts.push(`<span class="badge ${cap.video_ready > 0 ? 'ok' : 'warn'}">${isEn ? 'Video ready' : '视频可用'}: ${esc(cap.video_ready || 0)}</span>`);
   parts.push(`<span class="badge info">${isEn ? '24h video slots' : '24h 视频余量'}: ${esc(cap.video_slots_remaining || 0)} / ${esc(cap.video_slots_total || 0)}</span>`);
@@ -9204,17 +9228,41 @@ async function upgradeNow(){
 }
 
 let generationQueueLoaded = false;
-function renderGenerationQueue(settings, config) {
+function renderGenerationQueue(settings, config, concurrency) {
   if (!settings || !config) return;
-  if (!generationQueueLoaded) { $('generationQueueTimeout').value = settings.queue_timeout; generationQueueLoaded = true; }
+  const effLimit = (concurrency && concurrency.limit) || settings.max_concurrency || 2;
+  const inUse = (concurrency && concurrency.in_use) || 0;
+  if (!generationQueueLoaded) {
+    $('generationQueueTimeout').value = settings.queue_timeout;
+    if ($('generationMaxConcurrency')) $('generationMaxConcurrency').value = settings.max_concurrency ?? effLimit;
+    generationQueueLoaded = true;
+  }
   $('generationQueueSummary').textContent = LANG === 'en'
-    ? `Execution budget: video ${config.video_timeout}s · image ${config.image_timeout}s`
-    : `实际生成时限：视频 ${config.video_timeout} 秒 · 图片 ${config.image_timeout} 秒`;
+    ? `Active concurrency: ${inUse} / ${effLimit} · Execution budget: video ${config.video_timeout}s · image ${config.image_timeout}s`
+    : `当前并发：${inUse} / ${effLimit} · 实际生成时限：视频 ${config.video_timeout} 秒 · 图片 ${config.image_timeout} 秒`;
+}
+function fillConcurrencyByAccounts() {
+  const inp = $('generationMaxConcurrency');
+  if (!inp) return;
+  const list = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
+  const now = Math.floor(Date.now() / 1000);
+  const ready = list.filter(a => a.enabled && a.ok !== false && (a.cookie_count || 0) > 0 && !(a.expires_at && a.expires_at <= now)).length;
+  const val = Math.max(1, Math.min(32, ready || 2));
+  inp.value = val;
+  toast(LANG === 'en' ? `Filled concurrency: ${val} (save to apply)` : `已按可用账号数填入并发：${val}（点击保存立即生效）`, 'ok');
 }
 async function saveGenerationQueue() {
   if (!$('generationQueueForm').reportValidity()) return;
   const button=$('generationQueueSave');button.disabled=true;
-  try { await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify({queue_timeout:Number($('generationQueueTimeout').value)})}); generationQueueLoaded=false;await loadStatus();toast('排队设置已保存','ok'); }
+  const payload = {queue_timeout:Number($('generationQueueTimeout').value)};
+  if ($('generationMaxConcurrency')) payload.max_concurrency = Number($('generationMaxConcurrency').value);
+  try {
+    await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify(payload)});
+    generationQueueLoaded=false;
+    await loadStatus();
+    if (typeof loadPoolCapacity === 'function') loadPoolCapacity();
+    toast('并发与排队设置已保存（已立即生效）','ok');
+  }
   catch(e){toast(e.message,'bad');}finally{button.disabled=false;}
 }
 function taskDuration(task) {
@@ -9530,7 +9578,7 @@ async function loadStatus(force = false){
   try{
     const d = await api('/admin/status');
     if (mySeq !== _statusSeq || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
-    renderGenerationQueue(d.generation_queue, d.config);
+    renderGenerationQueue(d.generation_queue, d.config, d.concurrency);
     $('pSvc').className = 'pill on';
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
