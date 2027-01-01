@@ -4,14 +4,28 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 
 VIDEO_FORMATS = {".mp4": "mov", ".mov": "mov", ".webm": "matroska"}
 _workers = threading.BoundedSemaphore(2)
 _locks = [threading.Lock() for _ in range(32)]
+
+
+def _atomic_replace(src: Path, dst: Path) -> None:
+    """Replace dst with src, retrying transient Windows sharing violations."""
+    for attempt in range(5):
+        try:
+            src.replace(dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 4:
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 class ThumbnailUnavailable(Exception):
@@ -73,7 +87,7 @@ def video_thumbnail(media_dir: str, cache_dir: str, name: str) -> Path:
                 raise FileNotFoundError(name)
             if not temporary.stat().st_size or source_version(source.stat()) != version:
                 raise ThumbnailUnavailable("Video changed or produced no frame")
-            temporary.replace(target)
+            _atomic_replace(temporary, target)
             temporary = None
             for old in cache.glob(f"{_prefix(name)}-*.jpg"):
                 if old != target:
@@ -111,6 +125,8 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
     stem = source.stem[:48]
     sec = 0.0
     if mode_norm == "at":
+        if isinstance(at_sec, bool):
+            raise ValueError("at_sec must be a finite number")
         try:
             sec = float(0.0 if at_sec is None else at_sec)
         except (TypeError, ValueError) as exc:
@@ -146,7 +162,7 @@ def extract_video_frame(media_dir: str, name: str, mode: str = "last",
                         break
             if proc.returncode != 0 or not temporary.is_file() or not temporary.stat().st_size:
                 raise ThumbnailUnavailable("Could not extract video frame")
-            temporary.replace(target)
+            _atomic_replace(temporary, target)
             temporary = None
             return target
     except (OSError, subprocess.SubprocessError) as exc:
@@ -253,6 +269,8 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
     import secrets
     if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
         raise ValueError("Invalid media name")
+    if isinstance(cols, bool) or isinstance(rows, bool):
+        raise ValueError("cols and rows must be integers")
     c = max(2, min(4, int(cols or 3)))
     r = max(2, min(4, int(rows or 2)))
     total_frames = c * r
@@ -318,7 +336,7 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
                 proc = subprocess.run(fb_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45)
             if proc.returncode != 0 or not temporary.is_file() or not temporary.stat().st_size:
                 raise ThumbnailUnavailable("Could not generate contact sheet")
-            temporary.replace(target)
+            _atomic_replace(temporary, target)
             temporary = None
             return target
     except (OSError, subprocess.SubprocessError) as exc:

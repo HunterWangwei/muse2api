@@ -316,11 +316,11 @@ def find_chrome() -> str | None:
 
 def wait_cdp(port: int, timeout: float = 30.0) -> str:
     """等 DevTools 端口起来，返回浏览器级 WebSocket 地址。"""
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     url = f"http://127.0.0.1:{port}/json/version"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             with opener.open(url, timeout=2) as r:
                 return json.load(r)["webSocketDebuggerUrl"]
@@ -490,10 +490,10 @@ def main() -> int:
         say("└" + "─" * 64 + "┘")
         say()
 
-        deadline = time.time() + args.timeout
+        deadline = time.monotonic() + args.timeout
         got: dict[str, dict] = {}
         last_note = 0.0
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if proc.poll() is not None:
                 say("\n✗ 浏览器已提前退出。")
                 return 4

@@ -191,9 +191,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.21.0")
+            return str(json.load(handle).get("version") or "1.21.1")
     except Exception:
-        return "1.21.0"
+        return "1.21.1"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -5905,7 +5905,8 @@ def get_video_content(task_id: str, principal: dict = Depends(api_auth_readonly)
     import mimetypes
     media_type, _ = mimetypes.guess_type(path)
     return FileResponse(path, media_type=media_type or "video/mp4", filename=name,
-                        headers={"Cache-Control": "private, no-store"})
+                        headers={"Cache-Control": "private, no-store",
+                                 "X-Content-Type-Options": "nosniff"})
 
 
 # ------------------------- 对话（OpenAI 兼容） -------------------------
@@ -6734,11 +6735,17 @@ def _safe_external_media_url(name: str, fallback_url: str = "") -> str | None:
         cand = str(fallback_url).strip()
     if not cand:
         return None
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cand):
+        return None
     try:
         parsed = urlsplit(cand)
     except ValueError:
         return None
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+    if (parsed.scheme.lower() not in ("http", "https")
+            or not parsed.netloc
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None):
         return None
     path_low = (parsed.path or "").rstrip("/").lower()
     if re.search(r"/v1/videos/[^/]+/content$", path_low):
@@ -7559,7 +7566,7 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
         "enabled": sum(1 for k in keys if k.get("enabled", True)),
         "expired": sum(1 for k in keys if k.get("expires_at") and now >= int(k["expires_at"])),
     }
-    task_counts = {"total": 0, "queued": 0, "processing": 0, "completed": 0, "failed": 0}
+    task_counts = {"total": 0, "queued": 0, "processing": 0, "completed": 0, "failed": 0, "cancelled": 0}
     for t in store.list_tasks(5000):
         task_counts["total"] += 1
         st = str(t.get("status") or "").lower()
@@ -7571,6 +7578,8 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
             task_counts["completed"] += 1
         elif st in ("failed", "error"):
             task_counts["failed"] += 1
+        elif st == "cancelled":
+            task_counts["cancelled"] += 1
     with _WEBHOOK_DELIVERIES_LOCK:
         wh_fails = sum(1 for d in _WEBHOOK_DELIVERIES if not d.get("ok"))
     c_avail = _canvas_available()
@@ -7595,6 +7604,10 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
         "cache": _chat_cache_info(),
         "canvas": {"available": c_avail or bool(c_ext), "mode": "embedded" if c_avail else ("external" if c_ext else "unavailable")},
         "webhook_recent_failures": wh_fails,
+        "login_import_active": sum(
+            1 for s in LOGIN_IMPORT_MANAGER.list_sessions()
+            if s.get("status") not in ("imported", "cancelled", "expired", "error")
+        ),
         "config": {
             "image_timeout": CFG.image_timeout,
             "video_timeout": CFG.video_timeout,
@@ -7604,6 +7617,8 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
             "download_temp_ttl": int(getattr(CFG, "download_temp_ttl", 7200) or 7200),
             "estimate_usage": bool(getattr(CFG, "estimate_usage", False)),
             "keepalive_disabled_accounts": bool(getattr(CFG, "keepalive_disabled_accounts", False)),
+            "login_import_max_sessions": int(getattr(LOGIN_IMPORT_MANAGER, "max_sessions", 2)),
+            "login_import_ttl": int(getattr(LOGIN_IMPORT_MANAGER, "default_ttl_sec", 300)),
         },
     }
     if download:
@@ -9553,6 +9568,8 @@ def extension_zip():
             dirs.sort()
             for name in sorted(names):
                 p = os.path.join(root, name)
+                if os.path.islink(p):
+                    continue
                 relative_path = os.path.relpath(p, src).replace(os.sep, "/")
                 z.write(p, f"muse2api-extension/{relative_path}")
     buf.seek(0)
@@ -9575,6 +9592,8 @@ def extension_files():
         dirs.sort()
         for name in sorted(names):
             p = os.path.join(root, name)
+            if os.path.islink(p):
+                continue
             files.append(os.path.relpath(p, src).replace(os.sep, "/"))
     return {"files": sorted(files)}
 
@@ -10081,6 +10100,8 @@ def create_media_share_link(name: str, payload: Any = Body(default=None), _=Depe
         raise HTTPException(404, "媒体文件不存在")
     body = payload if isinstance(payload, dict) else {}
     ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", 86400, min_val=60, max_val=604800)
+    if "download" in body and not isinstance(body["download"], bool):
+        raise HTTPException(400, "download 必须是布尔值")
     download = bool(body.get("download", False))
     tok, exp = _sign_share_token(name, ttl_sec, download=download)
     rel_url = f"/v1/media/share/{tok}"
@@ -10709,9 +10730,8 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
             st = None
         is_reparse = bool(st and (getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)))
         if st is None or is_reparse or not stat.S_ISREG(st.st_mode):
-            meta = store.get_media_meta(name) if hasattr(store, "get_media_meta") else {}
-            ext_u = str((meta or {}).get("external_url") or "").strip()
-            if ext_u.lower().startswith(("http://", "https://")):
+            ext_u = _safe_external_media_url(name)
+            if ext_u:
                 seen_names.add(name)
                 s3_links.append((name, ext_u))
                 continue
@@ -10724,7 +10744,10 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
         files.append((name, p))
     if not files and s3_links:
         raise HTTPException(400, "所选文件均仅存于对象存储 S3，请直接通过外链下载")
-    tmp_fd, tmp_path = tempfile.mkstemp(prefix="m2a-media-", suffix=".zip")
+    zip_dir = getattr(CFG, "download_dir", None) or None
+    if zip_dir:
+        os.makedirs(zip_dir, exist_ok=True)
+    tmp_fd, tmp_path = tempfile.mkstemp(prefix=".m2a-media-", suffix=".zip", dir=zip_dir)
     os.close(tmp_fd)
     try:
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED) as zf:
@@ -10753,7 +10776,9 @@ def download_media_zip(payload: Any = Body(default=None), _=Depends(auth)):
             pass
 
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-    resp_headers = {"X-Muse2api-S3-Skipped": str(len(s3_links))} if s3_links else None
+    resp_headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if s3_links:
+        resp_headers["X-Muse2api-S3-Skipped"] = str(len(s3_links))
     return FileResponse(
         tmp_path,
         media_type="application/zip",
@@ -11282,6 +11307,8 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
 
 LOGIN_IMPORT_MANAGER = LoginImportManager(
     engine,
+    max_sessions=CFG.login_import_max_sessions,
+    default_ttl_sec=CFG.login_import_ttl,
     verify_fn=_verify_login_import_cookies,
     import_fn=_finalize_login_import_account,
 )
@@ -11362,14 +11389,14 @@ const TR={
       connecting:'连接中…',starting:'正在启动…',ready:'等待登录',importing:'正在验证导入…',imported:'✓ 导入成功',
       cancelled:'已取消',expired:'已超时',error:'发生错误',back:'返回管理台',okTitle:'账号已自动导入成功！',
       label:'账号标签',id:'账号 ID',cookies:'Cookie 条数',onetap:'免密续签',readyTxt:'已就绪',noneTxt:'未获取',
-      note:'验证状态',confirmCancel:'确定取消本次登录导入并销毁临时浏览器会话？',connErr:'连接断开，正在重连…',closeTab:'可以关闭此页面。'},
+      note:'验证状态',confirmCancel:'确定取消本次登录导入并销毁临时浏览器会话？',connErr:'连接断开，正在重连…',superseded:'已在其他标签页打开此登录会话',closeTab:'可以关闭此页面。'},
   en:{title:'muse2api Web Login Import',refresh:'Refresh Frame',reload:'Reload Page',home:'Back to muse.ai',check:'Check & Import Now',cancel:'Cancel & Close',
       ph:'Type or paste email, OTP code, or text here, then click Send…',send:'Send Text',enter:'Send Enter',
       tip:'Click the canvas to interact (email OTP login is recommended). Once signed in, httpOnly cookies are captured and imported automatically.',
       connecting:'Connecting…',starting:'Starting…',ready:'Waiting for login',importing:'Verifying & importing…',imported:'✓ Imported',
       cancelled:'Cancelled',expired:'Expired',error:'Error',back:'Back to Admin',okTitle:'Account imported automatically!',
       label:'Label',id:'Account ID',cookies:'Cookies',onetap:'One-Tap',readyTxt:'Ready',noneTxt:'Not set',
-      note:'Status',confirmCancel:'Cancel this login import session and close the temporary browser context?',connErr:'Disconnected, reconnecting…',closeTab:'You may close this tab.'}
+      note:'Status',confirmCancel:'Cancel this login import session and close the temporary browser context?',connErr:'Disconnected, reconnecting…',superseded:'Session opened in another tab',closeTab:'You may close this tab.'}
 };
 const t=k=>(TR[LANG]&&TR[LANG][k])||TR.zh[k]||k;
 document.documentElement.lang=LANG==='en'?'en':'zh-CN';
@@ -11386,7 +11413,7 @@ $('btnSendEnter').textContent=t('enter');
 $('tTip').textContent=t('tip');
 
 const canvas=$('screen'),ctx=canvas.getContext('2d');
-let ws=null,terminal=false,retries=0,ttlLeft=Number(INFO.ttl_left||0),lastMove=0;
+let ws=null,terminal=false,retries=0,ttlLeft=Number(INFO.ttl_left||0),lastMove=0,drawSeq=0;
 
 function fmtTtl(s){s=Math.max(0,Math.floor(s||0));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
 setInterval(()=>{if(!terminal&&ttlLeft>0){ttlLeft--;$('ttlBadge').textContent=fmtTtl(ttlLeft);}},1000);
@@ -11423,9 +11450,9 @@ function applyStatus(s){
 }
 applyStatus(INFO);
 
-function drawFrame(b64){
+function drawFrame(b64,seq){
   const img=new Image();
-  img.onload=()=>{ctx.drawImage(img,0,0,W,H);};
+  img.onload=()=>{if(seq&&seq<drawSeq)return;if(seq)drawSeq=seq;ctx.drawImage(img,0,0,W,H);};
   img.src='data:image/jpeg;base64,'+b64;
 }
 function send(obj){
@@ -11452,8 +11479,8 @@ canvas.addEventListener('touchmove',ev=>{if(!ev.touches.length)return;const now=
 canvas.addEventListener('touchend',ev=>{ev.preventDefault();const t0=(ev.changedTouches&&ev.changedTouches[0]);const p=t0?coords(t0):{x:0,y:0};send({type:'mouse',action:'mouseReleased',x:p.x,y:p.y,button:'left',clickCount:1,modifiers:0});},{passive:false});
 
 window.addEventListener('keydown',ev=>{
-  if(document.activeElement===$('quickText')||terminal)return;
-  if(ev.ctrlKey&&ev.key.toLowerCase()==='v')return;
+  if(document.activeElement===$('quickText')||terminal||ev.isComposing||ev.key==='Process')return;
+  if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='v')return;
   if(['Tab','Backspace','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(ev.key))ev.preventDefault();
   send({type:'key',action:'keyDown',key:ev.key,code:ev.code,keyCode:ev.keyCode||0,modifiers:mods(ev)});
 });
@@ -11484,11 +11511,12 @@ function connect(){
   ws.onopen=()=>{retries=0;$('statusBadge').textContent=t(INFO.status)||t('ready');};
   ws.onmessage=ev=>{
     let m;try{m=JSON.parse(ev.data);}catch(_){return;}
-    if(m.type==='frame'&&m.data)drawFrame(m.data);
+    if(m.type==='frame'&&m.data)drawFrame(m.data,m.seq||0);
     else if(m.type==='status'&&m.session)applyStatus(m.session);
   };
   ws.onclose=ev=>{
     if(terminal)return;
+    if(ev.code===4409){applyStatus({...INFO,status:'cancelled',error:t('superseded')});return;}
     if(ev.code===4404||ev.code===4410){applyStatus({...INFO,status:'expired',error:t('expired')});return;}
     if(retries<3){retries++;$('statusBadge').textContent=t('connErr');setTimeout(connect,1500);}
   };
@@ -11519,6 +11547,8 @@ async def create_login_session(payload: Any = Body(default=None), _=Depends(auth
         px_entry = store.get_proxy(proxy_id)
         if not px_entry or not px_entry.get("proxy"):
             raise HTTPException(404, "指定的代理不存在")
+        if px_entry.get("enabled") is False:
+            raise HTTPException(400, "指定的代理已禁用")
         proxy_cfg = dict(px_entry["proxy"])
         proxy_label = str(px_entry.get("name") or "")
     elif body.get("proxy"):
@@ -11527,7 +11557,7 @@ async def create_login_session(payload: Any = Body(default=None), _=Depends(auth
         except ValidationError as exc:
             raise HTTPException(400, f"代理配置无效: {exc.errors()[0].get('msg')}") from None
         proxy_cfg = px_obj.configuration()
-    ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", 300, min_val=60, max_val=900)
+    ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", LOGIN_IMPORT_MANAGER.default_ttl_sec, min_val=60, max_val=900)
     try:
         sess = await asyncio.to_thread(
             LOGIN_IMPORT_MANAGER.create_session,
@@ -11606,6 +11636,15 @@ def login_import_page(token: str, request: Request):
     )
 
 
+def _norm_host_port(netloc: str, scheme: str) -> str:
+    nl = str(netloc or "").strip().lower()
+    if scheme == "https" and nl.endswith(":443"):
+        return nl[:-4]
+    if scheme == "http" and nl.endswith(":80"):
+        return nl[:-3]
+    return nl
+
+
 def _ws_origin_allowed(websocket: WebSocket) -> bool:
     origin = str(websocket.headers.get("origin") or "").strip()
     if not origin:
@@ -11615,7 +11654,7 @@ def _ws_origin_allowed(websocket: WebSocket) -> bool:
     if po.scheme not in ("http", "https") or not po.netloc:
         return False
     host = str(websocket.headers.get("host") or "").strip().lower()
-    if po.netloc.lower() == host:
+    if _norm_host_port(po.netloc, po.scheme) == _norm_host_port(host, po.scheme):
         return True
     if _origins and _origins != ["*"]:
         return origin.rstrip("/") in {o.rstrip("/") for o in _origins}
@@ -11653,16 +11692,21 @@ async def login_import_ws(websocket: WebSocket, token: str):
     loop = asyncio.get_running_loop()
     ev = asyncio.Event()
     sess.add_listener(loop, ev)
+    sent_terminal = False
 
     async def _sender():
+        nonlocal sent_terminal
         last_seq = 0
         last_status_sig = None
         while sess.is_active_ws(ws_id):
+            ev.clear()
             info = sess.public_info()
             sig = (info["status"], info["current_url"], info["error"], bool(info["result"]))
             if sig != last_status_sig:
                 last_status_sig = sig
                 await websocket.send_json({"type": "status", "session": info})
+                if info.get("status") in ("imported", "cancelled", "expired", "error"):
+                    sent_terminal = True
             frame = sess.latest_frame()
             if frame and frame["seq"] > last_seq:
                 last_seq = frame["seq"]
@@ -11673,18 +11717,11 @@ async def login_import_ws(websocket: WebSocket, token: str):
                     "width": frame["width"],
                     "height": frame["height"],
                 })
-            if sess.is_terminal:
+            if sess.is_terminal or not sess.is_active_ws(ws_id):
                 break
-            ev.clear()
             try:
                 await asyncio.wait_for(ev.wait(), timeout=15.0)
             except asyncio.TimeoutError:
-                pass
-        # Flush final terminal state to this socket if still current.
-        if sess.is_terminal:
-            try:
-                await websocket.send_json({"type": "status", "session": sess.public_info()})
-            except Exception:
                 pass
 
     async def _receiver():
@@ -11737,6 +11774,22 @@ async def login_import_ws(websocket: WebSocket, token: str):
             try:
                 task.result()
             except (WebSocketDisconnect, asyncio.CancelledError):
+                pass
+        if sess.is_terminal:
+            if not sent_terminal:
+                try:
+                    await websocket.send_json({"type": "status", "session": sess.public_info()})
+                    sent_terminal = True
+                except Exception:
+                    pass
+            try:
+                await websocket.close(code=1000)
+            except Exception:
+                pass
+        elif not sess.is_active_ws(ws_id):
+            try:
+                await websocket.close(code=4409)
+            except Exception:
                 pass
     except WebSocketDisconnect:
         pass

@@ -78,9 +78,9 @@ def extract_otp_code(text: str) -> str | None:
 
 def poll(token, timeout):
     """轮询新邮件，发现验证码就打印。返回验证码或 None。"""
-    seen, deadline = set(), time.time() + timeout
+    seen, deadline = set(), time.monotonic() + timeout
     print(f"[*] 开始轮询收件箱（最多 {timeout}s，Ctrl-C 可停）\n")
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             r = req("/messages?page=1", token=token)
             msgs = r["hydra:member"] if isinstance(r, dict) else r

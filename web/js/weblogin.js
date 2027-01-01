@@ -42,7 +42,7 @@ function _renderWebLoginStatus(s){
   const ss = String(ttl % 60).padStart(2, '0');
   if (s.status === 'imported' && s.result) {
     const r = s.result;
-    box.innerHTML = `<span class="badge ok">✓ 已自动导入</span> ` +
+    box.innerHTML = `<span class="badge ok">${LANG === 'en' ? '✓ Auto-imported' : '✓ 已自动导入'}</span> ` +
       `<b>${esc(r.label || '')}</b> (<code class="mono">${esc(r.id || '')}</code>) · ` +
       `${LANG === 'en' ? 'Cookies' : 'Cookie'}: <b>${esc(r.cookie_count || 0)}</b>` +
       (r.one_tap_ready ? ` · <span style="color:var(--ok)">${LANG === 'en' ? 'One-Tap ready' : '免密续签已就绪'}</span>` : '');
@@ -56,12 +56,14 @@ function _renderWebLoginStatus(s){
   }
 }
 
-async function pollWebLoginSession(sid, myGen){
+async function pollWebLoginSession(sid, myGen, errCount = 0){
   if (!sid || sid !== _wlSessionId) return;
   if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+  let nextErr = errCount;
   try{
     const d = await api('/admin/login-sessions/' + encodeURIComponent(sid));
     if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = 0;
     const s = d && d.session;
     if (!s) return;
     _renderWebLoginStatus(s);
@@ -81,10 +83,23 @@ async function pollWebLoginSession(sid, myGen){
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
       return;
     }
-  }catch(_){
+  }catch(e){
     if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = errCount + 1;
+    const msg = String((e && e.message) || '');
+    if (/HTTP (401|403|404|410)\b/i.test(msg) || nextErr >= 5) {
+      _wlPollTimer = null;
+      _wlSessionId = '';
+      if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
+      if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
+      if ($('wlStatusBox')) {
+        $('wlStatusBox').innerHTML = `<span class="badge bad">${LANG === 'en' ? 'Stopped' : '已停止'}</span> ` +
+          `${LANG === 'en' ? 'Session ended or expired; please generate a new link.' : '登录会话已结束或已失效，请重新生成导入链接。'}`;
+      }
+      return;
+    }
   }
-  _wlPollTimer = setTimeout(() => pollWebLoginSession(sid, myGen), 2000);
+  _wlPollTimer = setTimeout(() => pollWebLoginSession(sid, myGen, nextErr), 2000);
 }
 
 async function startWebLoginImport(){
@@ -136,7 +151,10 @@ async function startWebLoginImport(){
 async function cancelWebLoginImport(){
   const sid = _wlSessionId;
   if (!sid) return;
+  const btn = $('btnCancelWebLogin');
+  if (btn && btn.disabled) return;
   const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  if (btn) btn.disabled = true;
   try{
     await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
@@ -145,6 +163,10 @@ async function cancelWebLoginImport(){
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('取消失败：' + e.message, 'bad');
+  }finally{
+    if (btn && (typeof _sessionGen === 'undefined' || _sessionGen === myGen)) {
+      btn.disabled = false;
+    }
   }
 }
 

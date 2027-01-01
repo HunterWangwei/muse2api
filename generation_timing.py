@@ -128,7 +128,7 @@ class TaskTiming:
         self._update(account=aid, attempt=attempt)
 
     def error(self, message):
-        self._update(last_error=message)
+        self._update(last_error=str(message or "")[:500])
 
     def finish(self):
         with self._lock:

@@ -1852,7 +1852,7 @@ class Store:
                 if reason_key not in fbr and len(fbr) >= 100:
                     reason_key = "other"
                 fbr[reason_key] = int(fbr.get(reason_key) or 0) + 1
-            lat = int(latency_ms or 0)
+            lat = _safe_int(latency_ms, 0, min_val=0)
             if lat > 0:
                 d_rec["latency_ms_sum"] = int(d_rec.get("latency_ms_sum") or 0) + lat
                 d_rec["latency_count"] = int(d_rec.get("latency_count") or 0) + 1
@@ -1886,9 +1886,9 @@ class Store:
             clean_model = str(model or "unknown").strip()[:80] or "unknown"
             _bump("by_kind", clean_kind, keep_samples=True)
             _bump("by_model", clean_model, keep_samples=True, cap=100)
-            _bump("by_key", str(key_id or "master"), extra_kind=clean_kind)
+            _bump("by_key", str(key_id or "master"), cap=500, extra_kind=clean_kind)
             if account_id:
-                _bump("by_account", str(account_id))
+                _bump("by_account", str(account_id), cap=500)
 
             hourly = self.analytics.setdefault("hourly", {})
             h_rec = hourly.setdefault(hour, {"calls": 0, "ok": 0, "fail": 0})
@@ -1918,7 +1918,7 @@ class Store:
                 self._analytics_dirty = False
 
     def get_analytics(self, days: int = 7) -> dict:
-        days = max(1, min(int(days or 7), 30))
+        days = _safe_int(days, 7, min_val=1, max_val=30)
         with _LOCK:
             now = int(time.time())
             daily = self.analytics.get("daily") or {}
@@ -2055,7 +2055,7 @@ class Store:
 
     def get_daily_for_key(self, key_id: str, days: int = 7) -> dict[str, dict]:
         """Return per-day analytics rows scoped to a single API key id (or 'master')."""
-        safe_days = max(1, min(int(days or 7), 30))
+        safe_days = _safe_int(days, 7, min_val=1, max_val=30)
         scope = str(key_id or "master")
         with _LOCK:
             now = int(time.time())
@@ -2363,6 +2363,8 @@ class Store:
                     seen_k_ids.add(kid_s)
                     item = copy.deepcopy(k)
                     item["id"] = kid_s
+                    if isinstance(item.get("key"), str):
+                        item["key"] = item["key"].strip()
                     for lf in ("allowed_accounts", "allowed_groups", "allowed_models", "allowed_endpoints", "allowed_ips"):
                         if lf in item and item[lf] is not None:
                             if not isinstance(item[lf], list):
@@ -2431,6 +2433,8 @@ class Store:
                         item["status"] = {}
                     if "tags" in item and item["tags"] is not None:
                         item["tags"] = normalize_groups(item["tags"]) if isinstance(item["tags"], (list, str)) else []
+                    if "proxy" in item and item["proxy"] is not None and not isinstance(item["proxy"], dict):
+                        raise ValueError("proxies.proxy 必须是对象")
                     if isinstance(item.get("proxy"), dict):
                         item["proxy"].pop("has_password", None)
                     staged_proxies.append(item)
@@ -2800,7 +2804,7 @@ class Store:
             "masked_key": masked,
             "has_api_key": bool(raw),
             "enabled": bool(node.get("enabled", True)),
-            "weight": max(1, int(node.get("weight") or 1)),
+            "weight": _safe_int(node.get("weight"), 1, min_val=1, max_val=100),
             "status": dict(node.get("status") or {}),
             "created_at": node.get("created_at"),
             "updated_at": node.get("updated_at"),
@@ -2827,7 +2831,7 @@ class Store:
                 "name": str(name or "").strip()[:80] or nid,
                 "base_url": str(base_url).strip().rstrip("/"),
                 "api_key": str(api_key or "").strip(),
-                "weight": max(1, min(100, int(weight or 1))),
+                "weight": _safe_int(weight, 1, min_val=1, max_val=100),
                 "enabled": bool(enabled),
                 "status": {},
                 "created_at": now,
@@ -2849,7 +2853,7 @@ class Store:
                 if "api_key" in kw and kw["api_key"] is not None and str(kw["api_key"]).strip():
                     n["api_key"] = str(kw["api_key"]).strip()
                 if "weight" in kw and kw["weight"] is not None:
-                    n["weight"] = max(1, min(100, int(kw["weight"] or 1)))
+                    n["weight"] = _safe_int(kw["weight"], 1, min_val=1, max_val=100)
                 if "enabled" in kw and kw["enabled"] is not None:
                     n["enabled"] = bool(kw["enabled"])
                 n["updated_at"] = int(time.time())

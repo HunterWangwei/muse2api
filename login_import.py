@@ -224,7 +224,9 @@ class LoginImportSession:
     def claim_ws_slot(self) -> int:
         with self._state_lock:
             self._active_ws_id += 1
-            return self._active_ws_id
+            ws_id = self._active_ws_id
+        self._notify_listeners()
+        return ws_id
 
     def is_active_ws(self, ws_id: int) -> bool:
         with self._state_lock:
@@ -327,11 +329,11 @@ class LoginImportSession:
             }
         self._notify_listeners()
 
-    def _capture_fallback_frame(self) -> None:
+    def _capture_fallback_frame(self, *, force: bool = False) -> None:
         with self._state_lock:
             if self._fallback_inflight or self._closed:
                 return
-            if time.monotonic() - self._last_frame_mono < 0.8:
+            if not force and time.monotonic() - self._last_frame_mono < 0.8:
                 return
             self._fallback_inflight = True
         try:
@@ -407,6 +409,9 @@ class LoginImportSession:
             self._pending.clear()
         for ev, _ in pending:
             ev.set()
+        unexpected = not self._closed and not self.is_terminal
+        if unexpected:
+            self.close(final_status="error", error="浏览器登录页面已断开，请重新生成导入链接")
 
     # ---------------- Lifecycle ----------------
     def start(self, engine) -> None:
@@ -591,7 +596,7 @@ class LoginImportSession:
             except Exception:
                 pass
         elif act == "refresh_frame":
-            self._capture_fallback_frame()
+            self._capture_fallback_frame(force=True)
         elif act == "check_now":
             self.check_and_import(force_on_transient=True)
         return self.public_info()
@@ -672,11 +677,17 @@ class LoginImportSession:
                     verified_ok = None
                     note = f"网页登录导入（未验证，请手动测试：{type(exc).__name__}）"
 
+            with self._state_lock:
+                if self.is_terminal or self._closed:
+                    return False
+
             summary: dict[str, Any] = {}
             if self._import_fn is not None:
                 summary = self._import_fn(self, final_cookies, final_exp, verified_ok, note) or {}
 
             with self._state_lock:
+                if self.is_terminal or self._closed:
+                    return False
                 self.status = "imported"
                 self.result = summary
                 self.finished_at = time.monotonic()
@@ -722,6 +733,16 @@ class LoginImportSession:
             try:
                 with self._send_lock:
                     ws.send(json.dumps({"id": 999999, "method": "Page.stopScreencast", "params": {}}))
+            except Exception:
+                pass
+            try:
+                sock = getattr(ws, "sock", None)
+                if sock is not None:
+                    import socket
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
             except Exception:
                 pass
             try:
@@ -776,11 +797,13 @@ class LoginImportManager:
         engine,
         *,
         max_sessions: int = DEFAULT_MAX_SESSIONS,
+        default_ttl_sec: int = DEFAULT_TTL_SEC,
         verify_fn: Callable[[dict, dict, dict | None], dict] | None = None,
         import_fn: Callable[[LoginImportSession, dict, dict, bool | None, str], dict] | None = None,
     ):
         self._engine = engine
         self.max_sessions = max(1, min(4, int(max_sessions or DEFAULT_MAX_SESSIONS)))
+        self.default_ttl_sec = max(60, min(900, int(default_ttl_sec or DEFAULT_TTL_SEC)))
         self._verify_fn = verify_fn
         self._import_fn = import_fn
         self._lock = threading.Lock()
@@ -810,9 +833,10 @@ class LoginImportManager:
         groups: list[str] | None = None,
         account_id: str | None = None,
         site_url: str | None = None,
-        ttl_sec: int = DEFAULT_TTL_SEC,
+        ttl_sec: int | None = None,
     ) -> LoginImportSession:
         self.reap_expired()
+        eff_ttl = self.default_ttl_sec if ttl_sec is None else ttl_sec
         with self._lock:
             active = sum(1 for s in self._sessions.values() if not s.is_terminal)
             if active >= self.max_sessions:
@@ -825,7 +849,7 @@ class LoginImportManager:
                 groups=groups,
                 account_id=account_id,
                 site_url=eff_url,
-                ttl_sec=ttl_sec,
+                ttl_sec=eff_ttl,
                 verify_fn=self._verify_fn,
                 import_fn=self._import_fn,
             )

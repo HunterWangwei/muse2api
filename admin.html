@@ -3448,6 +3448,49 @@ const I18N_EN = {
   "已生成并打开网页登录导入页，登录后将自动入库": "Login import link created and opened; account will be imported automatically after login.",
   "已取消当前网页登录会话": "Cancelled active web login session.",
   "取消失败：": "Cancel failed:",
+  /* v1.21.1 missing toast EN translations */
+  "只读观察者密钥不能调用 /v1/* 接口，请在下拉框选择可用子密钥或使用管理员主密钥登录": "Viewer key cannot call /v1/* APIs; choose a usable sub-key or sign in with the admin master key.",
+  "请输入大于 0 的积分或延长天数": "Enter credits or extension days greater than 0.",
+  "✓ 已保存为提示词模板": "✓ Saved as prompt template",
+  "请先选择要打包下载的媒体文件": "Select media files to download as ZIP first.",
+  "✓ 已保存为模板": "✓ Saved as template",
+  "✓ 已截取尾帧并切换至续拍模式": "✓ Extracted last frame and switched to extend mode",
+  "✓ 模板已创建": "✓ Template created",
+  "✓ 模板已更新": "✓ Template updated",
+  "✨ 已润色提示词": "✨ Prompt enhanced",
+  "已删除模板": "Template deleted",
+  "已回填测试参数": "Test parameters restored",
+  "已清空对话上下文": "Chat context cleared",
+  "当前提示词为空，无法保存模板": "Prompt is empty; cannot save template.",
+  "正在截取尾帧并准备续拍…": "Extracting last frame for extend mode…",
+  "类型仅支持 chat / image / video": "Type must be chat, image, or video.",
+  "请先输入简短提示词": "Enter a short prompt first.",
+  "请先选择一个模板": "Select a template first.",
+  "请至少填写一行提示词": "Enter at least one prompt line.",
+  "请输入对话内容": "Enter a chat message.",
+  "分组已更新": "Groups updated",
+  "备注已更新": "Note updated",
+  "已删除代理": "Proxy deleted",
+  "已解除该账号熔断状态": "Circuit breaker cleared for this account",
+  "当前没有可启用的账号": "No accounts available to enable",
+  "当前没有已禁用账号": "No disabled accounts",
+  "当前没有已过期的启用账号": "No expired enabled accounts",
+  "当前没有异常账号": "No accounts in error state",
+  "当前筛选结果没有账号": "No accounts match the current filter",
+  "正在检测代理连通性与出口 IP…": "Testing proxy connectivity and egress IP…",
+  "请填写代理地址": "Enter a proxy URL",
+  "账号报表 CSV 已导出（不含敏感凭据）": "Accounts CSV exported (no secrets included)",
+  "已导出服务端完整任务 CSV": "Full server task CSV exported",
+  "当前没有可导出的任务记录": "No task records available to export",
+  "✓ 日报已推送到 Webhook": "✓ Daily digest sent to Webhook",
+  "备份文件已导出": "Backup file exported",
+  "对象存储设置已保存": "Object storage settings saved",
+  "已删除节点": "Peer node deleted",
+  "已添加远端节点": "Peer node added",
+  "统计报表 CSV 已导出": "Analytics CSV exported",
+  "维护与日报设置已保存": "Maintenance and digest settings saved",
+  "诊断快照已下载": "Diagnostics snapshot downloaded",
+  "请填写节点 Base URL 与 API Key": "Enter node Base URL and API Key",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3634,6 +3677,32 @@ const I18N_EN_PATTERNS = ([
   ["启动网页登录导入失败：(.*)", "Failed to start web login import: $1"],
   ["取消失败：(.*)", "Cancel failed: $1"],
   ["✓ 网页登录导入成功：(.*)", "✓ Web login import succeeded: $1"],
+  ["保存模板失败：(.*)", "Failed to save template: $1"],
+  ["打包下载失败：(.*)", "ZIP download failed: $1"],
+  ["创建失败：(.*)", "Create failed: $1"],
+  ["截取尾帧失败：(.*)", "Failed to extract last frame: $1"],
+  ["润色失败：(.*)", "Enhance failed: $1"],
+  ["分配失败：(.*)", "Assign failed: $1"],
+  ["去重失败：(.*)", "Deduplicate failed: $1"],
+  ["恢复探测失败：(.*)", "Recovery probe failed: $1"],
+  ["批量分组失败：(.*)", "Batch group update failed: $1"],
+  ["批量检测失败：(.*)", "Batch check failed: $1"],
+  ["更新分组失败：(.*)", "Failed to update groups: $1"],
+  ["更新备注失败：(.*)", "Failed to update note: $1"],
+  ["检测失败：(.*)", "Check failed: $1"],
+  ["清理失败：(.*)", "Cleanup failed: $1"],
+  ["解除熔断失败：(.*)", "Failed to clear circuit breaker: $1"],
+  ["导出 CSV 失败：(.*)", "CSV export failed: $1"],
+  ["批量重试失败：(.*)", "Batch retry failed: $1"],
+  ["重试失败：(.*)", "Retry failed: $1"],
+  ["下载失败：(.*)", "Download failed: $1"],
+  ["恢复失败：(.*)", "Restore failed: $1"],
+  ["批量测速失败：(.*)", "Batch speed test failed: $1"],
+  ["推送失败：(.*)", "Push failed: $1"],
+  ["测试通知失败：(.*)", "Test notification failed: $1"],
+  ["添加失败：(.*)", "Add failed: $1"],
+  ["补传失败：(.*)", "Backfill upload failed: $1"],
+  ["读取诊断报告失败：(.*)", "Failed to load diagnostics: $1"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
 const HAN_RE = /[㐀-鿿！-～　-〿]/;
@@ -8380,7 +8449,7 @@ function _renderWebLoginStatus(s){
   const ss = String(ttl % 60).padStart(2, '0');
   if (s.status === 'imported' && s.result) {
     const r = s.result;
-    box.innerHTML = `<span class="badge ok">✓ 已自动导入</span> ` +
+    box.innerHTML = `<span class="badge ok">${LANG === 'en' ? '✓ Auto-imported' : '✓ 已自动导入'}</span> ` +
       `<b>${esc(r.label || '')}</b> (<code class="mono">${esc(r.id || '')}</code>) · ` +
       `${LANG === 'en' ? 'Cookies' : 'Cookie'}: <b>${esc(r.cookie_count || 0)}</b>` +
       (r.one_tap_ready ? ` · <span style="color:var(--ok)">${LANG === 'en' ? 'One-Tap ready' : '免密续签已就绪'}</span>` : '');
@@ -8394,12 +8463,14 @@ function _renderWebLoginStatus(s){
   }
 }
 
-async function pollWebLoginSession(sid, myGen){
+async function pollWebLoginSession(sid, myGen, errCount = 0){
   if (!sid || sid !== _wlSessionId) return;
   if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+  let nextErr = errCount;
   try{
     const d = await api('/admin/login-sessions/' + encodeURIComponent(sid));
     if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = 0;
     const s = d && d.session;
     if (!s) return;
     _renderWebLoginStatus(s);
@@ -8419,10 +8490,23 @@ async function pollWebLoginSession(sid, myGen){
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
       return;
     }
-  }catch(_){
+  }catch(e){
     if (sid !== _wlSessionId || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = errCount + 1;
+    const msg = String((e && e.message) || '');
+    if (/HTTP (401|403|404|410)\b/i.test(msg) || nextErr >= 5) {
+      _wlPollTimer = null;
+      _wlSessionId = '';
+      if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
+      if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
+      if ($('wlStatusBox')) {
+        $('wlStatusBox').innerHTML = `<span class="badge bad">${LANG === 'en' ? 'Stopped' : '已停止'}</span> ` +
+          `${LANG === 'en' ? 'Session ended or expired; please generate a new link.' : '登录会话已结束或已失效，请重新生成导入链接。'}`;
+      }
+      return;
+    }
   }
-  _wlPollTimer = setTimeout(() => pollWebLoginSession(sid, myGen), 2000);
+  _wlPollTimer = setTimeout(() => pollWebLoginSession(sid, myGen, nextErr), 2000);
 }
 
 async function startWebLoginImport(){
@@ -8474,7 +8558,10 @@ async function startWebLoginImport(){
 async function cancelWebLoginImport(){
   const sid = _wlSessionId;
   if (!sid) return;
+  const btn = $('btnCancelWebLogin');
+  if (btn && btn.disabled) return;
   const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  if (btn) btn.disabled = true;
   try{
     await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
@@ -8483,6 +8570,10 @@ async function cancelWebLoginImport(){
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('取消失败：' + e.message, 'bad');
+  }finally{
+    if (btn && (typeof _sessionGen === 'undefined' || _sessionGen === myGen)) {
+      btn.disabled = false;
+    }
   }
 }
 

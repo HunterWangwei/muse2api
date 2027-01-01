@@ -32,7 +32,11 @@ def _load_dotenv():
         return
     for line in text.splitlines():
         s = line.strip()
-        if not s or s.startswith("#") or "=" not in s:
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("export ") and len(s) > 7:
+            s = s[7:].lstrip()
+        if "=" not in s:
             continue
         k, v = s.split("=", 1)
         k = k.strip()
@@ -212,6 +216,10 @@ class Config:
         default_factory=lambda: _env("MUSE2API_CANVAS_DIR", "").strip())
     canvas_url: str = field(
         default_factory=lambda: _env("MUSE2API_CANVAS_URL", "").strip())
+    login_import_max_sessions: int = field(
+        default_factory=lambda: _env_int("MUSE2API_LOGIN_IMPORT_MAX_SESSIONS", 2, min_val=1, max_val=4))
+    login_import_ttl: int = field(
+        default_factory=lambda: _env_int("MUSE2API_LOGIN_IMPORT_TTL", 300, min_val=60, max_val=900))
 
     @property
     def data_dir(self) -> str:

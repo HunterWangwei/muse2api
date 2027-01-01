@@ -108,30 +108,36 @@ def _parse_connect_authority(target_text: str) -> tuple[str, int]:
     return host, port
 
 
+def _rewrite_http_response_head(buf: bytes) -> tuple[bytes, bool]:
+    """Rewrite the first plain-HTTP response header to enforce Connection: close."""
+    sep = buf.find(b"\r\n\r\n")
+    if sep != -1:
+        hdr_raw = buf[:sep]
+        body_head = buf[sep + 4:]
+        r_lines = hdr_raw.split(b"\r\n")
+        if r_lines and r_lines[0].startswith(b"HTTP/"):
+            kept = [r_lines[0]]
+            for ln in r_lines[1:]:
+                name = ln.split(b":", 1)[0].strip().lower()
+                if name in (b"connection", b"proxy-connection", b"keep-alive"):
+                    continue
+                kept.append(ln)
+            kept.append(b"Connection: close")
+            return b"\r\n".join(kept) + b"\r\n\r\n" + body_head, True
+        return buf, True
+    if len(buf) >= 65536:
+        return buf, True
+    return b"", False
+
+
 def _forward_http_response_close(upstream: socket.socket, client: socket.socket,
                                  deadline: float = 15.0) -> None:
     """Rewrite the first plain-HTTP response header to enforce Connection: close."""
     buf = bytearray()
     while True:
-        sep = buf.find(b"\r\n\r\n")
-        if sep != -1:
-            hdr_raw = bytes(buf[:sep])
-            body_head = bytes(buf[sep + 4:])
-            r_lines = hdr_raw.split(b"\r\n")
-            if r_lines and r_lines[0].startswith(b"HTTP/"):
-                kept = [r_lines[0]]
-                for ln in r_lines[1:]:
-                    name = ln.split(b":", 1)[0].strip().lower()
-                    if name in (b"connection", b"proxy-connection", b"keep-alive"):
-                        continue
-                    kept.append(ln)
-                kept.append(b"Connection: close")
-                client.sendall(b"\r\n".join(kept) + b"\r\n\r\n" + body_head)
-            else:
-                client.sendall(bytes(buf))
-            return
-        if len(buf) >= 65536:
-            client.sendall(bytes(buf))
+        out, done = _rewrite_http_response_head(bytes(buf))
+        if done:
+            client.sendall(out)
             return
         rem = deadline - time.monotonic()
         if rem <= 0:
@@ -230,7 +236,6 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     headers.append(b"Connection: close")
                     upstream.sendall(b"\r\n".join([request_line, *headers]) + b"\r\n\r\n")
                     tunnel_established = True
-                    _forward_http_response_close(upstream, client, time.monotonic() + 30.0)
             else:
                 upstream = socket.create_connection(relay.address, timeout=15)
                 if not relay.track(upstream):
@@ -241,10 +246,10 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                     headers.append(b"Connection: close")
                 upstream.sendall(b"\r\n".join([lines[0], *headers]) + b"\r\n\r\n")
                 tunnel_established = True
-                if method != b"CONNECT":
-                    _forward_http_response_close(upstream, client, time.monotonic() + 30.0)
             client.settimeout(30)
             upstream.settimeout(30)
+            rewrite_resp_head = method != b"CONNECT"
+            resp_head_buf = bytearray()
             idle_timeout = 300.0
             last_activity = time.monotonic()
             with selectors.DefaultSelector() as sel:
@@ -261,13 +266,25 @@ class _RelayHandler(socketserver.BaseRequestHandler):
                         dest = key.data
                         data = source.recv(65536)
                         if not data:
+                            if source is upstream and rewrite_resp_head and resp_head_buf:
+                                dest.sendall(bytes(resp_head_buf))
+                                resp_head_buf.clear()
+                                rewrite_resp_head = False
                             sel.unregister(source)
                             try:
                                 dest.shutdown(socket.SHUT_WR)
                             except OSError:
                                 pass
                             continue
-                        dest.sendall(data)
+                        if source is upstream and rewrite_resp_head:
+                            resp_head_buf.extend(data)
+                            out, done = _rewrite_http_response_head(bytes(resp_head_buf))
+                            if done:
+                                rewrite_resp_head = False
+                                resp_head_buf.clear()
+                                dest.sendall(out)
+                        else:
+                            dest.sendall(data)
                         last_activity = time.monotonic()
         except (OSError, ValueError, UnicodeError):
             # A failed proxy must never trigger a direct connection.
