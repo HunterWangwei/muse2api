@@ -146,15 +146,16 @@ def test_federation_nodes_and_overflow():
     nid = created["node"]["id"]
     assert created["node"]["has_api_key"] is True and "api_key" not in created["node"]
 
+    fake_addr = [(2, 1, 6, "", ("93.184.216.34", 443))]
     mock_get = MagicMock(status_code=200)
     mock_get.json.return_value = {"data": [{"id": "muse-spark"}]}
-    with patch("requests.get", return_value=mock_get):
+    with patch("socket.getaddrinfo", return_value=fake_addr), patch("requests.get", return_value=mock_get):
         tr = asyncio.run(app.test_federation_node(nid, _=True))
     assert tr["ok"] is True and tr["status"]["models_count"] == 1
 
     mock_post = MagicMock(status_code=200)
     mock_post.json.return_value = {"created": 1, "data": [{"url": "https://worker1.example.com/v1/media/x.png"}]}
-    with patch("requests.post", return_value=mock_post):
+    with patch("socket.getaddrinfo", return_value=fake_addr), patch("requests.post", return_value=mock_post):
         fwd = app._forward_to_peer_sync("/images/generations", {"prompt": "hi"})
     assert fwd and fwd["data"][0]["url"].endswith("x.png")
     assert app.delete_federation_node(nid, _=True)["ok"] is True
