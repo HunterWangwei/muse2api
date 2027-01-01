@@ -200,6 +200,7 @@ class LoginImportSession:
         self.status = "starting"
         self.error = ""
         self.current_url = self.site_url
+        self.muse_uid = ""
         self.result: dict | None = None
 
         self._verify_fn = verify_fn
@@ -670,12 +671,16 @@ class LoginImportSession:
                             final_cookies = ver["cookies"]
                         if isinstance(ver.get("cookies_exp"), dict):
                             final_exp = ver["cookies_exp"]
+                        if ver.get("muse_uid"):
+                            self.muse_uid = str(ver["muse_uid"]).strip()[:64]
                     verified_ok = True
                     note = "网页登录自动导入（会话已验证）"
                 except MuseSessionUnavailable as exc:
                     if exc.cookies:
                         final_cookies = exc.cookies
                         final_exp = exc.cookies_exp or {}
+                    if getattr(exc, "muse_uid", ""):
+                        self.muse_uid = str(exc.muse_uid).strip()[:64]
                     verified_ok = None
                     note = "网页登录自动导入（工作区待分配）"
                 except MuseAuthError:
@@ -713,6 +718,16 @@ class LoginImportSession:
             self._notify_listeners()
             self.close()
             return True
+        except ValueError as exc:
+            log.warning("login-import conflict/validation (%s): %s", self.id, exc)
+            with self._state_lock:
+                if self.status == "importing":
+                    self.status = "error"
+                    self.error = str(exc)[:240]
+                    self.finished_at = time.monotonic()
+            self._notify_listeners()
+            self.close()
+            return False
         except Exception as exc:
             log.warning("login-import finalize failed (%s): %s", self.id, type(exc).__name__)
             with self._state_lock:

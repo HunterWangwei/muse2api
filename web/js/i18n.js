@@ -1039,6 +1039,22 @@ const I18N_EN = {
   "已取消指定登录会话": "Login session cancelled",
   "已沿用目标账号代理并打开网页登录导入页": "Inherited target account proxy and opened web login page",
   "沿用该账号已绑定代理 / 默认网络": "Inherit bound proxy / default network",
+  "重登录": "Re-login",
+  "网页重登录": "Web re-login",
+  "更新账号 Cookie": "Update Account Cookie",
+  "目标账号：": "Target account:",
+  "跳转 muse.ai 网页重登录（自动获取并原位更新）": "Open muse.ai web re-login (auto-capture & update in place)",
+  "🌐 跳转 muse.ai 网页重登录（自动获取并原位更新）": "🌐 Open muse.ai web re-login (auto-capture & update in place)",
+  "或手动粘贴该账号最新的 Cookie 字符串": "Or paste the latest Cookie string manually",
+  "或手动粘贴该账号最新的 Cookie 字符串…": "Or paste the latest Cookie string manually…",
+  "保存 Cookie": "Save Cookie",
+  "跳转 muse.ai 网页重新登录并自动覆写该账号 Cookie": "Open muse.ai web re-login and automatically overwrite this account's cookies",
+  "请粘贴最新的 Cookie 字符串": "Please paste the latest Cookie string",
+  "浏览器拦截了新标签弹窗，请点击账号池上方「打开登录页」": "Popup blocked by browser. Click \"Open login page\" above the Account Pool.",
+  "已沿用该账号代理并打开 muse.ai 重登录页": "Inherited account proxy and opened muse.ai re-login page",
+  "已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie": "Opened muse.ai re-login page; cookies will overwrite this account automatically",
+  "网页重登录会话已过期，请重新点击「重登录」": "Web re-login session expired; click \"Re-login\" again",
+  "已取消当前网页重登录会话": "Web re-login session cancelled",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -1267,6 +1283,10 @@ const I18N_EN_PATTERNS = ([
   ["确定逐个探测并尝试恢复当前 (\\d+) 个异常账号？", "Probe and try recovering the $1 error account(s)?"],
   ["将为当前筛选出的 (\\d+) 个账号批量追加分组（逗号分隔）：", "Append groups to the $1 filtered account(s) (comma-separated):"],
   ["确定删除账号「(.*)」？此操作不可撤销。", "Delete account \"$1\"? This cannot be undone."],
+  ["已自动更新账号「(.*)」的 Cookie（未重复导入）", "Automatically updated cookies for \"$1\" (no duplicate created)"],
+  ["已识别为同一账户，已自动原位更新：(.*)", "Matched existing account; updated in place: $1"],
+  ["网页重登录失败：(.*)", "Web re-login failed: $1"],
+  ["启动网页重登录失败：(.*)", "Failed to start web re-login: $1"],
   ["检测到 (\\d+) 个账号绑定了失效/禁用代理（跳过繁忙 (\\d+) 个），将轮询迁移至 (\\d+) 个健康代理。确认继续？", "Detected $1 account(s) on failed/disabled proxies ($2 busy skipped); rebalance across $3 healthy proxy(ies)?"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);

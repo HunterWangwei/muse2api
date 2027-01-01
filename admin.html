@@ -978,6 +978,7 @@
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
+      <div id="poolReloginStrip" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;background:var(--bg2);font-size:12px"></div>
       <div id="poolCapacityStrip" style="display:none;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:12px;gap:10px;flex-wrap:wrap;align-items:center"></div>
       <div class="tblwrap"><table>
         <thead><tr>
@@ -2500,6 +2501,23 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
   </div>
 </dialog>
 
+<dialog id="cookieUpdateDialog" class="proxy-dialog" aria-labelledby="cuTitle">
+  <form id="cookieUpdateForm" onsubmit="event.preventDefault();saveCookieDialog()">
+    <h2 id="cuTitle">更新账号 Cookie</h2>
+    <input type="hidden" id="cuAccountId">
+    <p class="hint" style="margin:0 0 10px">目标账号：<b id="cuAccLabel"></b></p>
+    <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2)">
+      <button type="button" class="primary-lg" style="width:100%;font-size:13px;padding:9px 12px" onclick="startWebReloginFromCookieModal()">🌐 跳转 muse.ai 网页重登录（自动获取并原位更新）</button>
+    </div>
+    <label for="cuCookieInput">或手动粘贴该账号最新的 Cookie 字符串</label>
+    <textarea id="cuCookieInput" rows="4" placeholder="或手动粘贴该账号最新的 Cookie 字符串…" autocomplete="off" spellcheck="false"></textarea>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="closeCookieDialog()">取消</button>
+      <button type="submit">保存 Cookie</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="batchApiKeyDialog" class="proxy-dialog" aria-labelledby="batchAkTitle" style="max-width:520px;width:92vw">
   <form id="batchAkForm" onsubmit="event.preventDefault();submitBatchApiKeys()">
     <h2 id="batchAkTitle">批量生成子 API Key</h2>
@@ -3563,6 +3581,22 @@ const I18N_EN = {
   "已取消指定登录会话": "Login session cancelled",
   "已沿用目标账号代理并打开网页登录导入页": "Inherited target account proxy and opened web login page",
   "沿用该账号已绑定代理 / 默认网络": "Inherit bound proxy / default network",
+  "重登录": "Re-login",
+  "网页重登录": "Web re-login",
+  "更新账号 Cookie": "Update Account Cookie",
+  "目标账号：": "Target account:",
+  "跳转 muse.ai 网页重登录（自动获取并原位更新）": "Open muse.ai web re-login (auto-capture & update in place)",
+  "🌐 跳转 muse.ai 网页重登录（自动获取并原位更新）": "🌐 Open muse.ai web re-login (auto-capture & update in place)",
+  "或手动粘贴该账号最新的 Cookie 字符串": "Or paste the latest Cookie string manually",
+  "或手动粘贴该账号最新的 Cookie 字符串…": "Or paste the latest Cookie string manually…",
+  "保存 Cookie": "Save Cookie",
+  "跳转 muse.ai 网页重新登录并自动覆写该账号 Cookie": "Open muse.ai web re-login and automatically overwrite this account's cookies",
+  "请粘贴最新的 Cookie 字符串": "Please paste the latest Cookie string",
+  "浏览器拦截了新标签弹窗，请点击账号池上方「打开登录页」": "Popup blocked by browser. Click \"Open login page\" above the Account Pool.",
+  "已沿用该账号代理并打开 muse.ai 重登录页": "Inherited account proxy and opened muse.ai re-login page",
+  "已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie": "Opened muse.ai re-login page; cookies will overwrite this account automatically",
+  "网页重登录会话已过期，请重新点击「重登录」": "Web re-login session expired; click \"Re-login\" again",
+  "已取消当前网页重登录会话": "Web re-login session cancelled",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
@@ -3791,6 +3825,10 @@ const I18N_EN_PATTERNS = ([
   ["确定逐个探测并尝试恢复当前 (\\d+) 个异常账号？", "Probe and try recovering the $1 error account(s)?"],
   ["将为当前筛选出的 (\\d+) 个账号批量追加分组（逗号分隔）：", "Append groups to the $1 filtered account(s) (comma-separated):"],
   ["确定删除账号「(.*)」？此操作不可撤销。", "Delete account \"$1\"? This cannot be undone."],
+  ["已自动更新账号「(.*)」的 Cookie（未重复导入）", "Automatically updated cookies for \"$1\" (no duplicate created)"],
+  ["已识别为同一账户，已自动原位更新：(.*)", "Matched existing account; updated in place: $1"],
+  ["网页重登录失败：(.*)", "Web re-login failed: $1"],
+  ["启动网页重登录失败：(.*)", "Failed to start web re-login: $1"],
   ["检测到 (\\d+) 个账号绑定了失效/禁用代理（跳过繁忙 (\\d+) 个），将轮询迁移至 (\\d+) 个健康代理。确认继续？", "Detected $1 account(s) on failed/disabled proxies ($2 busy skipped); rebalance across $3 healthy proxy(ies)?"],
   ["([✓✗] )(.*)", "$1$2"],
 ]).map(([re, rep]) => [new RegExp('^' + re + '$', 's'), rep]);
@@ -5236,11 +5274,16 @@ async function loadPool(){
       const fmtNames = list => list.slice(0, 4).map(a => esc(a.label)).join('、') +
                                (list.length > 4 ? ` 等 ${list.length} 个` : '');
       const names = fmtNames(expiringList.length ? expiringList : soon);
-      $('expWarnText').innerHTML = dead
+      const firstTarget = deadList[0] || expiringList[0];
+      const isViewerExp = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      const reloginBtn = (!isViewerExp && firstTarget)
+        ? ` <button type="button" class="primary mini" style="margin-left:8px" onclick="startAccountWebRelogin(decodeURIComponent('${encodeURIComponent(String(firstTarget.id))}'))">${LANG === 'en' ? `🔄 Re-login (${esc(firstTarget.label || firstTarget.id)})` : `🔄 一键网页重登（${esc(firstTarget.label || firstTarget.id)}）`}</button>`
+        : '';
+      $('expWarnText').innerHTML = (dead
         ? `⚠️ <b>${dead} 个账号已过期</b>，${expiringList.length ? `另有 ${expiringList.length} 个即将过期（${names}）` : fmtNames(deadList)}。` +
           `过期的账号无法生成，请重新登录一次（约 30 秒）。`
         : `⏳ <b>${names}</b> 的有效期不足 12 小时。muse.ai 的会话约 2 天到期且不会因使用而延长，` +
-          `建议现在重新登录一次，避免生成时突然失败。`;
+          `建议现在重新登录一次，避免生成时突然失败。`) + reloginBtn;
       bar.style.display = '';
     }else{
       bar.style.display = 'none';
@@ -5319,6 +5362,9 @@ function bindPoolActions(){
       else if (act === 'rename') renameAcc(id, label);
       else if (act === 'groups') editGroups(id, acc ? (acc.groups || []) : []);
       else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
+      else if (act === 'webrelogin') {
+        if (typeof startAccountWebRelogin === 'function') startAccountWebRelogin(id);
+      }
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'circuit') clearCircuit(id);
@@ -5679,6 +5725,10 @@ async function clearAllCooldowns(){
   }catch(e){ toast('解除冷却失败：' + e.message, 'bad'); }
 }
 
+function _accountNeedsRelogin(a, nowTs){
+  return Boolean(a && (a.ok === false || (a.expires_at && a.expires_at <= nowTs) || (a.cookie_count || 0) <= 0));
+}
+
 function renderPool(){
   if (!accounts.length){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
@@ -5690,6 +5740,7 @@ function renderPool(){
     return;
   }
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  const nowTs = Math.floor(Date.now() / 1000);
   $('poolBody').innerHTML = filtered.map(a => {
     const safeId = encodeURIComponent(String(a.id));
     const ok = a.ok;
@@ -5727,7 +5778,8 @@ function renderPool(){
       <td class="mono ellip" title="${esc(a.note||'')}"><div class="note-ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</div></td>
       <td><div class="acts">${isViewer
         ? `<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>`
-        : `
+        : `${_accountNeedsRelogin(a, nowTs) ? `
+        <button class="primary mini act-btn" data-pool-act="webrelogin" data-aid="${safeId}" title="跳转 muse.ai 网页重新登录并自动覆写该账号 Cookie"><span>重登录</span></button>` : ''}
         <button class="ghost mini act-btn" data-pool-act="test" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
         <button class="ghost mini act-btn" data-pool-act="keepalive" data-aid="${safeId}" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
         <button class="ghost mini act-btn" data-pool-act="quota" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
@@ -5738,6 +5790,7 @@ function renderPool(){
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
             <button type="button" role="menuitem" data-pool-act="groups" data-aid="${safeId}">设置分组</button>
             <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
+            <button type="button" role="menuitem" data-pool-act="webrelogin" data-aid="${safeId}">网页重登录</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}${a.circuit_open_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="circuit" data-aid="${safeId}">解除熔断</button>` : ''}
@@ -5885,13 +5938,48 @@ async function editNote(id, oldNote){
   }catch(e){ toast('更新备注失败：' + e.message, 'bad'); }
 }
 
+function closeCookieDialog(){
+  const dlg = $('cookieUpdateDialog');
+  if (dlg && typeof dlg.close === 'function' && dlg.open) dlg.close();
+}
+
 async function updateCookies(id){
-  const v = prompt('粘贴该账号最新的 Cookie 字符串：');
-  if (!v || !v.trim()) return;
+  const dlg = $('cookieUpdateDialog');
+  if (!dlg || typeof dlg.showModal !== 'function') {
+    const v = prompt('粘贴该账号最新的 Cookie 字符串：');
+    if (!v || !v.trim()) return;
+    try{
+      const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v.trim()})});
+      toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok'); loadPool();
+    }catch(e){ toast('更新失败：' + e.message, 'bad'); }
+    return;
+  }
+  const acc = accounts.find(a => String(a.id) === String(id));
+  if ($('cuAccountId')) $('cuAccountId').value = String(id);
+  if ($('cuAccLabel')) $('cuAccLabel').textContent = acc ? (acc.label || acc.id) : String(id);
+  if ($('cuCookieInput')) $('cuCookieInput').value = '';
+  dlg.showModal();
+}
+
+async function saveCookieDialog(){
+  const id = ($('cuAccountId')?.value || '').trim();
+  const v = ($('cuCookieInput')?.value || '').trim();
+  if (!id || !v) {
+    toast('请粘贴最新的 Cookie 字符串', 'warn');
+    return;
+  }
   try{
-    const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v.trim()})});
-    toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok'); loadPool();
+    const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v})});
+    closeCookieDialog();
+    toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok');
+    loadPool();
   }catch(e){ toast('更新失败：' + e.message, 'bad'); }
+}
+
+function startWebReloginFromCookieModal(){
+  const id = ($('cuAccountId')?.value || '').trim();
+  closeCookieDialog();
+  if (id && typeof startAccountWebRelogin === 'function') startAccountWebRelogin(id);
 }
 
 async function delAcc(id, label){
@@ -8610,6 +8698,11 @@ function renderWebLoginProxySelect(){
 function resetWebLoginUi(){
   if (_wlPollTimer) { clearTimeout(_wlPollTimer); _wlPollTimer = null; }
   _wlSessionId = '';
+  if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+  _poolReloginSid = '';
+  _poolReloginUrl = '';
+  _poolReloginLabel = '';
+  if ($('poolReloginStrip')) { $('poolReloginStrip').style.display = 'none'; $('poolReloginStrip').innerHTML = ''; }
   if ($('wlLinkBox')) $('wlLinkBox').style.display = 'none';
   if ($('wlLinkUrl')) $('wlLinkUrl').value = '';
   if ($('wlOpenLink')) $('wlOpenLink').href = '#';
@@ -8707,7 +8800,10 @@ async function pollWebLoginSession(sid, myGen, errCount = 0){
       _wlSessionId = '';
       if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
-      toast(`✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`, 'ok');
+      const msg = (s.result && s.result.deduplicated)
+        ? `✓ 已识别为同一账户，已自动原位更新：${s.result?.label || s.result?.id || ''}`
+        : `✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`;
+      toast(msg, 'ok');
       if (typeof loadPool === 'function') loadPool();
       loadActiveWebLoginSessions();
       return;
@@ -8816,6 +8912,161 @@ async function cancelWebLoginImport(){
 
 function copyWebLoginUrl(){
   if (typeof copyEl === 'function') copyEl('wlLinkUrl');
+}
+
+/* ================= 账号池一键网页重登录（原位更新） ================= */
+let _poolReloginSid = '';
+let _poolReloginTimer = null;
+let _poolReloginUrl = '';
+let _poolReloginLabel = '';
+
+function hidePoolReloginStrip(){
+  if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+  _poolReloginSid = '';
+  _poolReloginUrl = '';
+  _poolReloginLabel = '';
+  const strip = $('poolReloginStrip');
+  if (strip) {
+    strip.style.display = 'none';
+    strip.innerHTML = '';
+  }
+}
+
+function copyPoolReloginUrl(){
+  if (_poolReloginUrl && typeof copyText === 'function') {
+    copyText(_poolReloginUrl);
+  }
+}
+
+function _renderPoolReloginStrip(s, inheritedProxy){
+  const strip = $('poolReloginStrip');
+  if (!strip || !s) return;
+  const isEn = LANG === 'en';
+  const ttl = Math.max(0, Number(s.ttl_left || 0));
+  const mm = String(Math.floor(ttl / 60)).padStart(2, '0');
+  const ss = String(ttl % 60).padStart(2, '0');
+  const label = _poolReloginLabel || s.label || s.account_id || '';
+  const pxBadge = inheritedProxy
+    ? ` <span class="badge info">${isEn ? 'Inherited proxy' : '已沿用原代理'}</span>`
+    : '';
+  if (s.status === 'error') {
+    strip.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">` +
+      `<span><span class="badge bad">${isEn ? 'Re-login failed' : '重登录失败'}</span> <b>${esc(label)}</b> · ${esc(s.error || '')}</span>` +
+      `<button type="button" class="ghost mini" onclick="hidePoolReloginStrip()">${isEn ? 'Close' : '关闭'}</button></div>`;
+    strip.style.display = '';
+    return;
+  }
+  const safeHref = /^https?:\/\//i.test(_poolReloginUrl) || _poolReloginUrl.startsWith('/') ? esc(_poolReloginUrl) : '#';
+  strip.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">` +
+    `<span><span class="badge warn">${s.status === 'importing' ? (isEn ? 'Verifying…' : '正在验证…') : (isEn ? 'Waiting for re-login' : '等待网页重登录')}</span> ` +
+    `<b>${esc(label)}</b>${pxBadge} <span class="mono" style="color:var(--muted)">${mm}:${ss}</span></span>` +
+    `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">` +
+    `<a class="btnlike" style="padding:4px 8px;font-size:11px" href="${safeHref}" target="_blank" rel="noopener noreferrer">${isEn ? 'Open login page ↗' : '打开登录页 ↗'}</a>` +
+    `<button type="button" class="ghost mini" onclick="copyPoolReloginUrl()">${isEn ? 'Copy link' : '复制链接'}</button>` +
+    `<button type="button" class="danger mini" onclick="cancelPoolRelogin()">${isEn ? 'Cancel' : '取消'}</button>` +
+    `</span></div>`;
+  strip.style.display = '';
+}
+
+async function pollPoolRelogin(sid, myGen, inheritedProxy, errCount = 0){
+  if (!sid || sid !== _poolReloginSid) return;
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+  let nextErr = errCount;
+  try{
+    const d = await api('/admin/login-sessions/' + encodeURIComponent(sid));
+    if (sid !== _poolReloginSid || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = 0;
+    const s = d && d.session;
+    if (!s) return;
+    if (s.status === 'imported') {
+      const label = (s.result && s.result.label) || _poolReloginLabel || sid;
+      hidePoolReloginStrip();
+      toast(`✓ 已自动更新账号「${label}」的 Cookie（未重复导入）`, 'ok');
+      if (typeof loadPool === 'function') loadPool();
+      loadActiveWebLoginSessions();
+      return;
+    }
+    if (s.status === 'error') {
+      if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+      _poolReloginSid = '';
+      _renderPoolReloginStrip(s, inheritedProxy);
+      toast('网页重登录失败：' + (s.error || ''), 'bad');
+      loadActiveWebLoginSessions();
+      return;
+    }
+    if (s.status === 'cancelled' || s.status === 'expired') {
+      const expired = s.status === 'expired';
+      hidePoolReloginStrip();
+      if (expired) toast('网页重登录会话已过期，请重新点击「重登录」', 'warn');
+      loadActiveWebLoginSessions();
+      return;
+    }
+    _renderPoolReloginStrip(s, inheritedProxy);
+  }catch(e){
+    if (sid !== _poolReloginSid || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = errCount + 1;
+    const msg = String((e && e.message) || '');
+    if (/HTTP (401|403|404|410)\b/i.test(msg) || nextErr >= 5) {
+      hidePoolReloginStrip();
+      return;
+    }
+  }
+  _poolReloginTimer = setTimeout(() => pollPoolRelogin(sid, myGen, inheritedProxy, nextErr), 2000);
+}
+
+async function startAccountWebRelogin(aid){
+  if (!aid) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  const acc = (typeof accounts !== 'undefined' && Array.isArray(accounts))
+    ? accounts.find(a => String(a.id) === String(aid))
+    : null;
+  const targetLabel = acc ? (acc.label || acc.id) : String(aid);
+  try{
+    const r = await api('/admin/login-sessions', {
+      method: 'POST',
+      body: JSON.stringify({account_id: String(aid)}),
+    });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+    const s = r.session || {};
+    _poolReloginSid = s.id || '';
+    _poolReloginLabel = targetLabel;
+    const rel = r.import_path || ('/login-import/' + encodeURIComponent(r.token || ''));
+    _poolReloginUrl = /^https?:\/\//i.test(r.import_url || '') ? r.import_url : (location.origin + rel);
+    const inherited = Boolean(r.inherited_proxy);
+    _renderPoolReloginStrip(s, inherited);
+    loadActiveWebLoginSessions();
+    const win = window.open(_poolReloginUrl, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      toast('浏览器拦截了新标签弹窗，请点击账号池上方「打开登录页」', 'warn');
+    } else if (inherited) {
+      toast('已沿用该账号代理并打开 muse.ai 重登录页', 'ok');
+    } else {
+      toast('已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie', 'ok');
+    }
+    if (_poolReloginSid) {
+      _poolReloginTimer = setTimeout(() => pollPoolRelogin(_poolReloginSid, myGen, inherited), 2000);
+    }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('启动网页重登录失败：' + e.message, 'bad');
+  }
+}
+
+async function cancelPoolRelogin(){
+  const sid = _poolReloginSid;
+  if (!sid) {
+    hidePoolReloginStrip();
+    return;
+  }
+  try{
+    await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
+    hidePoolReloginStrip();
+    toast('已取消当前网页重登录会话', 'ok');
+    loadActiveWebLoginSessions();
+  }catch(e){
+    toast('取消失败：' + e.message, 'bad');
+  }
 }
 
 /* ================= 官方仓库实时更新检测、弹窗通知与一键升级 ================= */

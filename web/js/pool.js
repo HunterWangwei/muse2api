@@ -163,11 +163,16 @@ async function loadPool(){
       const fmtNames = list => list.slice(0, 4).map(a => esc(a.label)).join('、') +
                                (list.length > 4 ? ` 等 ${list.length} 个` : '');
       const names = fmtNames(expiringList.length ? expiringList : soon);
-      $('expWarnText').innerHTML = dead
+      const firstTarget = deadList[0] || expiringList[0];
+      const isViewerExp = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+      const reloginBtn = (!isViewerExp && firstTarget)
+        ? ` <button type="button" class="primary mini" style="margin-left:8px" onclick="startAccountWebRelogin(decodeURIComponent('${encodeURIComponent(String(firstTarget.id))}'))">${LANG === 'en' ? `🔄 Re-login (${esc(firstTarget.label || firstTarget.id)})` : `🔄 一键网页重登（${esc(firstTarget.label || firstTarget.id)}）`}</button>`
+        : '';
+      $('expWarnText').innerHTML = (dead
         ? `⚠️ <b>${dead} 个账号已过期</b>，${expiringList.length ? `另有 ${expiringList.length} 个即将过期（${names}）` : fmtNames(deadList)}。` +
           `过期的账号无法生成，请重新登录一次（约 30 秒）。`
         : `⏳ <b>${names}</b> 的有效期不足 12 小时。muse.ai 的会话约 2 天到期且不会因使用而延长，` +
-          `建议现在重新登录一次，避免生成时突然失败。`;
+          `建议现在重新登录一次，避免生成时突然失败。`) + reloginBtn;
       bar.style.display = '';
     }else{
       bar.style.display = 'none';
@@ -246,6 +251,9 @@ function bindPoolActions(){
       else if (act === 'rename') renameAcc(id, label);
       else if (act === 'groups') editGroups(id, acc ? (acc.groups || []) : []);
       else if (act === 'note') editNote(id, acc ? (acc.note || '') : '');
+      else if (act === 'webrelogin') {
+        if (typeof startAccountWebRelogin === 'function') startAccountWebRelogin(id);
+      }
       else if (act === 'cookies') updateCookies(id);
       else if (act === 'cooldown') clearCooldown(id);
       else if (act === 'circuit') clearCircuit(id);
@@ -606,6 +614,10 @@ async function clearAllCooldowns(){
   }catch(e){ toast('解除冷却失败：' + e.message, 'bad'); }
 }
 
+function _accountNeedsRelogin(a, nowTs){
+  return Boolean(a && (a.ok === false || (a.expires_at && a.expires_at <= nowTs) || (a.cookie_count || 0) <= 0));
+}
+
 function renderPool(){
   if (!accounts.length){
     $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
@@ -617,6 +629,7 @@ function renderPool(){
     return;
   }
   const isViewer = typeof currentRole !== 'undefined' && currentRole === 'viewer';
+  const nowTs = Math.floor(Date.now() / 1000);
   $('poolBody').innerHTML = filtered.map(a => {
     const safeId = encodeURIComponent(String(a.id));
     const ok = a.ok;
@@ -654,7 +667,8 @@ function renderPool(){
       <td class="mono ellip" title="${esc(a.note||'')}"><div class="note-ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</div></td>
       <td><div class="acts">${isViewer
         ? `<span class="mono" style="font-size:11px;color:var(--muted)">只读</span>`
-        : `
+        : `${_accountNeedsRelogin(a, nowTs) ? `
+        <button class="primary mini act-btn" data-pool-act="webrelogin" data-aid="${safeId}" title="跳转 muse.ai 网页重新登录并自动覆写该账号 Cookie"><span>重登录</span></button>` : ''}
         <button class="ghost mini act-btn" data-pool-act="test" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
         <button class="ghost mini act-btn" data-pool-act="keepalive" data-aid="${safeId}" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
         <button class="ghost mini act-btn" data-pool-act="quota" data-aid="${safeId}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
@@ -665,6 +679,7 @@ function renderPool(){
             <button type="button" role="menuitem" data-pool-act="rename" data-aid="${safeId}">改名</button>
             <button type="button" role="menuitem" data-pool-act="groups" data-aid="${safeId}">设置分组</button>
             <button type="button" role="menuitem" data-pool-act="note" data-aid="${safeId}">编辑备注</button>
+            <button type="button" role="menuitem" data-pool-act="webrelogin" data-aid="${safeId}">网页重登录</button>
             <button type="button" role="menuitem" data-pool-act="cookies" data-aid="${safeId}">更新Cookie</button>${a.video_cooldown_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="cooldown" data-aid="${safeId}">解除视频冷却</button>` : ''}${a.circuit_open_left > 0 ? `
             <button type="button" role="menuitem" data-pool-act="circuit" data-aid="${safeId}">解除熔断</button>` : ''}
@@ -812,13 +827,48 @@ async function editNote(id, oldNote){
   }catch(e){ toast('更新备注失败：' + e.message, 'bad'); }
 }
 
+function closeCookieDialog(){
+  const dlg = $('cookieUpdateDialog');
+  if (dlg && typeof dlg.close === 'function' && dlg.open) dlg.close();
+}
+
 async function updateCookies(id){
-  const v = prompt('粘贴该账号最新的 Cookie 字符串：');
-  if (!v || !v.trim()) return;
+  const dlg = $('cookieUpdateDialog');
+  if (!dlg || typeof dlg.showModal !== 'function') {
+    const v = prompt('粘贴该账号最新的 Cookie 字符串：');
+    if (!v || !v.trim()) return;
+    try{
+      const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v.trim()})});
+      toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok'); loadPool();
+    }catch(e){ toast('更新失败：' + e.message, 'bad'); }
+    return;
+  }
+  const acc = accounts.find(a => String(a.id) === String(id));
+  if ($('cuAccountId')) $('cuAccountId').value = String(id);
+  if ($('cuAccLabel')) $('cuAccLabel').textContent = acc ? (acc.label || acc.id) : String(id);
+  if ($('cuCookieInput')) $('cuCookieInput').value = '';
+  dlg.showModal();
+}
+
+async function saveCookieDialog(){
+  const id = ($('cuAccountId')?.value || '').trim();
+  const v = ($('cuCookieInput')?.value || '').trim();
+  if (!id || !v) {
+    toast('请粘贴最新的 Cookie 字符串', 'warn');
+    return;
+  }
   try{
-    const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v.trim()})});
-    toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok'); loadPool();
+    const r = await api(`/admin/accounts/${encodeURIComponent(id)}/cookies`, {method:'POST', body: JSON.stringify({cookie_header: v})});
+    closeCookieDialog();
+    toast(`Cookie 已更新（${r.cookie_count} 条）`, 'ok');
+    loadPool();
   }catch(e){ toast('更新失败：' + e.message, 'bad'); }
+}
+
+function startWebReloginFromCookieModal(){
+  const id = ($('cuAccountId')?.value || '').trim();
+  closeCookieDialog();
+  if (id && typeof startAccountWebRelogin === 'function') startAccountWebRelogin(id);
 }
 
 async function delAcc(id, label){

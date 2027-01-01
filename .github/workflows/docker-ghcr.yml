@@ -66,6 +66,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
             BUILD_SHA=${{ github.sha }}
             APT_MIRROR=deb.debian.org

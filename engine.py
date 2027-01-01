@@ -261,11 +261,41 @@ class MuseSessionUnavailable(MuseGenerationError):
     """
 
     def __init__(self, message: str, cookies: dict | None = None,
-                 cookies_exp: dict | None = None, rotated: bool = False):
+                 cookies_exp: dict | None = None, rotated: bool = False,
+                 muse_uid: str = ""):
         super().__init__(message)
         self.cookies = cookies or {}
         self.cookies_exp = cookies_exp or {}
         self.rotated = rotated
+        self.muse_uid = str(muse_uid or "")
+
+
+def _extract_session_uid(sj: dict | None) -> str:
+    """Derive a privacy-safe hashed Muse account fingerprint from /api/session JSON."""
+    if not isinstance(sj, dict):
+        return ""
+    for key in ("user_id", "userId", "account_id", "accountId", "uid", "email", "user_email", "username"):
+        val = sj.get(key)
+        if isinstance(val, (str, int)) and not isinstance(val, bool):
+            norm = str(val).strip().lower()
+            if norm:
+                return f"usr:{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:24]}"
+    for container_key in ("user", "account"):
+        sub = sj.get(container_key)
+        if not isinstance(sub, dict):
+            continue
+        for key in ("id", "user_id", "userId", "email", "username"):
+            val = sub.get(key)
+            if isinstance(val, (str, int)) and not isinstance(val, bool):
+                norm = str(val).strip().lower()
+                if norm:
+                    return f"usr:{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:24]}"
+    vm_id = sj.get("vm_id")
+    if isinstance(vm_id, (str, int)) and not isinstance(vm_id, bool):
+        norm = str(vm_id).strip().lower()
+        if norm:
+            return f"vm:{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:24]}"
+    return ""
 
 
 class MuseModelRefusalError(MuseGenerationError):
@@ -1291,12 +1321,13 @@ class MuseEngine:
             finally:
                 _close_response(r)
             cur_cookies, cur_exp = clean_auth_cookies(cur_cookies, cur_exp)
+            muse_uid = _extract_session_uid(sj)
             if sj.get("status") != "assigned":
                 status = sj.get("status")
                 raise MuseSessionUnavailable(
                     f"/api/session HTTP 200 未返回 assigned 会话（status={status}）；"
                     f"工作区暂未分配，已保留 muse.ai 轮换下发的新 cookie",
-                    cur_cookies, cur_exp, rotated)
+                    cur_cookies, cur_exp, rotated, muse_uid=muse_uid)
             vm_id = sj.get("vm_id")
             vm_state = sj.get("vm_state")
             wake_ok = False
@@ -1354,6 +1385,7 @@ class MuseEngine:
                 "one_tap_renewed": one_tap_renewed,
                 "cookies": cur_cookies,
                 "cookies_exp": cur_exp,
+                "muse_uid": muse_uid,
             }
 
     def _apply_cookies(self, page: CDP, cookies: dict, expires: dict | None = None):

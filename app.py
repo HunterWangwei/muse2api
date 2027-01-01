@@ -233,9 +233,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.22.0")
+            return str(json.load(handle).get("version") or "1.23.0")
     except Exception:
-        return "1.22.0"
+        return "1.23.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -1877,7 +1877,8 @@ def _renew_and_persist(acc_id: str, wake_vm: bool = True, force: bool = False) -
             store.update_account(acc_id, cookies=res["cookies"],
                                  cookies_exp=res.get("cookies_exp"),
                                  ok=True if res.get("ok") else acc.get("ok"),
-                                 synced_at=int(now))
+                                 synced_at=int(now),
+                                 **({"muse_uid": res["muse_uid"]} if res.get("muse_uid") else {}))
             ot_tag = " · 免密续签30天" if res.get("one_tap_renewed") else ""
             store.touch_keepalive(acc_id, True, f"会话正常{ot_tag} (VM: {res.get('vm_state') or 'RUNNING'})")
     except MuseAuthError as exc:
@@ -9066,6 +9067,8 @@ def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(
                                                 wake_vm=False, proxy=proxy)
             if checked.get("cookies"):
                 _persist_session_cookies(aid, checked["cookies"], checked.get("cookies_exp"))
+                if checked.get("muse_uid"):
+                    store.update_account(aid, muse_uid=checked["muse_uid"])
                 current_for_receipt = store.get_account(aid) or acc
                 identity = _proxy_test_identity(proxy, current_for_receipt.get("cookies"))
             result.update(ok=True, session_ok=True, workspace_status=checked.get("status"),
@@ -11492,6 +11495,9 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
                                    verified_ok: bool | None, note: str) -> dict:
     eff_label = sess.label or ("muse-" + time.strftime("%m%d-%H%M"))
     one_tap_ready = bool(cookies.get("__Host-hatch_one_tap"))
+    uid = str(getattr(sess, "muse_uid", "") or "").strip()[:64]
+    sess_val = str(cookies.get("hatch_sess") or "").strip()
+    deduplicated = False
     if sess.account_id:
         with ACCOUNT_POOL.cond:
             if sess.account_id in ACCOUNT_POOL.busy_accounts:
@@ -11499,6 +11505,15 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
             existing = store.get_account(sess.account_id)
             if not existing:
                 raise RuntimeError("目标账号不存在")
+            if hasattr(store, "find_matching_account") and (uid or sess_val):
+                conflict = store.find_matching_account(
+                    muse_uid=uid, hatch_sess=sess_val, exclude_id=sess.account_id,
+                )
+                if conflict:
+                    c_name = conflict.get("label") or conflict.get("id")
+                    raise ValueError(
+                        f"登录的账户与账号池中已有账号「{c_name}」重复，为防串号已取消覆盖，请重新登录目标账号"
+                    )
             acc = store.update_account(
                 sess.account_id,
                 cookies=cookies,
@@ -11506,6 +11521,7 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
                 ok=verified_ok,
                 note=note,
                 expiry_anchor=int(time.time()),
+                **({"muse_uid": uid} if uid else {}),
             )
             if acc is None:
                 raise RuntimeError("目标账号不存在")
@@ -11517,23 +11533,57 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
         eff_label = str(acc.get("label") or eff_label)
         mode = "updated"
     else:
-        acc = store.add_account(
-            cookies,
-            label=eff_label,
-            cookies_exp=expires,
-            proxy=sess.proxy,
-            groups=sess.groups,
+        matched = (
+            store.find_matching_account(muse_uid=uid, hatch_sess=sess_val)
+            if hasattr(store, "find_matching_account") and (uid or sess_val)
+            else None
         )
-        acc_id = acc["id"]
-        if verified_ok is True:
-            store.mark(acc_id, True, note)
+        if matched:
+            mid = str(matched["id"])
+            with ACCOUNT_POOL.cond:
+                if mid in ACCOUNT_POOL.busy_accounts:
+                    m_name = matched.get("label") or mid
+                    raise ValueError(
+                        f"检测到与已有账号「{m_name}」为同一账户，且该账号正在执行任务，请稍后重试"
+                    )
+                acc = store.update_account(
+                    mid,
+                    cookies=cookies,
+                    cookies_exp=expires,
+                    ok=verified_ok,
+                    note=f"{note}（自动去重原位更新）",
+                    expiry_anchor=int(time.time()),
+                    **({"muse_uid": uid} if uid else {}),
+                )
+                if acc is None:
+                    raise RuntimeError("目标账号不存在")
+                _PROXY_TEST_RECEIPTS.pop(mid, None)
+                if hasattr(engine, "_last_http_renew"):
+                    engine._last_http_renew.pop(mid, None)
+                store.clear_circuit_breaker(mid)
+            acc_id = mid
+            eff_label = str(acc.get("label") or matched.get("label") or eff_label)
+            mode = "updated"
+            deduplicated = True
         else:
-            store.update_account(acc_id, ok=verified_ok, note=note)
-        acc = store.get_account(acc_id) or acc
-        mode = "created"
+            acc = store.add_account(
+                cookies,
+                label=eff_label,
+                cookies_exp=expires,
+                proxy=sess.proxy,
+                groups=sess.groups,
+                muse_uid=uid or None,
+            )
+            acc_id = acc["id"]
+            if verified_ok is True:
+                store.mark(acc_id, True, note)
+            else:
+                store.update_account(acc_id, ok=verified_ok, note=note)
+            acc = store.get_account(acc_id) or acc
+            mode = "created"
     _record_audit(
         "login_session_imported",
-        f"mode={mode}, cookies={len(cookies)}, verified={verified_ok}",
+        f"mode={mode}, dedup={deduplicated}, cookies={len(cookies)}, verified={verified_ok}",
         target=acc_id,
     )
     _publish_admin_event("account_updated", {"action": "web_login_import", "account_id": acc_id})
@@ -11541,6 +11591,7 @@ def _finalize_login_import_account(sess, cookies: dict, expires: dict,
         "id": acc_id,
         "label": eff_label,
         "mode": mode,
+        "deduplicated": deduplicated,
         "cookie_count": len(cookies),
         "expires_at": acc.get("expires_at"),
         "one_tap_ready": one_tap_ready,
@@ -11633,14 +11684,14 @@ const TR={
       connecting:'连接中…',starting:'正在启动…',ready:'等待登录',importing:'正在验证导入…',imported:'✓ 导入成功',
       cancelled:'已取消',expired:'已超时',error:'发生错误',back:'返回管理台',okTitle:'账号已自动导入成功！',
       label:'账号标签',id:'账号 ID',cookies:'Cookie 条数',onetap:'免密续签',readyTxt:'已就绪',noneTxt:'未获取',
-      note:'验证状态',confirmCancel:'确定取消本次登录导入并销毁临时浏览器会话？',connErr:'连接断开，正在重连…',superseded:'已在其他标签页打开此登录会话',closeTab:'可以关闭此页面。'},
+      note:'验证状态',dedupNote:'已识别为同一账户，已自动原位更新原账号（未重复导入）',confirmCancel:'确定取消本次登录导入并销毁临时浏览器会话？',connErr:'连接断开，正在重连…',superseded:'已在其他标签页打开此登录会话',closeTab:'可以关闭此页面。'},
   en:{title:'muse2api Web Login Import',refresh:'Refresh Frame',reload:'Reload Page',home:'Back to muse.ai',check:'Check & Import Now',cancel:'Cancel & Close',
       ph:'Type or paste email, OTP code, or text here, then click Send…',send:'Send Text',enter:'Send Enter',
       tip:'Click the canvas to interact (email OTP login is recommended). Once signed in, httpOnly cookies are captured and imported automatically.',
       connecting:'Connecting…',starting:'Starting…',ready:'Waiting for login',importing:'Verifying & importing…',imported:'✓ Imported',
       cancelled:'Cancelled',expired:'Expired',error:'Error',back:'Back to Admin',okTitle:'Account imported automatically!',
       label:'Label',id:'Account ID',cookies:'Cookies',onetap:'One-Tap',readyTxt:'Ready',noneTxt:'Not set',
-      note:'Status',confirmCancel:'Cancel this login import session and close the temporary browser context?',connErr:'Disconnected, reconnecting…',superseded:'Session opened in another tab',closeTab:'You may close this tab.'}
+      note:'Status',dedupNote:'Matched an existing account; updated it in place without creating a duplicate.',confirmCancel:'Cancel this login import session and close the temporary browser context?',connErr:'Disconnected, reconnecting…',superseded:'Session opened in another tab',closeTab:'You may close this tab.'}
 };
 const t=k=>(TR[LANG]&&TR[LANG][k])||TR.zh[k]||k;
 document.documentElement.lang=LANG==='en'?'en':'zh-CN';
@@ -11685,6 +11736,7 @@ function applyStatus(s){
         `<span>${esc(t('cookies'))}</span><b>${esc(r.cookie_count||0)}</b>`+
         `<span>${esc(t('onetap'))}</span><b>${esc(r.one_tap_ready?t('readyTxt'):t('noneTxt'))}</b>`+
         `<span>${esc(t('note'))}</span><span>${esc(r.note||'—')}</span></div>`+
+        (r.deduplicated?`<p style="color:#fbbf24;font-size:12px;margin-top:10px">${esc(t('dedupNote'))}</p>`:'')+
         `<p>${esc(t('closeTab'))}</p><div style="margin-top:14px"><a class="btn" href="/admin">${esc(t('back'))}</a></div>`;
     }else{
       card.innerHTML=`<h2>${esc(t(s.status)||s.status)}</h2><p>${esc(s.error||'')}</p><div style="margin-top:14px"><a class="btn" href="/admin">${esc(t('back'))}</a></div>`;
@@ -12789,6 +12841,7 @@ def _probe_account_sync(aid: str, check_quota: bool = False) -> dict:
                 cookies_exp=res["cookies_exp"],
                 ok=probe_ok,
                 synced_at=int(time.time()),
+                **({"muse_uid": res["muse_uid"]} if res.get("muse_uid") else {}),
             )
             vm_state = res.get("vm_state") or "RUNNING"
             ot_note = "免密续签30天 · " if res.get("one_tap_renewed") else ""

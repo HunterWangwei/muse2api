@@ -382,15 +382,17 @@ def test_auto_cookie_detection_and_import_flows():
                     _a["consecutive_failures"] = 5
                     _a["circuit_open_until"] = int(time.time()) + 60
                     _a["circuit_reason"] = "test"
+            s5_secret = "s5_fresh_secret_123"
+            s5_cookies = [dict(c, value=s5_secret) if c.get("name") == "hatch_sess" else dict(c) for c in raw_cookies]
             s5 = li.LoginImportSession(account_id=eid, label="ignored", verify_fn=None, import_fn=app_mod._finalize_login_import_account)
             s5.status = "ready"
-            t5 = _attach_cookie_ws(s5, raw_cookies)
+            t5 = _attach_cookie_ws(s5, s5_cookies)
             try:
                 assert s5.check_and_import(force_on_transient=True) is True
                 assert s5.result["mode"] == "updated" and s5.result["id"] == eid
                 assert eid not in app_mod._PROXY_TEST_RECEIPTS
                 updated = st.get_account(eid)
-                assert updated["cookies"]["hatch_sess"] == raw_secret
+                assert updated["cookies"]["hatch_sess"] == s5_secret
                 assert updated["circuit_open_until"] == 0
                 assert updated["consecutive_failures"] == 0
             finally:

@@ -70,6 +70,11 @@ function renderWebLoginProxySelect(){
 function resetWebLoginUi(){
   if (_wlPollTimer) { clearTimeout(_wlPollTimer); _wlPollTimer = null; }
   _wlSessionId = '';
+  if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+  _poolReloginSid = '';
+  _poolReloginUrl = '';
+  _poolReloginLabel = '';
+  if ($('poolReloginStrip')) { $('poolReloginStrip').style.display = 'none'; $('poolReloginStrip').innerHTML = ''; }
   if ($('wlLinkBox')) $('wlLinkBox').style.display = 'none';
   if ($('wlLinkUrl')) $('wlLinkUrl').value = '';
   if ($('wlOpenLink')) $('wlOpenLink').href = '#';
@@ -167,7 +172,10 @@ async function pollWebLoginSession(sid, myGen, errCount = 0){
       _wlSessionId = '';
       if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
-      toast(`✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`, 'ok');
+      const msg = (s.result && s.result.deduplicated)
+        ? `✓ 已识别为同一账户，已自动原位更新：${s.result?.label || s.result?.id || ''}`
+        : `✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`;
+      toast(msg, 'ok');
       if (typeof loadPool === 'function') loadPool();
       loadActiveWebLoginSessions();
       return;
@@ -276,4 +284,159 @@ async function cancelWebLoginImport(){
 
 function copyWebLoginUrl(){
   if (typeof copyEl === 'function') copyEl('wlLinkUrl');
+}
+
+/* ================= 账号池一键网页重登录（原位更新） ================= */
+let _poolReloginSid = '';
+let _poolReloginTimer = null;
+let _poolReloginUrl = '';
+let _poolReloginLabel = '';
+
+function hidePoolReloginStrip(){
+  if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+  _poolReloginSid = '';
+  _poolReloginUrl = '';
+  _poolReloginLabel = '';
+  const strip = $('poolReloginStrip');
+  if (strip) {
+    strip.style.display = 'none';
+    strip.innerHTML = '';
+  }
+}
+
+function copyPoolReloginUrl(){
+  if (_poolReloginUrl && typeof copyText === 'function') {
+    copyText(_poolReloginUrl);
+  }
+}
+
+function _renderPoolReloginStrip(s, inheritedProxy){
+  const strip = $('poolReloginStrip');
+  if (!strip || !s) return;
+  const isEn = LANG === 'en';
+  const ttl = Math.max(0, Number(s.ttl_left || 0));
+  const mm = String(Math.floor(ttl / 60)).padStart(2, '0');
+  const ss = String(ttl % 60).padStart(2, '0');
+  const label = _poolReloginLabel || s.label || s.account_id || '';
+  const pxBadge = inheritedProxy
+    ? ` <span class="badge info">${isEn ? 'Inherited proxy' : '已沿用原代理'}</span>`
+    : '';
+  if (s.status === 'error') {
+    strip.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">` +
+      `<span><span class="badge bad">${isEn ? 'Re-login failed' : '重登录失败'}</span> <b>${esc(label)}</b> · ${esc(s.error || '')}</span>` +
+      `<button type="button" class="ghost mini" onclick="hidePoolReloginStrip()">${isEn ? 'Close' : '关闭'}</button></div>`;
+    strip.style.display = '';
+    return;
+  }
+  const safeHref = /^https?:\/\//i.test(_poolReloginUrl) || _poolReloginUrl.startsWith('/') ? esc(_poolReloginUrl) : '#';
+  strip.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">` +
+    `<span><span class="badge warn">${s.status === 'importing' ? (isEn ? 'Verifying…' : '正在验证…') : (isEn ? 'Waiting for re-login' : '等待网页重登录')}</span> ` +
+    `<b>${esc(label)}</b>${pxBadge} <span class="mono" style="color:var(--muted)">${mm}:${ss}</span></span>` +
+    `<span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">` +
+    `<a class="btnlike" style="padding:4px 8px;font-size:11px" href="${safeHref}" target="_blank" rel="noopener noreferrer">${isEn ? 'Open login page ↗' : '打开登录页 ↗'}</a>` +
+    `<button type="button" class="ghost mini" onclick="copyPoolReloginUrl()">${isEn ? 'Copy link' : '复制链接'}</button>` +
+    `<button type="button" class="danger mini" onclick="cancelPoolRelogin()">${isEn ? 'Cancel' : '取消'}</button>` +
+    `</span></div>`;
+  strip.style.display = '';
+}
+
+async function pollPoolRelogin(sid, myGen, inheritedProxy, errCount = 0){
+  if (!sid || sid !== _poolReloginSid) return;
+  if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+  let nextErr = errCount;
+  try{
+    const d = await api('/admin/login-sessions/' + encodeURIComponent(sid));
+    if (sid !== _poolReloginSid || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = 0;
+    const s = d && d.session;
+    if (!s) return;
+    if (s.status === 'imported') {
+      const label = (s.result && s.result.label) || _poolReloginLabel || sid;
+      hidePoolReloginStrip();
+      toast(`✓ 已自动更新账号「${label}」的 Cookie（未重复导入）`, 'ok');
+      if (typeof loadPool === 'function') loadPool();
+      loadActiveWebLoginSessions();
+      return;
+    }
+    if (s.status === 'error') {
+      if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+      _poolReloginSid = '';
+      _renderPoolReloginStrip(s, inheritedProxy);
+      toast('网页重登录失败：' + (s.error || ''), 'bad');
+      loadActiveWebLoginSessions();
+      return;
+    }
+    if (s.status === 'cancelled' || s.status === 'expired') {
+      const expired = s.status === 'expired';
+      hidePoolReloginStrip();
+      if (expired) toast('网页重登录会话已过期，请重新点击「重登录」', 'warn');
+      loadActiveWebLoginSessions();
+      return;
+    }
+    _renderPoolReloginStrip(s, inheritedProxy);
+  }catch(e){
+    if (sid !== _poolReloginSid || (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen)) return;
+    nextErr = errCount + 1;
+    const msg = String((e && e.message) || '');
+    if (/HTTP (401|403|404|410)\b/i.test(msg) || nextErr >= 5) {
+      hidePoolReloginStrip();
+      return;
+    }
+  }
+  _poolReloginTimer = setTimeout(() => pollPoolRelogin(sid, myGen, inheritedProxy, nextErr), 2000);
+}
+
+async function startAccountWebRelogin(aid){
+  if (!aid) return;
+  const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  const acc = (typeof accounts !== 'undefined' && Array.isArray(accounts))
+    ? accounts.find(a => String(a.id) === String(aid))
+    : null;
+  const targetLabel = acc ? (acc.label || acc.id) : String(aid);
+  try{
+    const r = await api('/admin/login-sessions', {
+      method: 'POST',
+      body: JSON.stringify({account_id: String(aid)}),
+    });
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    if (_poolReloginTimer) { clearTimeout(_poolReloginTimer); _poolReloginTimer = null; }
+    const s = r.session || {};
+    _poolReloginSid = s.id || '';
+    _poolReloginLabel = targetLabel;
+    const rel = r.import_path || ('/login-import/' + encodeURIComponent(r.token || ''));
+    _poolReloginUrl = /^https?:\/\//i.test(r.import_url || '') ? r.import_url : (location.origin + rel);
+    const inherited = Boolean(r.inherited_proxy);
+    _renderPoolReloginStrip(s, inherited);
+    loadActiveWebLoginSessions();
+    const win = window.open(_poolReloginUrl, '_blank', 'noopener,noreferrer');
+    if (!win) {
+      toast('浏览器拦截了新标签弹窗，请点击账号池上方「打开登录页」', 'warn');
+    } else if (inherited) {
+      toast('已沿用该账号代理并打开 muse.ai 重登录页', 'ok');
+    } else {
+      toast('已打开 muse.ai 网页重登录页，登录后将自动覆写原账号 Cookie', 'ok');
+    }
+    if (_poolReloginSid) {
+      _poolReloginTimer = setTimeout(() => pollPoolRelogin(_poolReloginSid, myGen, inherited), 2000);
+    }
+  }catch(e){
+    if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
+    toast('启动网页重登录失败：' + e.message, 'bad');
+  }
+}
+
+async function cancelPoolRelogin(){
+  const sid = _poolReloginSid;
+  if (!sid) {
+    hidePoolReloginStrip();
+    return;
+  }
+  try{
+    await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
+    hidePoolReloginStrip();
+    toast('已取消当前网页重登录会话', 'ok');
+    loadActiveWebLoginSessions();
+  }catch(e){
+    toast('取消失败：' + e.message, 'bad');
+  }
 }

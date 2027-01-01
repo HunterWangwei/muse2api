@@ -443,7 +443,8 @@ class Store:
                     proxy: dict | None = None,
                     groups: list[str] | str | None = None,
                     priority: int = 0,
-                    preferred_kinds: list[str] | None = None) -> dict:
+                    preferred_kinds: list[str] | None = None,
+                    muse_uid: str | None = None) -> dict:
         with _LOCK:
             aid = uuid.uuid4().hex[:12]
             ck, exp = clean_auth_cookies(cookies, cookies_exp)
@@ -455,6 +456,7 @@ class Store:
                    "groups": normalize_groups(groups),
                    "priority": _safe_int(priority, 0, min_val=-10, max_val=100),
                    "preferred_kinds": list(dict.fromkeys(pref)),
+                   "muse_uid": str(muse_uid or "").strip()[:64],
                    "enabled": True, "created_at": now,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
@@ -525,6 +527,7 @@ class Store:
                 item["priority"] = _safe_int(a.get("priority"), 0)
                 pk_raw = a.get("preferred_kinds")
                 item["preferred_kinds"] = list(pk_raw) if isinstance(pk_raw, list) else []
+                item["has_muse_uid"] = bool(a.get("muse_uid"))
                 out.append(item)
             return out
 
@@ -1191,6 +1194,10 @@ class Store:
                         pref = [str(x).strip().lower() for x in kw["preferred_kinds"]
                                 if str(x).strip().lower() in ("chat", "image", "video")]
                         kw["preferred_kinds"] = list(dict.fromkeys(pref))
+                    if "muse_uid" in kw:
+                        uid_norm = str(kw.pop("muse_uid") or "").strip()[:64]
+                        if uid_norm:
+                            a["muse_uid"] = uid_norm
                     for k, v in kw.items():
                         if v is not None or k == "ok":
                             a[k] = copy.deepcopy(v)
@@ -1205,6 +1212,27 @@ class Store:
                     _write(self.cfg.accounts_file, self.accounts)
                     return copy.deepcopy(a)
         return None
+
+    def find_matching_account(self, *, muse_uid: str = "", hatch_sess: str = "",
+                              exclude_id: str | None = None) -> dict | None:
+        """Find an existing account matching the same Muse identity hash or session cookie."""
+        uid = str(muse_uid or "").strip()
+        sv = str(hatch_sess or "").strip()
+        with _LOCK:
+            if uid:
+                for a in self.accounts:
+                    if a.get("id") == exclude_id:
+                        continue
+                    if str(a.get("muse_uid") or "").strip() == uid:
+                        return copy.deepcopy(a)
+            if sv:
+                for a in self.accounts:
+                    if a.get("id") == exclude_id:
+                        continue
+                    ck = a.get("cookies") if isinstance(a.get("cookies"), dict) else {}
+                    if str(ck.get("hatch_sess") or "").strip() == sv:
+                        return copy.deepcopy(a)
+            return None
 
     def snapshot_accounts(self) -> list[dict]:
         """Thread-safe deep snapshot of accounts list."""

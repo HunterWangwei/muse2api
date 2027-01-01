@@ -1,15 +1,15 @@
 {
-  "version": "1.22.0",
+  "version": "1.23.0",
   "updated_at": "2027-01-01",
   "repo": "https://github.com/hetun925/muse2api",
   "highlights": [
-    "1.22.0 功能与修复版本：新增「智能网页重登继承与活跃会话面板」和「实时账号池容量与 24h 视频槽位预测」，并完成 3 轮全站底层基础设施、管理接口与分析统计/工具脚本缺陷修复，保持向后兼容。",
-    "新功能（v1.22.0）：1) POST /admin/login-sessions 支持按 account_id 自动继承目标账号标签、分组与已绑定代理（可通过 proxy_mode=direct 或显式 proxy_id 覆盖），方式四新增目标账号下拉与活跃登录会话管理列表（支持实时倒计时与单条取消）；2) 新增 GET /admin/pool/capacity 与账号池容量条，实时展示对话/生图/视频可用账号数、24h 视频槽位余量、冷却/熔断下次恢复时间及按分组容量分布。",
-    "缺陷修复（R1–R3）：proxy.py normalize_server 拦截非字符串与畸形 IPv6/zone-id 并规范化输出，cdp.py 新增 _safe_timeout 加固构造/send/pump 超时防护（拦截 bool/NaN/Inf/负值），thumbnails.py generate_contact_sheet 安全校验行列数；app.py EstimateRequest 拒收布尔 n/duration，admin_analytics/export_analytics 安全钳制 days 并拒绝未知 format，admin_summary 与 admin_self_check 安全解析异常 expires_at，_contact_sheet_for_media 与 admin_media 安全处理布尔与异常时间戳；store.py get_analytics 加固损坏统计数据与非有限延迟采样，tools/mailtm_otp.py 修复倒计时混用 time.monotonic() 与 time.time() 导致的负数显示问题。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
+    "1.23.0 功能发布：上线账号池「一键网页重登录（方案 A）」、基于 /api/session 指纹的自动防重复与防串号机制，以及 GitHub Actions Docker BuildKit 缓存加速，保持向后兼容。",
+    "一键网页重登录与防重复：账号失效/过期/缺 Cookie 时，账号池行内直接高亮显示「重登录」按钮（健康账号位于「···」菜单，顶部过期提醒条与更新 Cookie 弹窗均提供快捷入口）；自动继承目标账号代理、标签与分组，跳转 muse.ai 登录后自动抓回 httpOnly Cookie 并原位覆写原账号。新增 _extract_session_uid（SHA-256 脱敏哈希指纹）与 Store.find_matching_account：重登录误登其他已有账号时拦截提示防串号，普通导入命中同一账号时自动原位更新避免重复入库。",
+    "云端构建加速：.github/workflows/docker-ghcr.yml 启用 BuildKit GitHub Actions 缓存（cache-from/cache-to: type=gha,mode=max），显著缩短后续镜像构建与推送耗时。浏览器扩展仍为 1.0.4（如需升级请在各浏览器配置中手动重新加载），油猴脚本仍为 1.1.3。"
   ],
   "highlights_en": [
-    "1.22.0 feature & fix release: introduces Smart Web Re-Login Inheritance with an Active Sessions panel and Real-Time Pool Capacity & 24h Video Slot Forecasting, plus 3 rounds of full-site audit fixes across core infra, admin endpoints, analytics, and CLI tooling with backward compatibility.",
-    "New features (v1.22.0): 1) POST /admin/login-sessions with account_id inherits target label, groups, and bound proxy (override with proxy_mode=direct or explicit proxy_id), paired with a target-account selector and active session console (countdown & per-session cancel) in Option 4; 2) GET /admin/pool/capacity and the pool capacity strip show live chat/image/video readiness, remaining 24h video slots, next cooldown/circuit recovery time, and per-group breakdown.",
-    "Bug fixes (R1–R3): proxy.py normalize_server rejects non-strings and malformed IPv6/zone-id hosts and canonicalizes IPv6; cdp.py adds _safe_timeout for init/send/pump (rejecting bool/NaN/Inf/negative values); thumbnails.py generate_contact_sheet validates grid dims; app.py EstimateRequest rejects bool n/duration, admin_analytics/export_analytics clamp days and reject unknown format, admin_summary and admin_self_check guard corrupt expires_at, and _contact_sheet_for_media/admin_media guard bool/corrupt timestamps; store.py get_analytics hardens corrupt metrics and non-finite latency samples; tools/mailtm_otp.py fixes the monotonic-vs-epoch negative countdown bug. Extension stays 1.0.4 (reload manually in every browser profile if needed) and userscript stays 1.1.3."
+    "1.23.0 feature release: adds one-click Account Pool Web Re-Login (Option A), /api/session identity-fingerprint deduplication and cross-account protection, and GitHub Actions Docker BuildKit caching with full backward compatibility.",
+    "One-click Web Re-Login & deduplication: invalid/expired/missing-cookie rows highlight a direct Re-login button (healthy rows keep Web re-login in the menu; expiration banner and Update Cookie modal include shortcuts), inheriting bound proxy, label, and groups while overwriting the target account in place after login. Adds hashed _extract_session_uid and Store.find_matching_account to block cross-account overwrites during re-login and automatically update existing accounts on duplicate new imports.",
+    "Faster cloud builds: .github/workflows/docker-ghcr.yml enables BuildKit GHA cache (cache-from/cache-to: type=gha,mode=max) to accelerate subsequent image builds. Extension stays 1.0.4 (reload manually in every browser profile if needed) and userscript stays 1.1.3."
   ]
 }

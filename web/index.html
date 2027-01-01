@@ -336,6 +336,23 @@
   </div>
 </dialog>
 
+<dialog id="cookieUpdateDialog" class="proxy-dialog" aria-labelledby="cuTitle">
+  <form id="cookieUpdateForm" onsubmit="event.preventDefault();saveCookieDialog()">
+    <h2 id="cuTitle">更新账号 Cookie</h2>
+    <input type="hidden" id="cuAccountId">
+    <p class="hint" style="margin:0 0 10px">目标账号：<b id="cuAccLabel"></b></p>
+    <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg2)">
+      <button type="button" class="primary-lg" style="width:100%;font-size:13px;padding:9px 12px" onclick="startWebReloginFromCookieModal()">🌐 跳转 muse.ai 网页重登录（自动获取并原位更新）</button>
+    </div>
+    <label for="cuCookieInput">或手动粘贴该账号最新的 Cookie 字符串</label>
+    <textarea id="cuCookieInput" rows="4" placeholder="或手动粘贴该账号最新的 Cookie 字符串…" autocomplete="off" spellcheck="false"></textarea>
+    <div class="proxy-actions">
+      <button type="button" class="ghost" onclick="closeCookieDialog()">取消</button>
+      <button type="submit">保存 Cookie</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="batchApiKeyDialog" class="proxy-dialog" aria-labelledby="batchAkTitle" style="max-width:520px;width:92vw">
   <form id="batchAkForm" onsubmit="event.preventDefault();submitBatchApiKeys()">
     <h2 id="batchAkTitle">批量生成子 API Key</h2>
