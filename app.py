@@ -129,18 +129,43 @@ class _RingBufferLogHandler(logging.Handler):
 if not any(isinstance(h, _RingBufferLogHandler) for h in log.handlers):
     log.addHandler(_RingBufferLogHandler())
 
+def _env_int_safe(name: str, default: int, *, min_val: int = 0) -> int:
+    raw = str(os.environ.get(name, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        return default
+    return max(min_val, val)
+
+
+def _env_float_safe(name: str, default: float, *, min_val: float = 0.0) -> float:
+    import math as _math
+    raw = str(os.environ.get(name, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    if not _math.isfinite(val):
+        return default
+    return max(min_val, val)
+
+
 # Muse media-backend outages ("视频服务过载（503）") are retried; see _run_generation_locked.
-BUSY_RETRIES = max(0, int(os.environ.get("MUSE2API_BUSY_RETRIES", "3")))
-QUOTA_RETRIES = max(1, int(os.environ.get("MUSE2API_QUOTA_RETRIES", "4")))
-DELIVERY_RETRIES = max(0, int(os.environ.get("MUSE2API_DELIVERY_RETRIES", "1")))
-BUSY_RETRY_DELAY = max(0.0, float(os.environ.get("MUSE2API_BUSY_RETRY_DELAY", "20")))
-BUSY_RETRY_MIN_REMAINING = max(0.0, float(os.environ.get("MUSE2API_BUSY_RETRY_MIN_REMAINING", "180")))
+BUSY_RETRIES = _env_int_safe("MUSE2API_BUSY_RETRIES", 3, min_val=0)
+QUOTA_RETRIES = _env_int_safe("MUSE2API_QUOTA_RETRIES", 4, min_val=1)
+DELIVERY_RETRIES = _env_int_safe("MUSE2API_DELIVERY_RETRIES", 1, min_val=0)
+BUSY_RETRY_DELAY = _env_float_safe("MUSE2API_BUSY_RETRY_DELAY", 20.0, min_val=0.0)
+BUSY_RETRY_MIN_REMAINING = _env_float_safe("MUSE2API_BUSY_RETRY_MIN_REMAINING", 180.0, min_val=0.0)
 # While muse.ai is overloaded a failed video turn costs 6-7 minutes before it says so.
 # For a while after any overload reply, video tasks run on two accounts at once and the
 # first finished video wins; the other attempt is cancelled.
 VIDEO_HEDGE = os.environ.get("MUSE2API_VIDEO_HEDGE", "1") != "0"
-VIDEO_HEDGE_WINDOW = max(0.0, float(os.environ.get("MUSE2API_VIDEO_HEDGE_WINDOW", "1200")))
-VIDEO_HEDGE_LEASE_TIMEOUT = max(0.1, float(os.environ.get("MUSE2API_VIDEO_HEDGE_LEASE_TIMEOUT", "5")))
+VIDEO_HEDGE_WINDOW = _env_float_safe("MUSE2API_VIDEO_HEDGE_WINDOW", 1200.0, min_val=0.0)
+VIDEO_HEDGE_LEASE_TIMEOUT = _env_float_safe("MUSE2API_VIDEO_HEDGE_LEASE_TIMEOUT", 5.0, min_val=0.1)
 _OVERLOAD_LOCK = threading.Lock()
 _last_overload = 0.0
 
@@ -165,8 +190,15 @@ def _seed_overload_from_tasks(tasks, now: float | None = None):
         text = f"{task.get('error') or ''} {task.get('last_error') or ''}"
         if "媒体服务暂时不可用" not in text:
             continue
+        raw_ts = task.get("updated_at")
+        if raw_ts is None or isinstance(raw_ts, bool):
+            continue
         try:
-            newest = max(newest, float(task.get("updated_at") or 0))
+            import math as _math
+            ts_val = float(raw_ts)
+            if not _math.isfinite(ts_val):
+                continue
+            newest = max(newest, ts_val)
         except (TypeError, ValueError):
             continue
     age = now - newest
@@ -191,9 +223,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.21.2")
+            return str(json.load(handle).get("version") or "1.21.3")
     except Exception:
-        return "1.21.2"
+        return "1.21.3"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3906,7 +3938,10 @@ def _s3_validate_fields(cfg_like: dict) -> None:
     if pub_base:
         if any(ch.isspace() for ch in pub_base):
             raise HTTPException(400, "公开 CDN URL 前缀包含非法空白字符")
-        parsed_pub = urlsplit(pub_base)
+        try:
+            parsed_pub = urlsplit(pub_base)
+        except ValueError:
+            raise HTTPException(400, "S3 公开访问地址格式无效") from None
         if parsed_pub.scheme not in ("http", "https") or not parsed_pub.hostname:
             raise HTTPException(400, "公开 CDN URL 前缀仅支持 http:// 或 https://")
         if parsed_pub.username is not None or parsed_pub.password is not None:
@@ -10147,7 +10182,7 @@ def serve_media_share_link(token: str, request: Request = None):
 
 @app.get("/admin/requests")
 def admin_requests(limit: int = 50, status: str = "", q: str = "", _=Depends(auth_readonly)):
-    safe_limit = max(1, min(int(limit or 50), 100))
+    safe_limit = 50 if isinstance(limit, bool) else max(1, min(int(limit or 50), 100))
     st_filter = str(status or "").strip()
     kw = str(q or "").strip().lower()
     with _REQ_TRACE_LOCK:
@@ -10406,7 +10441,10 @@ def _validate_node_base_url(raw_url: str) -> str:
         return ""
     if any(ch.isspace() for ch in raw):
         raise HTTPException(400, "节点 Base URL 包含非法空白或控制字符")
-    parsed = urlsplit(raw)
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        raise HTTPException(400, "节点 Base URL 格式无效") from None
     if parsed.username is not None or parsed.password is not None:
         raise HTTPException(400, "节点 Base URL 不允许内嵌账号密码，请使用 API Key 字段")
     return _s3_validate_endpoint(raw).rstrip("/")
@@ -11657,11 +11695,19 @@ def _norm_host_port(netloc: str, scheme: str) -> str:
 
 
 def _ws_origin_allowed(websocket: WebSocket) -> bool:
-    origin = str(websocket.headers.get("origin") or "").strip()
+    raw_origin = str(websocket.headers.get("origin") or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_origin):
+        return False
+    origin = raw_origin.strip()
     if not origin:
         return True
+    if any(ch.isspace() for ch in origin):
+        return False
     from urllib.parse import urlsplit
-    po = urlsplit(origin)
+    try:
+        po = urlsplit(origin)
+    except ValueError:
+        return False
     if po.scheme not in ("http", "https") or not po.netloc:
         return False
     host = str(websocket.headers.get("host") or "").strip().lower()

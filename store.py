@@ -453,7 +453,7 @@ class Store:
                    "cookies_exp": exp, "expires_at": account_expiry(exp, now),
                    "expiry_anchor": None,
                    "groups": normalize_groups(groups),
-                   "priority": max(-10, min(100, int(priority or 0))),
+                   "priority": _safe_int(priority, 0, min_val=-10, max_val=100),
                    "preferred_kinds": list(dict.fromkeys(pref)),
                    "enabled": True, "created_at": now,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
@@ -983,17 +983,18 @@ class Store:
                 ]
                 hist.append(1 if ok else 0)
                 a["health_history"] = hist[-10:]
+                lat_safe = _safe_int(latency_ms, 0, min_val=0)
                 evs = list(a.get("health_events") or [])
                 evs.append({
                     "ts": now,
                     "ok": bool(ok),
-                    "latency_ms": int(latency_ms or 0),
+                    "latency_ms": lat_safe,
                     "reason": ("" if ok else str(reason or ""))[:140],
                 })
                 a["health_events"] = evs[-10:]
-                if latency_ms is not None and latency_ms > 0:
+                if lat_safe > 0:
                     prev_lat = float(a.get("avg_latency_ms") or 0)
-                    a["avg_latency_ms"] = int(round(latency_ms if prev_lat <= 0 else (prev_lat * 0.7 + latency_ms * 0.3)))
+                    a["avg_latency_ms"] = int(round(lat_safe if prev_lat <= 0 else (prev_lat * 0.7 + lat_safe * 0.3)))
                 if ok:
                     a["consecutive_failures"] = 0
                     a["circuit_open_until"] = 0
@@ -1185,7 +1186,7 @@ class Store:
                     if "groups" in kw and kw["groups"] is not None:
                         kw["groups"] = normalize_groups(kw["groups"])
                     if "priority" in kw and kw["priority"] is not None:
-                        kw["priority"] = max(-10, min(100, int(kw["priority"])))
+                        kw["priority"] = _safe_int(kw["priority"], int(a.get("priority") or 0), min_val=-10, max_val=100)
                     if "preferred_kinds" in kw and kw["preferred_kinds"] is not None:
                         pref = [str(x).strip().lower() for x in kw["preferred_kinds"]
                                 if str(x).strip().lower() in ("chat", "image", "video")]
@@ -1419,15 +1420,15 @@ class Store:
                 "allowed_models": list(dict.fromkeys(str(x).strip() for x in (allowed_models or []) if str(x).strip())),
                 "allowed_endpoints": list(dict.fromkeys(str(x).strip().lower() for x in (allowed_endpoints or []) if str(x).strip().lower() in ("chat", "image", "video"))),
                 "allowed_ips": list(dict.fromkeys(str(x).strip() for x in (allowed_ips or []) if str(x).strip())),
-                "rpm_limit": max(0, int(rpm_limit or 0)),
-                "daily_limit": max(0, int(daily_limit or 0)),
-                "monthly_limit": max(0, int(monthly_limit or 0)),
-                "total_limit": max(0, int(total_limit or 0)),
-                "max_concurrency": max(0, int(max_concurrency or 0)),
-                "credit_limit": max(0, int(credit_limit or 0)),
+                "rpm_limit": _safe_int(rpm_limit, 0, min_val=0),
+                "daily_limit": _safe_int(daily_limit, 0, min_val=0),
+                "monthly_limit": _safe_int(monthly_limit, 0, min_val=0),
+                "total_limit": _safe_int(total_limit, 0, min_val=0),
+                "max_concurrency": _safe_int(max_concurrency, 0, min_val=0),
+                "credit_limit": _safe_int(credit_limit, 0, min_val=0),
                 "credits_used": 0,
                 "default_callback_url": str(default_callback_url or "").strip()[:500],
-                "expires_at": int(expires_at) if (expires_at is not None and int(expires_at) > 0) else None,
+                "expires_at": (_safe_int(expires_at, 0, min_val=0) or None) if expires_at is not None else None,
                 "daily_date": "",
                 "daily_count": 0,
                 "monthly_ym": "",
@@ -2943,11 +2944,9 @@ class Store:
         if not clean_prompt:
             raise ValueError("模板提示词不能为空")
         dur_val: int | None = None
-        if duration is not None and str(duration).strip() != "":
-            try:
-                dur_val = max(4, min(30, int(duration)))
-            except (TypeError, ValueError):
-                dur_val = None
+        if duration is not None and not isinstance(duration, bool) and str(duration).strip() != "":
+            dv = _safe_int(duration, 0, min_val=0)
+            dur_val = max(4, min(30, dv)) if dv > 0 else None
         with _LOCK:
             if len(self.templates) >= 200:
                 raise ValueError("自定义模板数量已达上限 (200)")
@@ -2995,13 +2994,12 @@ class Store:
                 if "size" in kw and kw["size"] is not None:
                     t["size"] = str(kw["size"]).strip()[:20]
                 if "duration" in kw:
-                    if kw["duration"] is None or str(kw["duration"]).strip() == "":
+                    raw_d = kw["duration"]
+                    if raw_d is None or isinstance(raw_d, bool) or str(raw_d).strip() == "":
                         t["duration"] = None
                     else:
-                        try:
-                            t["duration"] = max(4, min(30, int(kw["duration"])))
-                        except (TypeError, ValueError):
-                            t["duration"] = None
+                        dv = _safe_int(raw_d, 0, min_val=0)
+                        t["duration"] = max(4, min(30, dv)) if dv > 0 else None
                 if "tags" in kw and kw["tags"] is not None:
                     t["tags"] = normalize_groups(kw["tags"])
                 t["updated_at"] = int(time.time())

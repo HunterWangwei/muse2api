@@ -997,6 +997,25 @@ const I18N_EN = {
   "覆盖导入将替换现有账号/密钥/代理/收藏配置，确定继续？": "Replace import will overwrite existing accounts, keys, proxies, and favorites. Continue?",
   "将本地尚未同步的媒体文件补传至已启用的 S3/R2（单次最多 50 个）？": "Backfill up to 50 unsynced local media files to the enabled S3/R2 bucket?",
   "确定删除该远端节点？": "Delete this peer node?",
+  /* v1.21.3 HTML attribute EN translations */
+  "获取方式": "Import method",
+  "按类型筛选": "Filter by type",
+  "删除选中": "Delete selected",
+  "每页数量": "Items per page",
+  "每行一条提示词（最多 4 条同时提交）：": "One prompt per line (up to 4 submitted together):",
+  "一只戴宇航头盔的柴犬": "A shiba inu wearing an astronaut helmet",
+  "极简北欧风咖啡品牌海报": "Minimalist Nordic coffee brand poster",
+  "或批量：": "Or batch:",
+  "全选子密钥": "Select all sub-keys",
+  "例如：-1001234567890": "e.g. -1001234567890",
+  "留空保留原有密钥": "Leave empty to keep existing secret",
+  "免打扰开始时间": "Quiet hours start time",
+  "免打扰结束时间": "Quiet hours end time",
+  "搜索路径 / IP…": "Search path / IP…",
+  "按状态筛选": "Filter by status",
+  "开始日期": "Start date",
+  "结束日期": "End date",
+  "每页条数": "Rows per page",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {

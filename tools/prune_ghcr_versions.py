@@ -94,7 +94,10 @@ def collect_referenced_digests(image_repo: str, root_digests: set[str], bearer: 
 
 
 def parse_time(value: str) -> float:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    try:
+        return datetime.fromisoformat(str(value or "").replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def choose_protected_roots(versions: list[dict], keep_releases: int = 2) -> tuple[set[str], list[str]]:
@@ -114,7 +117,7 @@ def choose_protected_roots(versions: list[dict], keep_releases: int = 2) -> tupl
         tags = v.get("metadata", {}).get("container", {}).get("tags", [])
         if "latest" in tags:
             roots.add(v["name"])
-    labels = sorted(".".join(map(str, k)) for k in kept_keys)
+    labels = [".".join(map(str, k)) for k in sorted(kept_keys)]
     return roots, labels
 
 
@@ -147,7 +150,8 @@ def main() -> int:
         age = now - parse_time(v["created_at"])
         # Non-release tags (like sha-*) on unprotected manifests are removed
         # immediately; untagged child/orphan entries respect the grace window.
-        if not tags and age < args.grace_minutes * 60:
+        grace_sec = max(0, args.grace_minutes) * 60
+        if not tags and age < grace_sec:
             continue
         to_delete.append(v)
 

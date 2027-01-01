@@ -445,6 +445,19 @@ def _is_public_ip(ip) -> bool:
     )
 
 
+def _parse_first_nav_wait(raw) -> float:
+    text = str("" if raw is None else raw).strip()
+    if not text:
+        return 12.0
+    try:
+        val = float(text)
+    except (TypeError, ValueError):
+        return 12.0
+    if not math.isfinite(val) or val <= 0:
+        return 12.0
+    return max(8.0, min(60.0, val))
+
+
 def _open_public_ref_image(url: str):
     """Open one public HTTP(S) URL with DNS rebinding and redirect checks."""
     for _ in range(11):
@@ -1581,10 +1594,7 @@ class MuseEngine:
             page.send("Page.navigate", {"url": "https://muse.ai/thread/new"})
             _raw_lw = getattr(self.cfg, "login_wait", None)
             login_wait = 60.0 if _raw_lw is None else float(_raw_lw)
-            try:
-                first_nav_cap = max(8.0, float(os.environ.get("MUSE2API_FIRST_NAV_WAIT", "12") or "12"))
-            except ValueError:
-                first_nav_cap = 12.0
+            first_nav_cap = _parse_first_nav_wait(os.environ.get("MUSE2API_FIRST_NAV_WAIT", "12"))
             if login_wait > 20.0:
                 first_wait = min(first_nav_cap, login_wait * 0.5)
                 if self._wait_ws_ready(page, timeout=first_wait):
@@ -3225,7 +3235,11 @@ class MuseEngine:
                     declared = resp.headers.get("Content-Type")
                     mime = resp.headers.get_content_type() if declared else ""
                     data = resp.read(MAX_REFERENCE_IMAGE_BYTES + 1)
-                return checked(data, mime, name=urllib.parse.urlsplit(img).path)
+                try:
+                    img_path = urllib.parse.urlsplit(img).path
+                except ValueError:
+                    img_path = ""
+                return checked(data, mime, name=img_path)
             except (RefImageSafetyError, MuseGenerationError):
                 raise
             except Exception as exc:
@@ -3733,7 +3747,10 @@ class MuseEngine:
             if key in m:
                 return ext
         allowed_exts = {".mp4", ".webm", ".mov", ".avi", ".flv", ".3gp", ".ts", ".png", ".jpg", ".webp", ".gif"}
-        path_ext = os.path.splitext(urlsplit(url or "").path.lower())[1]
+        try:
+            path_ext = os.path.splitext(urlsplit(url or "").path.lower())[1]
+        except ValueError:
+            path_ext = ""
         if path_ext in allowed_exts:
             return path_ext
         return ".mp4" if expect == "video" else ".png"
