@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 
 import threading
@@ -18,10 +19,24 @@ class CDPConnectionClosed(CDPError):
     """Raised immediately when the DevTools WebSocket is closed or broken."""
 
 
+def _safe_timeout(val, default: float, *, allow_zero: bool = False) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(fv):
+        return default
+    if (fv < 0.0) if allow_zero else (fv <= 0.0):
+        return default
+    return fv
+
+
 class CDP:
     def __init__(self, ws_url: str, timeout: float = 90.0, max_size: int = 256 << 20):
-        self.ws = websocket.create_connection(ws_url, timeout=timeout, max_size=max_size)
-        self.timeout = timeout
+        self.timeout = _safe_timeout(timeout, 90.0)
+        self.ws = websocket.create_connection(ws_url, timeout=self.timeout, max_size=max_size)
         self.closed = False
         self._id = 0
         self._lock = threading.RLock()
@@ -68,7 +83,7 @@ class CDP:
         with self._lock:
             if getattr(self, "closed", False):
                 raise CDPConnectionClosed("CDP WebSocket connection closed")
-            budget = timeout if (timeout is not None and timeout > 0) else self.timeout
+            budget = _safe_timeout(timeout, self.timeout)
             deadline = time.monotonic() + budget
             self._id += 1
             mid = self._id
@@ -126,10 +141,12 @@ class CDP:
         with self._lock:
             if getattr(self, "closed", False):
                 raise CDPConnectionClosed("CDP WebSocket connection closed")
-            end = time.monotonic() + max(0.0, seconds)
+            dur = _safe_timeout(seconds, 0.0, allow_zero=True)
+            sock_t = _safe_timeout(sock_timeout, 2.0)
+            end = time.monotonic() + dur
             try:
                 while time.monotonic() < end:
-                    ev = self._recv_until(end, sock_timeout)
+                    ev = self._recv_until(end, sock_t)
                     if ev is not None and on_event and "method" in ev:
                         on_event(ev)
             finally:

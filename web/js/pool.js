@@ -1,3 +1,41 @@
+async function loadPoolCapacity(){
+  const strip = $('poolCapacityStrip');
+  if (!strip) return;
+  try{
+    const cap = await api('/admin/pool/capacity');
+    renderPoolCapacity(cap);
+  }catch(_e){
+    strip.style.display = 'none';
+  }
+}
+
+function renderPoolCapacity(cap){
+  const strip = $('poolCapacityStrip');
+  if (!strip || !cap || typeof cap !== 'object') return;
+  const isEn = LANG === 'en';
+  const parts = [];
+  parts.push(`<span class="badge ${cap.chat_ready > 0 ? 'ok' : 'bad'}">${isEn ? 'Chat/Image ready' : '对话/生图可用'}: ${esc(cap.chat_ready || 0)}</span>`);
+  parts.push(`<span class="badge ${cap.video_ready > 0 ? 'ok' : 'warn'}">${isEn ? 'Video ready' : '视频可用'}: ${esc(cap.video_ready || 0)}</span>`);
+  parts.push(`<span class="badge info">${isEn ? '24h video slots' : '24h 视频余量'}: ${esc(cap.video_slots_remaining || 0)} / ${esc(cap.video_slots_total || 0)}</span>`);
+  const blocked = (Number(cap.video_cooldown_count || 0) + Number(cap.circuit_open_count || 0));
+  if (blocked > 0) {
+    parts.push(`<span class="badge warn">${isEn ? 'Cooldown/Circuit' : '冷却/熔断'}: ${esc(blocked)}</span>`);
+  }
+  if (cap.next_recovery_at) {
+    const dt = new Date(Number(cap.next_recovery_at) * 1000);
+    const hhmm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    parts.push(`<span class="mono" style="color:var(--muted)">${isEn ? 'Next recovery' : '下次恢复'}: ${esc(hhmm)}</span>`);
+  }
+  if (Array.isArray(cap.groups) && cap.groups.length) {
+    const grpBadges = cap.groups.slice(0, 6).map(g =>
+      `<span class="badge mute">${esc(g.group)}: ${esc(g.chat_ready || 0)}/${esc(g.video_ready || 0)}</span>`
+    ).join('');
+    parts.push(grpBadges);
+  }
+  strip.innerHTML = parts.join('');
+  strip.style.display = 'flex';
+}
+
 /* ================= 额度显示 ================= */
 function fmtCooldownLeft(sec){
   const s = Math.max(0, Number(sec) || 0);
@@ -178,6 +216,8 @@ async function loadPool(){
       renderPool();
     }
     if (typeof loadPoolAdvisor === 'function') loadPoolAdvisor();
+    if (typeof loadPoolCapacity === 'function') loadPoolCapacity();
+    if (typeof renderWebLoginAccountSelect === 'function') renderWebLoginAccountSelect();
     if (typeof renderApiKeys === 'function') renderApiKeys();
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;

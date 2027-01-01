@@ -343,7 +343,11 @@ function setCookieOpt(opt){
     m.classList.toggle('active', m.dataset.coptMeta === opt);
   });
   if (opt === 'cli' && $('inBase')) $('cmdText').textContent = buildCmd($('inBase').value);
-  if (opt === 'weblogin' && typeof renderWebLoginProxySelect === 'function') renderWebLoginProxySelect();
+  if (opt === 'weblogin') {
+    if (typeof renderWebLoginProxySelect === 'function') renderWebLoginProxySelect();
+    if (typeof renderWebLoginAccountSelect === 'function') renderWebLoginAccountSelect();
+    if (typeof loadActiveWebLoginSessions === 'function') loadActiveWebLoginSessions();
+  }
 }
 document.querySelectorAll('nav.tabs button').forEach(b => {
   b.onclick = () => {

@@ -233,9 +233,9 @@ CFG.ensure_dirs()
 def _runtime_app_version() -> str:
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json"), encoding="utf-8") as handle:
-            return str(json.load(handle).get("version") or "1.21.4")
+            return str(json.load(handle).get("version") or "1.22.0")
     except Exception:
-        return "1.21.4"
+        return "1.22.0"
 
 
 _SERVER_STARTED_AT = time.time()
@@ -3536,6 +3536,13 @@ class EstimateRequest(BaseModel):
     kind: str = ""
     n: int = Field(default=1, ge=1, le=4)
     duration: int | None = None
+
+    @field_validator("n", "duration", mode="before")
+    @classmethod
+    def _reject_bool_ints(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must be an integer, not a boolean")
+        return value
 
 
 @app.post("/v1/estimate")
@@ -7136,6 +7143,126 @@ def _format_webhook_payload(fmt: str, event: str, data: dict, chat_id: str = "",
     return payload, headers
 
 
+@app.get("/admin/pool/capacity")
+def get_pool_capacity(_=Depends(auth_readonly)):
+    """Real-time pool capacity and 24h rolling video slot forecast."""
+    now_s = int(time.time())
+    slots_per_account = 30
+    accs = store.list_accounts() if hasattr(store, "list_accounts") else []
+    with ACCOUNT_POOL.cond:
+        busy_set = set(ACCOUNT_POOL.busy_accounts)
+    total = len(accs)
+    enabled = 0
+    busy = 0
+    chat_ready = 0
+    image_ready = 0
+    video_ready = 0
+    video_cooldown_count = 0
+    circuit_open_count = 0
+    expired_count = 0
+    error_count = 0
+    video_24h_used = 0
+    video_slots_total = 0
+    video_slots_remaining = 0
+    next_video_slot_at = None
+    next_recovery_at = None
+    group_map: dict[str, dict[str, Any]] = {}
+
+    for a in accs:
+        aid = str(a.get("id") or "")
+        is_en = bool(a.get("enabled", True))
+        if is_en:
+            enabled += 1
+        if aid and aid in busy_set:
+            busy += 1
+        raw_exp = a.get("expires_at")
+        is_exp = False
+        if raw_exp is not None and not isinstance(raw_exp, bool):
+            try:
+                exp_f = float(raw_exp)
+                is_exp = math.isfinite(exp_f) and exp_f <= now_s
+            except (TypeError, ValueError, OverflowError):
+                is_exp = False
+        is_err = (a.get("ok") is False) or (_clamp_query_int(a.get("cookie_count"), 0, 0, 10000) <= 0)
+        is_circ = _clamp_query_int(a.get("circuit_open_left"), 0, 0, 10**9) > 0
+        is_vcool = _clamp_query_int(a.get("video_cooldown_left"), 0, 0, 10**9) > 0
+        if is_en:
+            if is_exp:
+                expired_count += 1
+            if is_err:
+                error_count += 1
+            if is_circ:
+                circuit_open_count += 1
+                cu = _clamp_query_int(a.get("circuit_open_until"), 0, 0, 10**12)
+                if cu > now_s and (next_recovery_at is None or cu < next_recovery_at):
+                    next_recovery_at = cu
+            if is_vcool:
+                video_cooldown_count += 1
+                vu = _clamp_query_int(a.get("video_cooldown_until"), 0, 0, 10**12)
+                if vu > now_s and (next_recovery_at is None or vu < next_recovery_at):
+                    next_recovery_at = vu
+            v_used = _clamp_query_int(a.get("video_24h_count"), 0, 0, 10**6)
+            if v_used > 0:
+                ns = _clamp_query_int(a.get("video_next_slot_at"), 0, 0, 10**12)
+                if ns > now_s and (next_video_slot_at is None or ns < next_video_slot_at):
+                    next_video_slot_at = ns
+        c_ok = is_en and not is_err and not is_exp and not is_circ
+        v_ok = c_ok and not is_vcool
+        rem_slots = 0
+        if c_ok:
+            chat_ready += 1
+            image_ready += 1
+        if v_ok:
+            video_ready += 1
+            used_v = _clamp_query_int(a.get("video_24h_count"), 0, 0, 10**6)
+            rem_slots = max(0, slots_per_account - used_v)
+            video_24h_used += used_v
+            video_slots_total += slots_per_account
+            video_slots_remaining += rem_slots
+        raw_groups = a.get("groups")
+        if isinstance(raw_groups, list):
+            for g in raw_groups:
+                gn = str(g or "").strip().lower()
+                if not gn:
+                    continue
+                row = group_map.setdefault(gn, {
+                    "group": gn,
+                    "total": 0,
+                    "chat_ready": 0,
+                    "image_ready": 0,
+                    "video_ready": 0,
+                    "video_slots_remaining": 0,
+                })
+                row["total"] += 1
+                if c_ok:
+                    row["chat_ready"] += 1
+                    row["image_ready"] += 1
+                if v_ok:
+                    row["video_ready"] += 1
+                    row["video_slots_remaining"] += rem_slots
+
+    return {
+        "now": now_s,
+        "total": total,
+        "enabled": enabled,
+        "busy": busy,
+        "chat_ready": chat_ready,
+        "image_ready": image_ready,
+        "video_ready": video_ready,
+        "video_cooldown_count": video_cooldown_count,
+        "circuit_open_count": circuit_open_count,
+        "expired_count": expired_count,
+        "error_count": error_count,
+        "video_slots_per_account": slots_per_account,
+        "video_24h_used": video_24h_used,
+        "video_slots_total": video_slots_total,
+        "video_slots_remaining": video_slots_remaining,
+        "next_video_slot_at": next_video_slot_at,
+        "next_recovery_at": next_recovery_at,
+        "groups": [group_map[k] for k in sorted(group_map)],
+    }
+
+
 @app.get("/admin/pool/advisor")
 def get_pool_advisor(_=Depends(auth_readonly)):
     """Analyze live pool, proxy, subkey, and storage state and return prioritized recommendations."""
@@ -7718,13 +7845,17 @@ def admin_diagnostics(download: bool = False, _=Depends(auth_readonly)):
 
 @app.get("/admin/analytics")
 def admin_analytics(days: int = 7, _=Depends(auth_readonly)):
-    return store.get_analytics(days=days)
+    safe_days = _clamp_query_int(days, 7, 1, 30)
+    return store.get_analytics(days=safe_days)
 
 
 @app.get("/admin/analytics/export")
 def export_analytics(days: int = 7, format: str = "csv", _=Depends(auth_readonly)):
-    data = store.get_analytics(days=days)
     fmt = str(format or "csv").strip().lower()
+    if fmt not in ("csv", "json"):
+        raise HTTPException(400, "format 仅支持 csv 或 json")
+    safe_days = _clamp_query_int(days, 7, 1, 30)
+    data = store.get_analytics(days=safe_days)
     if fmt == "json":
         return data
     import csv
@@ -7750,7 +7881,17 @@ def admin_summary(_=Depends(auth_readonly)):
     circuit_open = sum(1 for a in accs if a.get("enabled", True) and (a.get("circuit_open_left") or 0) > 0)
     keys = store.list_api_keys() if hasattr(store, "list_api_keys") else []
     keys_enabled = sum(1 for k in keys if k.get("enabled", True))
-    keys_expired = sum(1 for k in keys if k.get("expires_at") and int(k["expires_at"]) <= now_s)
+    keys_expired = 0
+    for k in keys:
+        raw_exp = k.get("expires_at")
+        if raw_exp is None or isinstance(raw_exp, bool):
+            continue
+        try:
+            exp_f = float(raw_exp)
+            if math.isfinite(exp_f) and exp_f <= now_s:
+                keys_expired += 1
+        except (TypeError, ValueError, OverflowError):
+            continue
     nodes = store.list_nodes() if hasattr(store, "list_nodes") else []
     nodes_online = sum(1 for n in nodes if isinstance(n.get("status"), dict) and n["status"].get("ok"))
     an = store.get_analytics(days=1) if hasattr(store, "get_analytics") else {}
@@ -7865,8 +8006,17 @@ def admin_self_check(_=Depends(auth_readonly)):
     exp_keys = 0
     if hasattr(store, "list_api_keys"):
         for k in store.list_api_keys():
-            if k.get("enabled", True) and k.get("expires_at") and int(k["expires_at"]) <= now_hyg:
-                exp_keys += 1
+            if not k.get("enabled", True):
+                continue
+            raw_exp = k.get("expires_at")
+            if raw_exp is None or isinstance(raw_exp, bool):
+                continue
+            try:
+                exp_f = float(raw_exp)
+                if math.isfinite(exp_f) and exp_f <= now_hyg:
+                    exp_keys += 1
+            except (TypeError, ValueError, OverflowError):
+                continue
     orphan_thumbs = 0
     thumb_dir = os.path.join(CFG.data_dir, "thumbnails")
     if os.path.isdir(thumb_dir):
@@ -9903,8 +10053,8 @@ async def probe_media_endpoint(name: str, _=Depends(auth_readonly)):
 
 async def _contact_sheet_for_media(name: str, cols: int = 3, rows: int = 2) -> dict:
     _safe_media_path(name)
-    c = max(2, min(4, int(cols or 3)))
-    r = max(2, min(4, int(rows or 2)))
+    c = _clamp_query_int(cols, 3, 2, 4)
+    r = _clamp_query_int(rows, 2, 2, 4)
     try:
         out_path = await asyncio.to_thread(generate_contact_sheet, CFG.media_dir, name, c, r)
     except ValueError as exc:
@@ -10728,7 +10878,7 @@ def admin_media(_=Depends(auth_readonly)):
                 "url": ext_u,
                 "external_url": ext_u,
                 "bytes": 0,
-                "mtime": int(stored_meta.get("updated_at") or 0),
+                "mtime": _clamp_query_int(stored_meta.get("updated_at"), 0, 0, 10**12),
                 "kind": "video" if is_video else "image",
                 "storage": "s3",
                 "favorite": name in fav_names,
@@ -11624,19 +11774,30 @@ async def create_login_session(payload: Any = Body(default=None), _=Depends(auth
     body = payload if isinstance(payload, dict) else {}
     label = str(body.get("label") or "").strip()[:80]
     raw_account_id = str(body.get("account_id") or "").strip() or None
+    target_acc = None
     if raw_account_id:
         with ACCOUNT_POOL.cond:
-            if not store.get_account(raw_account_id):
+            target_acc = store.get_account(raw_account_id)
+            if not target_acc:
                 raise HTTPException(404, "目标账号不存在")
             if raw_account_id in ACCOUNT_POOL.busy_accounts:
                 raise HTTPException(409, "目标账号正在执行任务，请稍后再重新登录")
+        if not label:
+            label = str(target_acc.get("label") or "").strip()[:80]
     raw_groups = body.get("groups")
     if raw_groups is not None and not isinstance(raw_groups, (list, str)):
         raise HTTPException(400, "groups 必须是数组或逗号分隔字符串")
-    groups = normalize_groups(raw_groups) if raw_groups else []
+    if raw_groups is not None:
+        groups = normalize_groups(raw_groups) if raw_groups else []
+    elif target_acc is not None and isinstance(target_acc.get("groups"), list):
+        groups = list(target_acc.get("groups") or [])
+    else:
+        groups = []
     proxy_cfg: dict | None = None
     proxy_label = ""
+    inherited_proxy = False
     proxy_id = str(body.get("proxy_id") or "").strip()
+    proxy_mode = str(body.get("proxy_mode") or "").strip().lower()
     if proxy_id:
         px_entry = store.get_proxy(proxy_id)
         if not px_entry or not px_entry.get("proxy"):
@@ -11651,6 +11812,13 @@ async def create_login_session(payload: Any = Body(default=None), _=Depends(auth
         except ValidationError as exc:
             raise HTTPException(400, f"代理配置无效: {exc.errors()[0].get('msg')}") from None
         proxy_cfg = px_obj.configuration()
+    elif proxy_mode == "direct":
+        proxy_cfg = None
+    elif target_acc is not None and isinstance(target_acc.get("proxy"), dict) and target_acc["proxy"].get("server"):
+        proxy_cfg = dict(target_acc["proxy"])
+        inherited_proxy = True
+        srv = str(proxy_cfg.get("server") or "")
+        proxy_label = srv.split("://")[-1].split("@")[-1][:48]
     ttl_sec = _parse_strict_int(body.get("ttl_sec"), "ttl_sec", LOGIN_IMPORT_MANAGER.default_ttl_sec, min_val=60, max_val=900)
     try:
         sess = await asyncio.to_thread(
@@ -11679,6 +11847,8 @@ async def create_login_session(payload: Any = Body(default=None), _=Depends(auth
         "token": sess.token,
         "import_path": import_path,
         "import_url": import_url,
+        "target_account_id": raw_account_id,
+        "inherited_proxy": inherited_proxy,
     }
 
 

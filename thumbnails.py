@@ -269,10 +269,22 @@ def generate_contact_sheet(media_dir: str, name: str, cols: int = 3, rows: int =
     import secrets
     if not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or ":" in name:
         raise ValueError("Invalid media name")
-    if isinstance(cols, bool) or isinstance(rows, bool):
-        raise ValueError("cols and rows must be integers")
-    c = max(2, min(4, int(cols or 3)))
-    r = max(2, min(4, int(rows or 2)))
+    def _validate_grid_dim(val, default: int) -> int:
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise ValueError("cols and rows must be integers")
+        try:
+            fv = float(val)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("cols and rows must be integers") from exc
+        if not math.isfinite(fv):
+            raise ValueError("cols and rows must be integers")
+        iv = int(fv)
+        return max(2, min(4, iv))
+
+    c = _validate_grid_dim(cols, 3)
+    r = _validate_grid_dim(rows, 2)
     total_frames = c * r
     media_root = Path(media_dir).resolve()
     source = (media_root / name).resolve()

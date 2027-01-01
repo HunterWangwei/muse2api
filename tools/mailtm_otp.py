@@ -78,6 +78,7 @@ def extract_otp_code(text: str) -> str | None:
 
 def poll(token, timeout):
     """轮询新邮件，发现验证码就打印。返回验证码或 None。"""
+    timeout = max(1, int(timeout))
     seen, deadline = set(), time.monotonic() + timeout
     print(f"[*] 开始轮询收件箱（最多 {timeout}s，Ctrl-C 可停）\n")
     while time.monotonic() < deadline:
@@ -114,7 +115,7 @@ def poll(token, timeout):
                 print(f"\n>>> 验证码：{code}\n")
                 return code
             print("    （未识别到验证码，继续等待…）\n")
-        left = int(deadline - time.time())
+        left = max(0, int(deadline - time.monotonic()))
         print(f"    等待中… 剩余 {left}s", end="\r", flush=True)
         time.sleep(3)
     print("\n[!] 超时，未收到验证码。")
@@ -135,7 +136,7 @@ def main():
         addr, pwd, token = new_account()
         print(f"[*] 已申请新地址：{addr}\n    密码：{pwd}（复用需带上）")
     print(f"\n=== 把下面这个地址填进 muse.ai 登录页 ===\n    {addr}\n")
-    code = poll(token, a.timeout)
+    code = poll(token, max(1, a.timeout))
     sys.exit(0 if code else 1)
 
 

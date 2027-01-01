@@ -2,12 +2,59 @@
 let _wlSessionId = '';
 let _wlPollTimer = null;
 
+function renderWebLoginAccountSelect(){
+  const sel = $('wlAccountSel');
+  if (!sel) return;
+  const prev = sel.value;
+  const list = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
+  const opts = [`<option value="">${LANG === 'en' ? 'New account (add to pool)' : '新建账号（自动添加到账号池）'}</option>`];
+  const now = Math.floor(Date.now() / 1000);
+  for (const a of list) {
+    const tags = [];
+    if (a.ok === false) tags.push(LANG === 'en' ? 'Error' : '异常');
+    if (a.expires_at && a.expires_at <= now) tags.push(LANG === 'en' ? 'Expired' : '已过期');
+    if (a.proxy && a.proxy.server) tags.push(LANG === 'en' ? 'Proxy' : '已绑定代理');
+    const suffix = tags.length ? ` [${tags.join('/')}]` : '';
+    opts.push(`<option value="${esc(a.id)}">${esc((a.label || a.id) + suffix)}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+  onWebLoginAccountChange();
+}
+
+function onWebLoginAccountChange(){
+  const accId = ($('wlAccountSel')?.value || '').trim();
+  const proxySel = $('wlProxySel');
+  if (proxySel && proxySel.options && proxySel.options.length > 0) {
+    proxySel.options[0].textContent = accId
+      ? (LANG === 'en' ? 'Inherit bound proxy / default network' : '沿用该账号已绑定代理 / 默认网络')
+      : (LANG === 'en' ? 'Default network (no proxy)' : '默认网络（不使用代理）');
+  }
+  const list = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
+  const acc = accId ? list.find(a => a.id === accId) : null;
+  if ($('wlLabel')) {
+    $('wlLabel').placeholder = acc
+      ? (LANG === 'en' ? `Keep "${acc.label || acc.id}"` : `留空保持「${acc.label || acc.id}」`)
+      : (LANG === 'en' ? 'e.g. muse-web-01 (auto if empty)' : '例如 muse-web-01（留空自动生成）');
+  }
+  if ($('wlGroups')) {
+    const gTxt = acc && Array.isArray(acc.groups) && acc.groups.length ? acc.groups.join(', ') : '';
+    $('wlGroups').placeholder = gTxt
+      ? (LANG === 'en' ? `Keep: ${gTxt}` : `留空沿用：${gTxt}`)
+      : (LANG === 'en' ? 'e.g. vip, us-node' : '例如 vip, us-node');
+  }
+}
+
 function renderWebLoginProxySelect(){
   const sel = $('wlProxySel');
   if (!sel) return;
   const prev = sel.value;
+  const accId = ($('wlAccountSel')?.value || '').trim();
   const list = (typeof _proxies !== 'undefined' && Array.isArray(_proxies)) ? _proxies : [];
-  const opts = [`<option value="">${LANG === 'en' ? 'Default network (no proxy)' : '默认网络（不使用代理）'}</option>`];
+  const defText = accId
+    ? (LANG === 'en' ? 'Inherit bound proxy / default network' : '沿用该账号已绑定代理 / 默认网络')
+    : (LANG === 'en' ? 'Default network (no proxy)' : '默认网络（不使用代理）');
+  const opts = [`<option value="">${defText}</option>`];
   for (const p of list) {
     if (p.enabled === false) continue;
     const srv = p.proxy?.server || '';
@@ -56,6 +103,54 @@ function _renderWebLoginStatus(s){
   }
 }
 
+function _renderActiveWebLoginSessions(sessions){
+  const box = $('wlActiveSessionsList');
+  if (!box) return;
+  if (!Array.isArray(sessions) || !sessions.length) {
+    box.textContent = LANG === 'en' ? 'No active sessions' : '暂无活跃会话';
+    return;
+  }
+  const terminal = new Set(['imported', 'cancelled', 'expired', 'error']);
+  const rows = sessions.map(s => {
+    const ttl = Math.max(0, Number(s.ttl_left || 0));
+    const mm = String(Math.floor(ttl / 60)).padStart(2, '0');
+    const ss = String(ttl % 60).padStart(2, '0');
+    const isTerm = terminal.has(s.status);
+    const badgeCls = s.status === 'imported' ? 'ok' : (isTerm ? 'mute' : 'warn');
+    const title = s.label || s.account_id || s.id || '';
+    const px = s.proxy_label ? ` · ${esc(s.proxy_label)}` : '';
+    const cancelBtn = isTerm ? '' : ` <button type="button" class="ghost mini" onclick="cancelWebLoginSessionById('${esc(s.id)}')">${LANG === 'en' ? 'Cancel' : '取消'}</button>`;
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap">` +
+      `<span><span class="badge ${badgeCls}">${esc(s.status || '')}</span> <b class="mono">${esc(title)}</b> <span class="mono" style="color:var(--muted)">${esc(s.id || '')}</span>${px}</span>` +
+      `<span><span class="mono" style="color:var(--muted)">${isTerm ? '' : `${mm}:${ss}`}</span>${cancelBtn}</span></div>`;
+  });
+  box.innerHTML = rows.join('');
+}
+
+async function loadActiveWebLoginSessions(){
+  const box = $('wlActiveSessionsList');
+  if (!box) return;
+  if (typeof currentRole !== 'undefined' && currentRole === 'viewer') return;
+  try{
+    const d = await api('/admin/login-sessions');
+    _renderActiveWebLoginSessions(d && d.sessions ? d.sessions : []);
+  }catch(_e){
+    // Leave existing list intact on transient errors or unauthenticated initial load.
+  }
+}
+
+async function cancelWebLoginSessionById(sid){
+  if (!sid) return;
+  try{
+    await api('/admin/login-sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
+    toast('已取消指定登录会话', 'ok');
+    if (sid === _wlSessionId) resetWebLoginUi();
+    loadActiveWebLoginSessions();
+  }catch(e){
+    toast('取消失败：' + e.message, 'bad');
+  }
+}
+
 async function pollWebLoginSession(sid, myGen, errCount = 0){
   if (!sid || sid !== _wlSessionId) return;
   if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
@@ -74,6 +169,7 @@ async function pollWebLoginSession(sid, myGen, errCount = 0){
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
       toast(`✓ 网页登录导入成功：${s.result?.label || s.result?.id || ''}`, 'ok');
       if (typeof loadPool === 'function') loadPool();
+      loadActiveWebLoginSessions();
       return;
     }
     if (['cancelled', 'expired', 'error'].includes(s.status)) {
@@ -81,6 +177,7 @@ async function pollWebLoginSession(sid, myGen, errCount = 0){
       _wlSessionId = '';
       if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = 'none';
       if ($('btnStartWebLogin')) $('btnStartWebLogin').disabled = false;
+      loadActiveWebLoginSessions();
       return;
     }
   }catch(e){
@@ -96,6 +193,7 @@ async function pollWebLoginSession(sid, myGen, errCount = 0){
         $('wlStatusBox').innerHTML = `<span class="badge bad">${LANG === 'en' ? 'Stopped' : '已停止'}</span> ` +
           `${LANG === 'en' ? 'Session ended or expired; please generate a new link.' : '登录会话已结束或已失效，请重新生成导入链接。'}`;
       }
+      loadActiveWebLoginSessions();
       return;
     }
   }
@@ -106,10 +204,12 @@ async function startWebLoginImport(){
   const btn = $('btnStartWebLogin');
   if (!btn || btn.disabled) return;
   const myGen = typeof _sessionGen !== 'undefined' ? _sessionGen : 0;
+  const account_id = ($('wlAccountSel')?.value || '').trim();
   const label = ($('wlLabel')?.value || '').trim();
   const proxy_id = ($('wlProxySel')?.value || '').trim();
   const groups = ($('wlGroups')?.value || '').split(/[,，;；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
   const payload = {};
+  if (account_id) payload.account_id = account_id;
   if (label) payload.label = label;
   if (proxy_id) payload.proxy_id = proxy_id;
   if (groups.length) payload.groups = groups;
@@ -128,9 +228,12 @@ async function startWebLoginImport(){
     if ($('wlLinkBox')) $('wlLinkBox').style.display = 'block';
     if ($('btnCancelWebLogin')) $('btnCancelWebLogin').style.display = _wlSessionId ? '' : 'none';
     _renderWebLoginStatus(s);
+    loadActiveWebLoginSessions();
     const win = window.open(url, '_blank', 'noopener,noreferrer');
     if (!win) {
       toast('浏览器拦截了新标签弹窗，请点击下方「打开登录导入页」链接', 'warn');
+    } else if (r.inherited_proxy) {
+      toast('已沿用目标账号代理并打开网页登录导入页', 'ok');
     } else {
       toast('已生成并打开网页登录导入页，登录后将自动入库', 'ok');
     }
@@ -160,6 +263,7 @@ async function cancelWebLoginImport(){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('已取消当前网页登录会话', 'ok');
     resetWebLoginUi();
+    loadActiveWebLoginSessions();
   }catch(e){
     if (typeof _sessionGen !== 'undefined' && _sessionGen !== myGen) return;
     toast('取消失败：' + e.message, 'bad');

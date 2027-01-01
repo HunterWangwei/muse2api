@@ -1032,6 +1032,13 @@ const I18N_EN = {
   "当本机账号池耗尽或全部视频冷却时，自动将请求转发至健康的远端 muse2api 节点承接流量。": "When the local account pool is exhausted or all video slots are cooling down, automatically forward requests to healthy remote muse2api nodes.",
   "记录密钥轮换、子密钥变更、账号增删、任务/缓存清理、在线升级与防爆破限流事件（仅内存脱敏保留最近 200 条，不含任何密钥或 Cookie）。": "Records key rotations, sub-key changes, account additions/deletions, task/cache cleanups, online upgrades, and rate-limit events (last 200 redacted entries in memory only, no secrets or cookies).",
   "自动脱敏 API Key、Cookie 与代理密码，仅内存保留最近 300 条服务日志，便于在线排障。": "Automatically redacts API keys, cookies, and proxy passwords; keeps the latest 300 service logs in memory for online troubleshooting.",
+  "目标账号（可选，原位更新）": "Target account (optional, update in place)",
+  "新建账号（自动添加到账号池）": "New account (add to pool)",
+  "活跃登录会话": "Active login sessions",
+  "暂无活跃会话": "No active sessions",
+  "已取消指定登录会话": "Login session cancelled",
+  "已沿用目标账号代理并打开网页登录导入页": "Inherited target account proxy and opened web login page",
+  "沿用该账号已绑定代理 / 默认网络": "Inherit bound proxy / default network",
 };
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {

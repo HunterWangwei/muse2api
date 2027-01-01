@@ -1943,35 +1943,49 @@ class Store:
             daily_series = []
 
             def _merge(dst: dict[str, dict], src: dict | None, *, keep_samples: bool = False):
-                for k, v in (src or {}).items():
+                if not isinstance(src, dict):
+                    return
+                for k, v in src.items():
+                    if not isinstance(v, dict):
+                        continue
                     row = dst.setdefault(k, {
                         "calls": 0, "ok": 0, "fail": 0,
                         "latency_ms_sum": 0, "latency_count": 0,
                         "latency_samples": [],
                     })
                     for fld in ("calls", "ok", "fail", "latency_ms_sum", "latency_count"):
-                        row[fld] += int(v.get(fld) or 0)
+                        row[fld] += _safe_int(v.get(fld), 0, min_val=0)
                     if keep_samples and isinstance(v.get("latency_samples"), list):
-                        row["latency_samples"].extend(int(x) for x in v["latency_samples"] if isinstance(x, (int, float)) and x > 0)
+                        row["latency_samples"].extend(
+                            int(x) for x in v["latency_samples"]
+                            if not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x > 0
+                        )
                         if len(row["latency_samples"]) > 600:
                             del row["latency_samples"][:-600]
 
             for dk in day_keys:
-                rec = daily.get(dk) or {}
-                c = int(rec.get("calls") or 0)
-                o = int(rec.get("ok") or 0)
-                f = int(rec.get("fail") or 0)
-                ls = int(rec.get("latency_ms_sum") or 0)
-                lc = int(rec.get("latency_count") or 0)
+                rec = daily.get(dk)
+                if not isinstance(rec, dict):
+                    rec = {}
+                c = _safe_int(rec.get("calls"), 0, min_val=0)
+                o = _safe_int(rec.get("ok"), 0, min_val=0)
+                f = _safe_int(rec.get("fail"), 0, min_val=0)
+                ls = _safe_int(rec.get("latency_ms_sum"), 0, min_val=0)
+                lc = _safe_int(rec.get("latency_count"), 0, min_val=0)
                 totals["calls"] += c
                 totals["ok"] += o
                 totals["fail"] += f
                 totals["latency_ms_sum"] += ls
                 totals["latency_count"] += lc
                 if isinstance(rec.get("latency_samples"), list):
-                    total_samples.extend(int(x) for x in rec["latency_samples"] if isinstance(x, (int, float)) and x > 0)
-                for rk, rv in (rec.get("fail_by_reason") or {}).items():
-                    failure_reasons[str(rk)] = failure_reasons.get(str(rk), 0) + int(rv or 0)
+                    total_samples.extend(
+                        int(x) for x in rec["latency_samples"]
+                        if not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x > 0
+                    )
+                fbr = rec.get("fail_by_reason")
+                if isinstance(fbr, dict):
+                    for rk, rv in fbr.items():
+                        failure_reasons[str(rk)] = failure_reasons.get(str(rk), 0) + _safe_int(rv, 0, min_val=0)
                 daily_series.append({
                     "date": dk,
                     "calls": c,
@@ -1986,13 +2000,15 @@ class Store:
 
             hourly_24h = []
             for hk in hour_keys:
-                rec = hourly.get(hk) or {}
+                rec = hourly.get(hk)
+                if not isinstance(rec, dict):
+                    rec = {}
                 hourly_24h.append({
                     "hour": hk[-2:],
                     "label": hk,
-                    "calls": int(rec.get("calls") or 0),
-                    "ok": int(rec.get("ok") or 0),
-                    "fail": int(rec.get("fail") or 0),
+                    "calls": _safe_int(rec.get("calls"), 0, min_val=0),
+                    "ok": _safe_int(rec.get("ok"), 0, min_val=0),
+                    "fail": _safe_int(rec.get("fail"), 0, min_val=0),
                 })
 
             key_names = {"master": "主密钥"}

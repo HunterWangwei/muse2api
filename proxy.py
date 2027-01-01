@@ -14,6 +14,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 def normalize_server(value: str) -> str:
     """Accept HTTP or SOCKS5 proxy origins; credentials use separate fields."""
+    if not isinstance(value, str):
+        raise ValueError("Use http://host:port, socks5://host:port or socks5h://host:port")
     try:
         parsed = urlsplit(value.strip())
         port = parsed.port if parsed.port is not None else (1080 if parsed.scheme in ("socks5", "socks5h") else 80)
@@ -24,7 +26,10 @@ def normalize_server(value: str) -> str:
                 or any(c.isspace() or ord(c) < 32 for c in value)
                 or any(c in host for c in "/\\@%")):
             raise ValueError
-        host = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
+        if ":" in host:
+            host = f"[{ipaddress.IPv6Address(host)}]"
+        else:
+            host = host.encode("idna").decode("ascii")
         return f"{parsed.scheme}://{host}:{port}"
     except (ValueError, UnicodeError):
         raise ValueError("Use http://host:port, socks5://host:port or socks5h://host:port") from None
